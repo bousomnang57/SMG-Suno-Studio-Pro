@@ -525,7 +525,7 @@ class SunoBrowserView(QWidget):
         self.txt_quick_dl = QLineEdit()
         self.txt_quick_dl.setFixedHeight(25)
         self.txt_quick_dl.setPlaceholderText("Paste Suno link (suno.com/song/...)...")
-        self.txt_quick_dl.setToolTip("Paste any Suno song link to download MP3 immediately")
+        self.txt_quick_dl.setToolTip("Paste any Suno song link to download Studio WAV, Lyrics & Cover Art immediately")
         self.txt_quick_dl.returnPressed.connect(self._on_quick_download_clicked)
         quick_dl_row.addWidget(self.txt_quick_dl, stretch=1)
 
@@ -539,19 +539,19 @@ class SunoBrowserView(QWidget):
         self.btn_quick_dl = QPushButton("⬇️")
         self.btn_quick_dl.setFixedSize(28, 25)
         self.btn_quick_dl.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_quick_dl.setToolTip("Download Audio (MP3), Clean Lyrics (.txt) & Cover Art (.jpg/.png) from Suno link")
+        self.btn_quick_dl.setToolTip("Download Audio (WAV), Clean Lyrics (.txt) & Cover Art (.jpg/.png) from Suno link")
         self.btn_quick_dl.clicked.connect(self._on_quick_download_clicked)
         quick_dl_row.addWidget(self.btn_quick_dl)
 
         self.btn_open_full_dl = QPushButton("🔍")
         self.btn_open_full_dl.setFixedSize(25, 25)
         self.btn_open_full_dl.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_full_dl.setToolTip("Open full Suno Downloader dialog (MP4 video, artwork, lyrics preview)")
+        self.btn_open_full_dl.setToolTip("Open full Suno Downloader dialog (WAV, MP3, MP4 video, artwork, lyrics preview)")
         self.btn_open_full_dl.clicked.connect(lambda: self.open_link_downloader_requested.emit(self.txt_quick_dl.text().strip()))
         quick_dl_row.addWidget(self.btn_open_full_dl)
         dl_layout.addLayout(quick_dl_row)
 
-        self.lbl_download_status = QLabel("📥 Suno MP3/WAV downloads auto-save with song title")
+        self.lbl_download_status = QLabel("📥 Suno Studio WAV downloads auto-save with song title")
         self.lbl_download_status.setWordWrap(True)
         self.lbl_download_status.setStyleSheet("font-size: 9.5px; font-weight: 600;")
         dl_layout.addWidget(self.lbl_download_status)
@@ -855,7 +855,23 @@ class SunoBrowserView(QWidget):
             self.lbl_download_status.setText(f"⚠️ Download error: {e}")
 
     def _on_download_finished(self, dest_path: Path):
-        if dest_path.exists():
+        if not dest_path.exists():
+            return
+        if dest_path.suffix.lower() in (".mp3", ".m4a", ".ogg", ".webm"):
+            from app.suno_downloader import SunoWavConvertWorker
+            self.lbl_download_status.setText(f"🎚️ Converting {dest_path.name} -> Studio WAV...")
+            conv = SunoWavConvertWorker(str(dest_path), remove_source=True, parent=self)
+            self._browser_conv_worker = conv
+
+            def _on_conv_done(ok: bool, out_path: str):
+                self.last_downloaded_audio_path = out_path
+                self.btn_load_dl_to_editor.setEnabled(True)
+                self.btn_load_dl_to_master.setEnabled(True)
+                self.lbl_download_status.setText(f"✅ Saved Studio WAV: {Path(out_path).name}")
+
+            conv.finished.connect(_on_conv_done)
+            conv.start()
+        else:
             self.last_downloaded_audio_path = str(dest_path)
             self.btn_load_dl_to_editor.setEnabled(True)
             self.btn_load_dl_to_master.setEnabled(True)
@@ -878,6 +894,7 @@ class SunoBrowserView(QWidget):
             self.txt_quick_dl.setText(txt)
 
     def _on_quick_download_clicked(self):
+        from app.suno_downloader import SunoDownloadWorker, SunoLinkParser
         url = self.txt_quick_dl.text().strip()
         if not url:
             # Check clipboard for convenience
@@ -889,8 +906,7 @@ class SunoBrowserView(QWidget):
                 self.open_link_downloader_requested.emit("")
                 return
 
-        from app.suno_downloader import SunoDownloadWorker
-        self.lbl_download_status.setText("⬇️ Downloading Suno Audio + Lyrics + Cover Art...")
+        self.lbl_download_status.setText("⬇️ Downloading Suno Studio WAV + Lyrics + Cover Art...")
         self.btn_quick_dl.setEnabled(False)
 
         worker = SunoDownloadWorker(input_url_or_uuid=url, media_format="bundle", parent=self)
@@ -908,11 +924,11 @@ class SunoBrowserView(QWidget):
                 has_audio = bool(aud_asset and Path(aud_asset).exists()) or p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg")
                 if has_audio:
                     self.last_downloaded_audio_path = aud_asset or path
-                    self.lbl_download_status.setText(f"✅ Saved Audio + Lyric + Art: {Path(self.last_downloaded_audio_path).name}")
+                    self.lbl_download_status.setText(f"✅ Saved WAV + Lyric + Art: {Path(self.last_downloaded_audio_path).name}")
                     self.btn_load_dl_to_editor.setEnabled(True)
                     self.btn_load_dl_to_master.setEnabled(True)
                 else:
-                    self.lbl_download_status.setText("✅ Saved Cover Art + Lyrics! Opening song page for official MP3/WAV...")
+                    self.lbl_download_status.setText("✅ Saved Cover Art + Lyrics! Opening song page (MP3 auto-converts to WAV)...")
                     if isinstance(meta, dict) and meta.get("page_url"):
                         self.navigate_to(str(meta["page_url"]))
                 self.txt_quick_dl.clear()

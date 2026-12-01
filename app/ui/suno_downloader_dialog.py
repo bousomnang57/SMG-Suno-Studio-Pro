@@ -340,7 +340,7 @@ class SunoLinkDownloadDialog(QDialog):
 
         self.btn_dl_bundle = QPushButton("✨ Save All 3 (Audio+Lyric+Art)")
         self.btn_dl_bundle.setObjectName("primaryGenerateButton")
-        self.btn_dl_bundle.setToolTip("Download MP3 Audio + HD Cover Art + Clean Lyrics .txt directly into a song folder")
+        self.btn_dl_bundle.setToolTip("Download Studio WAV Audio + HD Cover Art + Clean Lyrics .txt directly into a song folder")
         self.btn_dl_bundle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_bundle.clicked.connect(lambda: self._trigger_download("bundle"))
         grid.addWidget(self.btn_dl_bundle)
@@ -475,7 +475,7 @@ class SunoLinkDownloadDialog(QDialog):
         self.combo_bulk_fmt.addItem("🎬 MP4 Video", "mp4")
         self.combo_bulk_fmt.addItem("🖼️ Cover Artwork (.jpg)", "cover")
         self.combo_bulk_fmt.addItem("📝 Lyrics (.txt)", "lyrics")
-        self.combo_bulk_fmt.addItem("✨ Save All 3 (Audio+Lyric+Art)", "bundle")
+        self.combo_bulk_fmt.addItem("✨ Save All 3 (WAV+Lyric+Art)", "bundle")
         self.combo_bulk_fmt.addItem("📦 Full Bundle (ZIP)", "pack")
         b_ctrl.addWidget(self.combo_bulk_fmt)
 

@@ -367,6 +367,9 @@ class SunoLinkParser:
                                 continue
                             if u and "/api/forbidden" not in u.lower() and u not in aud_cands:
                                 aud_cands.append(u)
+                    raw_wav = str(clip.get("wav_url") or "").strip()
+                    if raw_wav and "/api/forbidden" not in raw_wav.lower() and raw_wav not in aud_cands:
+                        aud_cands.append(raw_wav)
                     raw_aud = str(clip.get("audio_url") or "").strip()
                     aud_forbidden = "/api/forbidden" in raw_aud.lower()
                     if raw_aud and not aud_forbidden and raw_aud not in aud_cands:
@@ -577,7 +580,7 @@ class SunoDownloadWorker(QThread):
     def __init__(
         self,
         input_url_or_uuid: str,
-        media_format: str = "mp3",  # "mp3", "wav", "original", "mp4", "png", "lyrics", "pack", "zip"
+        media_format: str = "mp3",  # "mp3", "wav", "bundle", "original", "mp4", "png", "lyrics", "pack", "zip"
         custom_destination_dir: Optional[str] = None,
         custom_filename: Optional[str] = None,
         parent=None,
@@ -694,6 +697,18 @@ class SunoDownloadWorker(QThread):
         tmp_img.replace(final_cover)
         return final_cover
 
+    def _ensure_wav_output(self, raw_path: Path, src_ext: str, out_dir: Path, base_stem: str) -> str:
+        """Convert downloaded source stream to lossless PCM Studio WAV (44.1kHz) unless already WAV."""
+        if src_ext == ".wav":
+            return str(raw_path)
+        self.status_message.emit("🎚️ Converting Audio to Lossless Studio WAV (PCM 44.1kHz)...")
+        wav_path = self._unique_path(out_dir, base_stem, ".wav")
+        if SunoAudioConverter.convert_to_wav(str(raw_path), str(wav_path)):
+            raw_path.unlink(missing_ok=True)
+            return str(wav_path)
+        self.status_message.emit("⚠️ WAV conversion unavailable; saved original stream.")
+        return str(raw_path)
+
     def run(self):
         try:
             self.status_message.emit("🔍 Resolving Suno link & metadata...")
@@ -808,8 +823,9 @@ class SunoDownloadWorker(QThread):
                 return
 
             raw_head = tmp_raw.read_bytes()[:16]
-            is_mp4_m4a = b"ftyp" in raw_head or ".m4a" in used_audio_url.lower()
-            src_ext = ".m4a" if is_mp4_m4a else ".mp3"
+            is_wav = raw_head.startswith(b"RIFF") or ".wav" in used_audio_url.lower()
+            is_mp4_m4a = (not is_wav) and (b"ftyp" in raw_head or ".m4a" in used_audio_url.lower())
+            src_ext = ".wav" if is_wav else (".m4a" if is_mp4_m4a else ".mp3")
             raw_path = self._unique_path(bundle_dir, base_stem, src_ext)
             tmp_raw.replace(raw_path)
 
@@ -821,18 +837,12 @@ class SunoDownloadWorker(QThread):
                 assets["audio"] = str(raw_path)
 
             elif self.media_format == "wav":
-                self.status_message.emit("🎚️ Converting to Lossless Studio WAV (PCM 44.1kHz)...")
-                wav_path = self._unique_path(bundle_dir, base_stem, ".wav")
-                if SunoAudioConverter.convert_to_wav(str(raw_path), str(wav_path)):
-                    final_output_path = str(wav_path)
-                    raw_path.unlink(missing_ok=True)
-                else:
-                    self.status_message.emit("⚠️ WAV conversion unavailable; saved original stream.")
+                final_output_path = self._ensure_wav_output(raw_path, src_ext, bundle_dir, base_stem)
                 assets["audio"] = final_output_path
 
             elif self.media_format == "mp3":
                 if src_ext != ".mp3":
-                    self.status_message.emit("🎵 Transcoding .m4a stream to MP3 (320k)...")
+                    self.status_message.emit("🎵 Transcoding stream to MP3 (320k)...")
                     mp3_path = self._unique_path(bundle_dir, base_stem, ".mp3")
                     if SunoAudioConverter.convert_to_mp3(str(raw_path), str(mp3_path)):
                         final_output_path = str(mp3_path)
@@ -840,14 +850,8 @@ class SunoDownloadWorker(QThread):
                 assets["audio"] = final_output_path
 
             elif self.media_format == "bundle":
-                # Save All 3 cleanly in a song folder: Audio (.mp3), Cover Art (.jpg/.png), Lyrics (.txt)
-                audio_out = str(raw_path)
-                if src_ext != ".mp3":
-                    self.status_message.emit("🎵 Transcoding Audio to MP3 (320k)...")
-                    mp3_path = self._unique_path(bundle_dir, base_stem, ".mp3")
-                    if SunoAudioConverter.convert_to_mp3(str(raw_path), str(mp3_path)):
-                        audio_out = str(mp3_path)
-                        raw_path.unlink(missing_ok=True)
+                # Save All 3 cleanly in a song folder: Audio (.wav), Cover Art (.jpg/.png), Lyrics (.txt)
+                audio_out = self._ensure_wav_output(raw_path, src_ext, bundle_dir, base_stem)
                 self.status_message.emit("🖼️ Saving HD Cover Art & 📝 Clean Lyrics...")
                 txt_path = self._unique_path(bundle_dir, f"{base_stem}_Lyrics", ".txt")
                 self._write_clean_lyrics_txt(txt_path, metadata, uuid)
@@ -925,6 +929,33 @@ class SunoDownloadWorker(QThread):
                     self.progress.emit(percent, downloaded, total_size, current_speed)
 
         return output_path.exists() and output_path.stat().st_size > 0
+
+
+class SunoWavConvertWorker(QThread):
+    """Converts a browser-downloaded MP3/M4A file into Lossless Studio WAV without blocking the UI."""
+
+    finished = pyqtSignal(bool, str)  # (converted_ok, final_audio_path)
+
+    def __init__(self, src_path: str, remove_source: bool = True, parent=None):
+        super().__init__(parent)
+        self.src_path = Path(src_path)
+        self.remove_source = remove_source
+
+    def run(self):
+        src = self.src_path
+        if not src.exists() or src.stat().st_size == 0:
+            self.finished.emit(False, str(src))
+            return
+        if src.suffix.lower() == ".wav":
+            self.finished.emit(True, str(src))
+            return
+        wav_path = SunoDownloadWorker._unique_path(src.parent, src.stem, ".wav")
+        if SunoAudioConverter.convert_to_wav(str(src), str(wav_path)):
+            if self.remove_source:
+                src.unlink(missing_ok=True)
+            self.finished.emit(True, str(wav_path))
+        else:
+            self.finished.emit(False, str(src))
 
 
 class SunoBulkDownloadWorker(QThread):
