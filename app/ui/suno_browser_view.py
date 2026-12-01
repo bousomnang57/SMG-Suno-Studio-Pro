@@ -1212,7 +1212,22 @@ class SunoBrowserView(QWidget):
                 if (!el) return false;
                 if (typeof el.focus === 'function') el.focus();
                 if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {{
-                    el.textContent = val;
+                    let inserted = false;
+                    try {{
+                        if (window.getSelection && document.createRange) {{
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            const sel = window.getSelection();
+                            sel.removeAllRanges();
+                            sel.addRange(range);
+                        }}
+                        if (typeof document.execCommand === 'function') {{
+                            inserted = document.execCommand('insertText', false, val);
+                        }}
+                    }} catch (_e) {{}}
+                    if (!inserted) {{
+                        el.textContent = val;
+                    }}
                     try {{
                         el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: val }}));
                     }} catch (_e) {{
@@ -1242,12 +1257,23 @@ class SunoBrowserView(QWidget):
                 return true;
             }}
 
+            function isMainLyricsHint(h) {{
+                return /write your lyrics|one line at a time|add your own lyrics|\\[verse\\]|enter your own|song words/i.test(h || '');
+            }}
+
             function isLyricistBox(el) {{
-                if (!el || el.tagName !== 'TEXTAREA') return false;
+                if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) return false;
                 const h = ((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.name || '')).toLowerCase();
+                if (isMainLyricsHint(h)) return false;
                 if (/write a .*song|song about|lyricist|describe your song idea|prompt for lyrics/i.test(h)) return true;
+                // Only inspect immediate tight wrapper that contains JUST this box (never the shared Lyrics card)
                 let p = el.parentElement;
-                for (let d = 0; d < 4 && p; d++) {{
+                for (let d = 0; d < 2 && p; d++) {{
+                    const nestedTas = Array.from(p.querySelectorAll('textarea')).filter(t => isVisible(t) && t !== el);
+                    if (nestedTas.length > 0) break;
+                    const hasLyricsHdr = Array.from(p.querySelectorAll('h1,h2,h3,h4,label,span,button'))
+                        .some(n => /^[\\s▾▸v>]*lyrics$/i.test((n.innerText || n.textContent || '').trim()));
+                    if (hasLyricsHdr) break;
                     const pt = (p.innerText || p.textContent || '').slice(0, 120).toLowerCase();
                     if (/\\+?\\s*lyricist|write a blues song|write a .*song about/i.test(pt)) return true;
                     p = p.parentElement;
@@ -1273,11 +1299,14 @@ class SunoBrowserView(QWidget):
                 let p = el.parentElement;
                 let collected = [];
                 for (let d = 0; d < 4 && p; d++) {{
-                    const lbls = Array.from(p.querySelectorAll('label, h1, h2, h3, h4, legend, span, p'))
+                    const subFields = Array.from(p.querySelectorAll('textarea, input:not([type="hidden"]), [contenteditable="true"]'))
+                        .filter(f => isVisible(f) && !isLyricistBox(f) && !isSearchOrNavInput(f));
+                    if (subFields.length > 1) break;
+                    const lbls = Array.from(p.querySelectorAll('label, h1, h2, h3, h4, legend, span, p, button'))
                         .filter(n => n !== el && !n.contains(el) && n.children.length <= 2);
                     for (const n of lbls) {{
                         const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
-                        if (t && t.length <= 42) collected.push(t.toLowerCase());
+                        if (t && t.length <= 42 && !/lyricist|write a .*song/i.test(t)) collected.push(t.toLowerCase());
                     }}
                     if (collected.length >= 3) break;
                     p = p.parentElement;
@@ -1286,12 +1315,14 @@ class SunoBrowserView(QWidget):
             }}
 
             function findLyricistContainer() {{
-                const tas = Array.from(document.querySelectorAll('textarea')).filter(isVisible);
+                const tas = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type])')).filter(isVisible);
                 for (const ta of tas) {{
                     if (isLyricistBox(ta)) {{
                         let p = ta.parentElement;
-                        for (let d = 0; d < 4 && p; d++) {{
-                            if (p.querySelector('button')) return {{ container: p, textarea: ta }};
+                        for (let d = 0; d < 3 && p; d++) {{
+                            if (p.querySelector('button') && !/lyrics/i.test((p.querySelector('h1,h2,h3,h4')?.innerText || '').trim())) {{
+                                return {{ container: p, textarea: ta }};
+                            }}
                             p = p.parentElement;
                         }}
                         return {{ container: ta.parentElement, textarea: ta }};
@@ -1484,9 +1515,23 @@ class SunoBrowserView(QWidget):
                 }}
             }}
 
-            // Dismiss + Lyricist overlay so main Custom Lyrics box is unobstructed
+            // Dismiss + Lyricist overlay ONLY if it has a blocking Close/Dismiss button and distinct popover
             if (data.mode === 'all' || data.mode === 'lyrics') {{
                 closeLyricistPopover();
+            }}
+
+            // Expand collapsed "Lyrics" accordion if present
+            let openedLyricsAcc = false;
+            if (data.mode === 'all' || data.mode === 'lyrics') {{
+                const lyrAccBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
+                for (const b of lyrAccBtns) {{
+                    const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    if (bt === 'lyrics' && b.getAttribute('aria-expanded') === 'false') {{
+                        b.click();
+                        openedLyricsAcc = true;
+                        break;
+                    }}
+                }}
             }}
 
             // 2. Expand "More Options" accordion if collapsed when filling all/negative/options
@@ -1568,7 +1613,7 @@ class SunoBrowserView(QWidget):
                 (data.style && !filled.includes('style')) ||
                 (data.lyrics && !filled.includes('lyrics'))
             );
-            const needRetry = !data.is_retry && (openedCustom || openedMoreOpts || missingCore);
+            const needRetry = !data.is_retry && (openedCustom || openedLyricsAcc || openedMoreOpts || missingCore);
             if (needRetry) filled.push('__retry__');
             return filled.join(',') || 'copied_fallback';
         }})();
