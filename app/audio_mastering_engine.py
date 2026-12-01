@@ -166,6 +166,28 @@ CONVOLVER_PRESETS: List[str] = [
 ]
 
 FL_EDITION_PROFILES: Dict[str, Dict[str, object]] = {
+    "Deep Human Voice Studio Master (-14 LUFS)": {
+        "target_preset": "All 25 Distributors Universal (-14.0 LUFS)",
+        "eq_gains": (0, 1, -2, -2, 1, 1, 1),
+        "linear_phase_eq": True,
+        "maximus_enabled": True,
+        "maximus_sat": 24,
+        "transient_attack": 8,
+        "transient_sustain": 6,
+        "deharsh": 78,
+        "debox": 82,
+        "deesser": 64,
+        "exciter": 28,
+        "human_warmth": 78,
+        "human_demetal": 84,
+        "tube_mic": 48,
+        "human_voice_preset": "Deep Studio U47 + LA-2A Human Voice",
+        "width": 116,
+        "reverb": 9,
+        "convolver": "Vintage Console Tape",
+        "tape": 34,
+        "soft_clip": 18,
+    },
     "Human Studio Vocal & Analog Master (-14 LUFS)": {
         "target_preset": "All 25 Distributors Universal (-14.0 LUFS)",
         "eq_gains": (0, 1, -2, -2, 1, 1, 2),
@@ -1369,36 +1391,128 @@ class AudioMasteringEngine:
         tube_pct: float = 40.0,
     ) -> np.ndarray:
         """
-        Shapes the center Mid vocal stem with chest warmth, de-harsh smoothing, asymmetrical
-        tube-mic odd/even harmonics, and ultra-short console booth early reflections.
+        Deep Human Voice Studio Chain on center Mid channel:
+        1. Chest & throat formant sculpting (162Hz deep chest, 325Hz hollow cut, 1.45kHz throat body)
+        2. Dynamic vocal presence de-harshing (2.6kHz-4.8kHz envelope-following + gentle 6.45kHz polish)
+        3. LA-2A style soft-knee optical vocal glue strictly on 150Hz-6kHz vocal core
+        4. Band-limited Neumann U47 / Neve 1073 tube harmonics (160Hz-5.5kHz only, zero kick-vocal IMD)
         """
+        if len(mid) == 0:
+            return mid
         out = mid.astype(np.float32)
-        if warmth_pct > 5.0:
-            chest_g = 2.1 * (float(warmth_pct) / 100.0)
-            out = AudioBiquadFilter("peaking", 185.0, float(sr), q=1.35, gain_db=chest_g).process(out)
-            out = AudioBiquadFilter("peaking", 660.0, float(sr), q=1.5, gain_db=chest_g * 0.45).process(out)
+        wf = max(0.0, min(1.0, float(warmth_pct) / 100.0))
+        cf = max(0.0, min(1.0, float(demetal_pct) / 100.0))
+        tf = max(0.0, min(1.0, float(tube_pct) / 100.0))
 
-        if demetal_pct > 5.0:
-            cf = float(demetal_pct) / 100.0
-            out = AudioBiquadFilter("peaking", 3850.0, float(sr), q=3.8, gain_db=-1.5 * cf).process(out)
-            out = AudioBiquadFilter("peaking", 6450.0, float(sr), q=3.5, gain_db=-1.9 * cf).process(out)
+        # 1. Deep chest warmth + hollow 325Hz cardboard cut + intimate 1.45kHz throat body
+        if wf > 0.05:
+            out = AudioBiquadFilter("peaking", 162.0, float(sr), q=1.18, gain_db=1.8 * wf).process(out)
+            out = AudioBiquadFilter("peaking", 325.0, float(sr), q=2.2, gain_db=-1.5 * wf).process(out)
+            out = AudioBiquadFilter("peaking", 1450.0, float(sr), q=1.1, gain_db=0.9 * wf).process(out)
 
-        if tube_pct > 5.0:
-            sat_amt = (float(tube_pct) / 100.0) * 0.14
-            m64 = out.astype(np.float64)
-            even_h = (m64 ** 2) - np.mean(m64 ** 2)
-            odd_h = np.tanh(m64 * 1.65) - m64
-            out = np.clip(m64 + sat_amt * (0.65 * even_h + 0.35 * odd_h), -1.5, 1.5).astype(np.float32)
+        # 2. Dynamic envelope-following vocal presence de-harshing (2.6kHz - 4.8kHz) + light 6.45kHz polish
+        if cf > 0.05 and len(out) > 256:
+            h_band = AudioBiquadFilter("high_pass", 2600.0, float(sr), q=0.8).process(out)
+            h_band = AudioBiquadFilter("low_pass", 4800.0, float(sr), q=0.8).process(h_band)
+            hop = max(1, int(sr * 0.0025))
+            n = len(out)
+            n_blk = max(1, (n + hop - 1) // hop)
+            pad_n = n_blk * hop - n
 
-        # Short 7ms + 13ms studio vocal-booth early reflections for natural mic proximity
-        if warmth_pct > 25.0 and len(out) > int(sr * 0.02):
-            d1, d2 = int(sr * 0.007), int(sr * 0.013)
-            er = np.zeros_like(out)
-            er[d1:] += out[:-d1] * 0.045
-            er[d2:] += out[:-d2] * 0.028
-            er = AudioBiquadFilter("low_pass", 3600.0, float(sr), q=0.707).process(er)
-            er_scale = min(1.0, float(warmth_pct) / 100.0)
-            out = (out + er * er_scale).astype(np.float32)
+            def _mid_rms(buf: np.ndarray) -> np.ndarray:
+                sq = buf.astype(np.float64) ** 2
+                if pad_n > 0:
+                    sq = np.concatenate([sq, np.zeros(pad_n, dtype=np.float64)])
+                return np.sqrt(np.mean(sq.reshape(n_blk, hop), axis=1) + 1e-12)
+
+            h_env = AudioMasteringEngine._smooth_envelope(_mid_rms(h_band), hop / float(sr), attack_ms=4.0, release_ms=55.0)
+            f_env = AudioMasteringEngine._smooth_envelope(_mid_rms(out), hop / float(sr), attack_ms=15.0, release_ms=110.0)
+            ratio = h_env / np.maximum(1e-5, f_env * 0.34)
+            excess = np.maximum(0.0, ratio - 1.0)
+            cut_frac = np.clip(excess * cf * 0.52, 0.0, 0.48)
+            blk_idx = np.linspace(0.0, n_blk - 1.0, n)
+            cut_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), cut_frac).astype(np.float32)
+            out = (out - h_band * cut_samp).astype(np.float32)
+            out = AudioBiquadFilter("peaking", 6450.0, float(sr), q=3.8, gain_db=-1.1 * cf).process(out)
+
+        # 3. LA-2A style optical vocal glue on 150Hz - 6kHz center vocal core (preserves sub & air)
+        opto_amt = min(1.0, 0.6 * wf + 0.4 * tf)
+        if opto_amt > 0.12 and len(out) > 512:
+            v_core = AudioBiquadFilter("high_pass", 150.0, float(sr), q=0.707).process(out)
+            v_core = AudioBiquadFilter("low_pass", 6000.0, float(sr), q=0.707).process(v_core)
+            hop = max(1, int(sr * 0.003))
+            n = len(out)
+            n_blk = max(1, (n + hop - 1) // hop)
+            pad_n = n_blk * hop - n
+            v_sq = v_core.astype(np.float64) ** 2
+            if pad_n > 0:
+                v_sq = np.concatenate([v_sq, np.zeros(pad_n, dtype=np.float64)])
+            v_rms = np.sqrt(np.mean(v_sq.reshape(n_blk, hop), axis=1) + 1e-12)
+            v_env = AudioMasteringEngine._smooth_envelope(v_rms, hop / float(sr), attack_ms=10.0, release_ms=115.0)
+            active = v_env[v_env > 1e-4]
+            if len(active) > 8:
+                thresh = max(0.03, float(np.percentile(active, 70)) * 0.85)
+                over_db = 20.0 * np.log10(np.maximum(1.0, v_env / thresh))
+                # Soft-knee 2:1 opto gain reduction capped at 3.0 dB
+                gr_db = np.minimum(3.0, over_db * 0.5 * opto_amt)
+                makeup_db = float(np.mean(gr_db)) * 0.35
+                g_blk = 10.0 ** ((makeup_db - gr_db) / 20.0)
+                blk_idx = np.linspace(0.0, n_blk - 1.0, n)
+                g_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), g_blk).astype(np.float32)
+                out = ((out - v_core) + v_core * g_samp).astype(np.float32)
+
+        # 4. Band-limited Neumann U47 / Neve 1073 tube harmonics (160Hz - 5.5kHz vocal core only)
+        if tf > 0.05 and len(out) > 256:
+            v_sat = AudioBiquadFilter("high_pass", 160.0, float(sr), q=0.707).process(out)
+            v_sat = AudioBiquadFilter("low_pass", 5500.0, float(sr), q=0.707).process(v_sat)
+            v64 = v_sat.astype(np.float64)
+            rms_ref = max(0.04, float(np.sqrt(np.mean(v64 ** 2) + 1e-12)))
+            norm_scale = rms_ref * 3.2
+            v_norm = np.clip(v64 / norm_scale, -2.5, 2.5)
+            even_h = (v_norm ** 2) - float(np.mean(v_norm ** 2))
+            odd_h = np.tanh(v_norm * 1.45) - v_norm
+            harm = ((0.68 * even_h + 0.32 * odd_h) * norm_scale).astype(np.float32)
+            harm = AudioBiquadFilter("high_pass", 180.0, float(sr), q=0.707).process(harm)
+            harm = AudioBiquadFilter("low_pass", 7200.0, float(sr), q=0.707).process(harm)
+            out = np.clip(out + harm * (tf * 0.14), -1.5, 1.5).astype(np.float32)
+
+        return out
+
+    @staticmethod
+    def apply_side_vocal_booth_air(
+        mid: np.ndarray,
+        side: np.ndarray,
+        sr: int,
+        warmth_pct: float = 65.0,
+    ) -> np.ndarray:
+        """
+        5. Haas-safe stereo Side-only vocal booth early reflections (11ms / 17ms decorrelated).
+        Cancels completely on mono sum (zero lead-vocal comb-filtering) while adding 3D booth air.
+        """
+        if warmth_pct <= 20.0 or len(mid) <= int(sr * 0.025):
+            return side
+        v_er = AudioBiquadFilter("high_pass", 350.0, float(sr), q=0.707).process(mid.astype(np.float32))
+        v_er = AudioBiquadFilter("low_pass", 4200.0, float(sr), q=0.707).process(v_er)
+        d1, d2 = int(sr * 0.011), int(sr * 0.017)
+        er_side = np.zeros_like(v_er)
+        er_side[d1:] += v_er[:-d1] * 0.042
+        er_side[d2:] -= v_er[:-d2] * 0.031
+        er_scale = min(1.0, float(warmth_pct) / 100.0)
+        return (side + er_side * er_scale).astype(np.float32)
+
+    @staticmethod
+    def apply_analog_tape_silk(data: np.ndarray, sr: int, tape_warmth: float = 0.30) -> np.ndarray:
+        """
+        6. Analog 15 IPS console tape saturation + gentle >16.2kHz transformer silk smoothing.
+        """
+        if len(data) == 0 or tape_warmth <= 0.02:
+            return data
+        drive = 1.0 + float(tape_warmth) * 0.45
+        out = (np.tanh(data * drive) / np.tanh(drive)).astype(np.float32)
+        if sr >= 40000:
+            silk_cut = -min(1.8, float(tape_warmth) * 4.5)
+            if silk_cut <= -0.15:
+                out = AudioBiquadFilter("high_shelf", 16200.0, float(sr), q=0.65, gain_db=silk_cut).process(out)
         return out
 
     @staticmethod
@@ -1673,6 +1787,9 @@ class AudioMasteringEngine:
                 mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
                     mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
                 )
+                side = AudioMasteringEngine.apply_side_vocal_booth_air(
+                    mid, side, sr, warmth_pct=human_voice_warmth
+                )
 
                 if "Vocal Boost" in vocal_focus_mode:
                     mid = AudioBiquadFilter("peaking", 2200.0, float(sr), q=0.9, gain_db=2.5).process(mid)
@@ -1699,8 +1816,7 @@ class AudioMasteringEngine:
                     data = data * (1.0 - reverb_mix * 0.35) + rev * float(reverb_mix)
 
             if tape_warmth > 0.02:
-                drive = 1.0 + float(tape_warmth) * 0.45
-                data = np.tanh(data * drive) / np.tanh(drive)
+                data = AudioMasteringEngine.apply_analog_tape_silk(data, sr, tape_warmth=float(tape_warmth))
 
         # Stage 7: 4x Oversampled Lookahead Fruity Limiter & Loudness Normalization
         update_progress(90, "Stage 7/7: 4x Lookahead True-Peak Limiter & LUFS normalization...")

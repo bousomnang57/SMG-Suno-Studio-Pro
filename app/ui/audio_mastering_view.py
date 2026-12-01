@@ -1191,6 +1191,7 @@ class AudioMasteringView(QWidget):
         l_mb.addWidget(QLabel("Human Voice Preset:"), 1, 0)
         self.combo_human_voice_preset = QComboBox()
         self.combo_human_voice_preset.addItems([
+            "Deep Studio U47 + LA-2A Human Voice",
             "Neumann U87 Warm Pop Vocal",
             "Crystal K-Pop / EDM Lead Vocal",
             "Khmer Soulful Acoustic Human",
@@ -2331,20 +2332,28 @@ class AudioMasteringView(QWidget):
     # ── Human Voice AI Naturalizer & 25-Distributor Handlers ──
 
     def _apply_human_voice_preset(self, idx: int):
-        if idx == 0:  # Neumann U87 Warm Pop Vocal
+        if idx == 0:  # Deep Studio U47 + LA-2A Human Voice
+            self.slider_human_warmth.setValue(78)
+            self.slider_human_demetal.setValue(84)
+            self.slider_tube_mic.setValue(48)
+            self.slider_deharsh.setValue(78)
+            self.slider_debox.setValue(82)
+            self.slider_deesser.setValue(64)
+            self.slider_exciter.setValue(28)
+        elif idx == 1:  # Neumann U87 Warm Pop Vocal
             self.slider_human_warmth.setValue(72)
             self.slider_human_demetal.setValue(80)
             self.slider_tube_mic.setValue(48)
             self.slider_deharsh.setValue(75)
             self.slider_debox.setValue(82)
             self.slider_deesser.setValue(60)
-        elif idx == 1:  # Crystal K-Pop / EDM Lead Vocal
+        elif idx == 2:  # Crystal K-Pop / EDM Lead Vocal
             self.slider_human_warmth.setValue(55)
             self.slider_human_demetal.setValue(85)
             self.slider_tube_mic.setValue(35)
             self.slider_exciter.setValue(50)
             self.slider_deesser.setValue(65)
-        elif idx == 2:  # Khmer Soulful Acoustic Human
+        elif idx == 3:  # Khmer Soulful Acoustic Human
             self.slider_human_warmth.setValue(82)
             self.slider_human_demetal.setValue(70)
             self.slider_tube_mic.setValue(55)
@@ -2497,6 +2506,8 @@ class AudioMasteringView(QWidget):
             self.slider_debox.setValue(int(prof.get("debox", 80)))
             if hasattr(self, "slider_deesser") and "deesser" in prof:
                 self.slider_deesser.setValue(int(prof["deesser"]))
+            if hasattr(self, "slider_exciter") and "exciter" in prof:
+                self.slider_exciter.setValue(int(prof["exciter"]))
             if hasattr(self, "combo_human_voice_preset") and prof.get("human_voice_preset"):
                 hv_name = str(prof["human_voice_preset"])
                 if self.combo_human_voice_preset.findText(hv_name) >= 0:
