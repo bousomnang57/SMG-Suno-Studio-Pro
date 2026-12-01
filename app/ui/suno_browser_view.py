@@ -97,6 +97,8 @@ class SunoBrowserView(QWidget):
         self.last_downloaded_audio_path: str = ""
         self._last_js_executed: str = ""
         self._zoom_factor: float = 1.0
+        self._pending_autofill: Optional[tuple] = None  # (mode, auto_create)
+        self._pending_pass2_args: Optional[dict] = None
 
         self.account_slots = [
             "Account 1 (Primary)",
@@ -301,8 +303,8 @@ class SunoBrowserView(QWidget):
         self.btn_autofill_all = QPushButton("⚡ Auto-Fill All to Suno (Title + Style + Lyrics)")
         self.btn_autofill_all.setFixedHeight(34)
         self.btn_autofill_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and inject Title, Style, Lyrics & Exclude tags")
-        self.btn_autofill_all.clicked.connect(self.autofill_all_to_suno)
+        self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and inject Title, Style, Lyrics, Exclude & More Options")
+        self.btn_autofill_all.clicked.connect(lambda: self.autofill_all_to_suno(False))
         d_layout.addWidget(self.btn_autofill_all)
 
         # Editable Title Field
@@ -609,7 +611,7 @@ class SunoBrowserView(QWidget):
         self.btn_fs_autofill = QPushButton("⚡ Auto-Fill")
         self.btn_fs_autofill.setFixedHeight(24)
         self.btn_fs_autofill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fs_autofill.clicked.connect(self.autofill_all_to_suno)
+        self.btn_fs_autofill.clicked.connect(lambda: self.autofill_all_to_suno(False))
         fs_bar_layout.addWidget(self.btn_fs_autofill)
 
         self.btn_fs_exit = QPushButton("⛷️ Exit Full Screen (Esc / F11)")
@@ -692,6 +694,7 @@ class SunoBrowserView(QWidget):
             self.web_profile = profile
             self.web_page = page
             self.web_view.urlChanged.connect(lambda u: self.txt_url.setText(u.toString()))
+            self.web_view.loadFinished.connect(self._on_web_load_finished)
             self.web_view.loadProgress.connect(
                 lambda p: self.lbl_download_status.setText(f"🌐 Loading Suno website: {p}%")
                 if p < 100 else self.lbl_download_status.setText(f"✅ Suno Ready • {slot_name} • 1-Click Auto-Fill Armed")
@@ -1167,6 +1170,7 @@ class SunoBrowserView(QWidget):
         mode: str = "all",
         auto_create: bool = False,
         lyricist_prompt: str = "",
+        is_retry: bool = False,
     ) -> str:
         if title is None:
             title = self.txt_title.text().strip()
@@ -1194,24 +1198,53 @@ class SunoBrowserView(QWidget):
             "auto_create": bool(auto_create),
             "lyricist_prompt": lyricist_prompt,
             "more_options": more_opts,
+            "is_retry": bool(is_retry),
         }, ensure_ascii=False)
 
         return f"""
         (function() {{
             const data = {payload};
+
+            function isVisible(el) {{
+                if (!el) return false;
+                const cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+                if (el.offsetParent !== null) return true;
+                const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                if (rect && (rect.width > 0 || rect.height > 0)) return true;
+                return Boolean(cs && cs.position === 'fixed');
+            }}
+
             function setReactValue(el, val) {{
                 if (!el) return false;
-                el.focus();
+                if (typeof el.focus === 'function') el.focus();
+                if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {{
+                    el.textContent = val;
+                    try {{
+                        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: val }}));
+                    }} catch (_e) {{
+                        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    }}
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                    return true;
+                }}
                 const proto = el.tagName === 'TEXTAREA'
                     ? window.HTMLTextAreaElement.prototype
                     : window.HTMLInputElement.prototype;
                 const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {{
+                    el._valueTracker.setValue('');
+                }}
                 if (desc && desc.set) {{
                     desc.set.call(el, val);
                 }} else {{
                     el.value = val;
                 }}
-                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                try {{
+                    el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: val }}));
+                }} catch (_e) {{
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                }}
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
                 return true;
             }}
@@ -1222,15 +1255,45 @@ class SunoBrowserView(QWidget):
                 if (/write a .*song|song about|lyricist|describe your song idea|prompt for lyrics/i.test(h)) return true;
                 let p = el.parentElement;
                 for (let d = 0; d < 4 && p; d++) {{
-                    const pt = (p.innerText || '').slice(0, 120).toLowerCase();
+                    const pt = (p.innerText || p.textContent || '').slice(0, 120).toLowerCase();
                     if (/\\+?\\s*lyricist|write a blues song|write a .*song about/i.test(pt)) return true;
                     p = p.parentElement;
                 }}
                 return false;
             }}
 
+            function isSearchOrNavInput(el) {{
+                if (!el) return false;
+                if ((el.type || '').toLowerCase() === 'search') return true;
+                const h = ((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.name || '')).toLowerCase();
+                if (/\\bsearch\\b|filter songs/i.test(h)) return true;
+                let p = el.parentElement;
+                for (let d = 0; d < 5 && p; d++) {{
+                    const role = (p.getAttribute && (p.getAttribute('role') || '')).toLowerCase();
+                    if (p.tagName === 'NAV' || p.tagName === 'HEADER' || role === 'search') return true;
+                    p = p.parentElement;
+                }}
+                return false;
+            }}
+
+            function getSectionLabel(el) {{
+                let p = el.parentElement;
+                let collected = [];
+                for (let d = 0; d < 4 && p; d++) {{
+                    const lbls = Array.from(p.querySelectorAll('label, h1, h2, h3, h4, legend, span, p'))
+                        .filter(n => n !== el && !n.contains(el) && n.children.length <= 2);
+                    for (const n of lbls) {{
+                        const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+                        if (t && t.length <= 42) collected.push(t.toLowerCase());
+                    }}
+                    if (collected.length >= 3) break;
+                    p = p.parentElement;
+                }}
+                return collected.join(' | ');
+            }}
+
             function findLyricistContainer() {{
-                const tas = Array.from(document.querySelectorAll('textarea')).filter(e => e.offsetParent !== null);
+                const tas = Array.from(document.querySelectorAll('textarea')).filter(isVisible);
                 for (const ta of tas) {{
                     if (isLyricistBox(ta)) {{
                         let p = ta.parentElement;
@@ -1247,9 +1310,9 @@ class SunoBrowserView(QWidget):
             function closeLyricistPopover() {{
                 const found = findLyricistContainer();
                 if (!found || !found.container) return false;
-                const btns = Array.from(found.container.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                const btns = Array.from(found.container.querySelectorAll('button, [role="button"]')).filter(isVisible);
                 for (const b of btns) {{
-                    const t = (b.innerText || '').trim();
+                    const t = (b.innerText || b.textContent || '').trim();
                     const ar = (b.getAttribute('aria-label') || b.getAttribute('title') || '').toLowerCase();
                     if (t === '×' || t === '✕' || t.toLowerCase() === 'x' || /close|dismiss/i.test(ar)) {{
                         b.click();
@@ -1261,10 +1324,10 @@ class SunoBrowserView(QWidget):
 
             function clickGenerateInLyricist(container) {{
                 if (!container) return false;
-                const btns = Array.from(container.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                const btns = Array.from(container.querySelectorAll('button, [role="button"]')).filter(isVisible);
                 for (const b of btns) {{
                     const ar = (b.getAttribute('aria-label') || b.getAttribute('title') || '').toLowerCase();
-                    const txt = (b.innerText || '').trim().toLowerCase();
+                    const txt = (b.innerText || b.textContent || '').trim().toLowerCase();
                     if (/generate|submit|send/i.test(ar) || txt === 'generate' || txt === '↑') {{
                         if (!b.disabled && typeof b.click === 'function') {{
                             b.click();
@@ -1272,9 +1335,8 @@ class SunoBrowserView(QWidget):
                         }}
                     }}
                 }}
-                // Fallback: last primary non-close icon button inside popover
                 const cand = btns.filter(b => {{
-                    const t = (b.innerText || '').trim();
+                    const t = (b.innerText || b.textContent || '').trim();
                     const ar = (b.getAttribute('aria-label') || '').toLowerCase();
                     return t !== '×' && t !== '✕' && !/lyricist|close/i.test(ar + ' ' + t);
                 }});
@@ -1287,9 +1349,9 @@ class SunoBrowserView(QWidget):
 
             function findRowByLabel(labelRegex) {{
                 const nodes = Array.from(document.querySelectorAll('span, label, div, p'))
-                    .filter(el => el.offsetParent !== null && el.children.length <= 2);
+                    .filter(el => isVisible(el) && el.children.length <= 2);
                 for (const n of nodes) {{
-                    const txt = (n.innerText || '').trim();
+                    const txt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
                     if (txt && txt.length < 40 && labelRegex.test(txt)) {{
                         let row = n.parentElement;
                         for (let depth = 0; depth < 4 && row; depth++) {{
@@ -1306,9 +1368,9 @@ class SunoBrowserView(QWidget):
             function clickOptionButton(row, targetText) {{
                 if (!row || !targetText || targetText === 'Auto') return false;
                 const btns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]'))
-                    .filter(b => b.offsetParent !== null);
+                    .filter(isVisible);
                 for (const b of btns) {{
-                    if ((b.innerText || '').trim().toLowerCase() === targetText.toLowerCase()) {{
+                    if ((b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === targetText.toLowerCase()) {{
                         if (typeof b.click === 'function') b.click();
                         return true;
                     }}
@@ -1327,14 +1389,29 @@ class SunoBrowserView(QWidget):
                     return setReactValue(rangeEl, String(val));
                 }}
                 const ariaSlider = row.querySelector('[role="slider"]');
-                const track = (ariaSlider && ariaSlider.parentElement) || ariaSlider;
+                let track = ariaSlider;
+                let bestWidth = (ariaSlider && ariaSlider.getBoundingClientRect) ? ariaSlider.getBoundingClientRect().width : 0;
+                // Walk up inside row to select the full-width slider track/root (not narrow Radix thumb wrapper)
+                let cur = ariaSlider ? ariaSlider.parentElement : null;
+                for (let d = 0; d < 4 && cur && row.contains(cur); d++) {{
+                    const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+                    if (r && r.width > bestWidth && r.height <= 80) {{
+                        bestWidth = r.width;
+                        track = cur;
+                    }}
+                    cur = cur.parentElement;
+                }}
                 if (track && track.getBoundingClientRect) {{
                     const rect = track.getBoundingClientRect();
                     if (rect.width > 10) {{
                         const x = rect.left + clamped * rect.width;
                         const y = rect.top + rect.height / 2;
-                        for (const evType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {{
-                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, clientX: x, clientY: y }}));
+                        const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                        for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
+                            track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }}));
+                        }}
+                        for (const evType of ['mousedown', 'mouseup', 'click']) {{
+                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }}));
                         }}
                         return true;
                     }}
@@ -1344,7 +1421,7 @@ class SunoBrowserView(QWidget):
 
             if (data.mode === 'focused') {{
                 const active = document.activeElement;
-                if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {{
+                if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) {{
                     const val = isLyricistBox(active) ? data.lyricist_prompt : (data.lyrics || data.style || data.title);
                     return setReactValue(active, val) ? 'focused_ok' : 'no_focus';
                 }}
@@ -1355,9 +1432,9 @@ class SunoBrowserView(QWidget):
             if (data.mode === 'lyricist_generate') {{
                 let found = findLyricistContainer();
                 if (!found) {{
-                    const allBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                    const allBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
                     for (const b of allBtns) {{
-                        if (/lyricist|by line|auto/i.test((b.innerText || '').trim())) {{
+                        if (/lyricist|by line|auto/i.test((b.innerText || b.textContent || '').trim())) {{
                             b.click();
                             break;
                         }}
@@ -1372,14 +1449,43 @@ class SunoBrowserView(QWidget):
                 return 'lyricist_not_found';
             }}
 
-            // 1. Ensure Custom Mode toggle is active if present
-            const switches = Array.from(document.querySelectorAll('button, label, input[type="checkbox"], [role="switch"]'));
+            // 1. Ensure Custom Mode toggle / tab is active without accidentally toggling Custom OFF
+            let openedCustom = false;
+            const switches = Array.from(document.querySelectorAll('button, [role="tab"], [role="radio"], [role="switch"], label, input[type="checkbox"]')).filter(isVisible);
             for (const sw of switches) {{
-                const txt = (sw.innerText || sw.getAttribute('aria-label') || '').toLowerCase();
-                if (txt === 'custom' || txt.includes('custom mode')) {{
-                    const checked = sw.getAttribute('aria-checked') === 'true' || sw.checked === true;
-                    if (!checked && typeof sw.click === 'function') {{
-                        sw.click();
+                const txt = (sw.innerText || sw.textContent || sw.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                if (txt === 'custom' || txt === 'custom mode' || txt.includes('custom mode')) {{
+                    const ds = (sw.getAttribute('data-state') || '').toLowerCase();
+                    const checked = (
+                        sw.getAttribute('aria-checked') === 'true' ||
+                        sw.getAttribute('aria-selected') === 'true' ||
+                        sw.getAttribute('aria-pressed') === 'true' ||
+                        sw.checked === true ||
+                        ds === 'active' || ds === 'checked' || ds === 'on'
+                    );
+                    let simpleActive = false;
+                    if (sw.parentElement) {{
+                        const sibs = Array.from(sw.parentElement.querySelectorAll('button, [role="tab"], [role="radio"]'));
+                        for (const sb of sibs) {{
+                            if ((sb.innerText || sb.textContent || '').trim().toLowerCase() === 'simple') {{
+                                const sds = (sb.getAttribute('data-state') || '').toLowerCase();
+                                simpleActive = sb.getAttribute('aria-selected') === 'true' || sb.getAttribute('aria-pressed') === 'true' || sds === 'active';
+                            }}
+                        }}
+                    }}
+                    const explicitOff = (
+                        sw.getAttribute('aria-checked') === 'false' ||
+                        sw.getAttribute('aria-selected') === 'false' ||
+                        sw.getAttribute('aria-pressed') === 'false' ||
+                        sw.checked === false ||
+                        ds === 'inactive' || ds === 'off' || ds === 'unchecked'
+                    );
+                    const mainTaCount = Array.from(document.querySelectorAll('textarea')).filter(e => isVisible(e) && !isLyricistBox(e)).length;
+                    if (!checked && (simpleActive || explicitOff || mainTaCount < 2)) {{
+                        if (typeof sw.click === 'function') {{
+                            sw.click();
+                            openedCustom = true;
+                        }}
                     }}
                     break;
                 }}
@@ -1391,21 +1497,23 @@ class SunoBrowserView(QWidget):
             }}
 
             // 2. Expand "More Options" accordion if collapsed when filling all/negative/options
+            let openedMoreOpts = false;
             if (data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') {{
-                const moBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                const moBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
                 for (const b of moBtns) {{
-                    if (/more options/i.test((b.innerText || '').trim())) {{
+                    if (/more options/i.test((b.innerText || b.textContent || '').trim())) {{
                         const expanded = b.getAttribute('aria-expanded');
                         if (expanded === 'false' || !findRowByLabel(/weirdness/i)) {{
                             b.click();
+                            openedMoreOpts = true;
                         }}
                         break;
                     }}
                 }}
             }}
 
-            const fields = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type])'))
-                .filter(el => el.offsetParent !== null);
+            const fields = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type]), [contenteditable="true"]'))
+                .filter(el => isVisible(el) && !isSearchOrNavInput(el));
 
             let lyricsEl = null, styleEl = null, titleEl = null, negEl = null;
             for (const el of fields) {{
@@ -1414,24 +1522,32 @@ class SunoBrowserView(QWidget):
                     (el.placeholder || '') + ' ' +
                     (el.getAttribute('aria-label') || '') + ' ' +
                     (el.name || '') + ' ' +
-                    (el.id || '')
+                    (el.id || '') + ' ' +
+                    getSectionLabel(el)
                 ).toLowerCase();
 
-                if (!lyricsEl && el.tagName === 'TEXTAREA' && /lyric|write your lyrics|write your own|enter your own|verse|song words/i.test(hint)) {{
-                    lyricsEl = el;
-                }} else if (!styleEl && /style|genre|vibe|describe the style|sound/i.test(hint)) {{
-                    styleEl = el;
-                }} else if (!titleEl && /title|name your song|song name/i.test(hint)) {{
-                    titleEl = el;
-                }} else if (!negEl && /exclude|negative|avoid/i.test(hint)) {{
+                if (!negEl && /exclude|negative|avoid/i.test(hint)) {{
                     negEl = el;
+                }} else if (!lyricsEl && (el.tagName === 'TEXTAREA' || el.isContentEditable) && /\\blyrics?\\b|write your lyrics|write your own|enter your own|add your own lyrics|\\[verse\\]|song words/i.test(hint)) {{
+                    lyricsEl = el;
+                }} else if (!styleEl && /style|genre|vibe|describe the style|sound|enter styles|add styles|bpm|instrument/i.test(hint) && !/exclude/i.test(hint)) {{
+                    styleEl = el;
+                }} else if (!titleEl && /title|name your song|song name|enter a title/i.test(hint)) {{
+                    titleEl = el;
                 }}
             }}
 
-            // Fallback heuristic excluding + Lyricist popup textareas
-            const mainTextareas = fields.filter(el => el.tagName === 'TEXTAREA' && !isLyricistBox(el));
+            // Fallback heuristic excluding + Lyricist & Exclude textareas
+            const mainTextareas = fields.filter(el => (el.tagName === 'TEXTAREA' || el.isContentEditable) && !isLyricistBox(el) && el !== negEl);
             if (!lyricsEl && mainTextareas.length >= 1) lyricsEl = mainTextareas[0];
-            if (!styleEl && mainTextareas.length >= 2) styleEl = mainTextareas[1];
+            if (!styleEl) {{
+                const remStyle = mainTextareas.find(el => el !== lyricsEl && el !== negEl);
+                if (remStyle) styleEl = remStyle;
+            }}
+            if (!titleEl) {{
+                const textInputs = fields.filter(el => el.tagName === 'INPUT' && el !== negEl && el !== styleEl);
+                if (textInputs.length >= 1) titleEl = textInputs[textInputs.length - 1];
+            }}
 
             let filled = [];
             if ((data.mode === 'all' || data.mode === 'title') && data.title && setReactValue(titleEl, data.title)) filled.push('title');
@@ -1454,10 +1570,17 @@ class SunoBrowserView(QWidget):
                 if (mo.variety && varMap[mo.variety] !== undefined && setSliderRatio(findRowByLabel(/variety/i), varMap[mo.variety])) filled.push('variety');
             }}
 
-            if (data.auto_create && data.mode === 'all') {{
-                const btns = Array.from(document.querySelectorAll('button')).filter(b => b.offsetParent !== null);
+            const missingCore = data.mode === 'all' && (
+                (data.title && !filled.includes('title')) ||
+                (data.style && !filled.includes('style')) ||
+                (data.lyrics && !filled.includes('lyrics'))
+            );
+            const needRetry = !data.is_retry && (openedCustom || openedMoreOpts || missingCore);
+
+            if (data.auto_create && data.mode === 'all' && !needRetry) {{
+                const btns = Array.from(document.querySelectorAll('button')).filter(isVisible);
                 for (const b of btns) {{
-                    const txt = (b.innerText || '').trim().toLowerCase();
+                    const txt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
                     if ((txt === 'create' || txt.startsWith('create ')) && !b.disabled) {{
                         b.click();
                         filled.push('create_clicked');
@@ -1465,6 +1588,7 @@ class SunoBrowserView(QWidget):
                     }}
                 }}
             }}
+            if (needRetry) filled.push('__retry__');
             return filled.join(',') || 'copied_fallback';
         }})();
         """
@@ -1482,9 +1606,46 @@ class SunoBrowserView(QWidget):
                 return fitted
         return raw_style
 
+    def _on_web_load_finished(self, ok: bool):
+        if not ok or self._pending_autofill is None or self.web_view is None:
+            return
+        cur_url = self.web_view.url().toString().lower()
+        if "/create" not in cur_url:
+            return
+        mode, auto_create = self._pending_autofill
+        self._pending_autofill = None
+        if mode == "all":
+            QTimer.singleShot(650, lambda ac=auto_create: self.autofill_all_to_suno(auto_create=ac))
+        else:
+            QTimer.singleShot(650, lambda m=mode: self._inject_single_field(m))
+
+    def _run_autofill_pass2(self, args: dict):
+        if self.web_page is None:
+            return
+        js2 = self._build_autofill_js(
+            args.get("title"),
+            args.get("style"),
+            args.get("raw_lyrics"),
+            args.get("negative"),
+            mode=args.get("mode", "all"),
+            auto_create=bool(args.get("auto_create", False)),
+            is_retry=True,
+        )
+        self._last_js_executed = js2
+        self.web_page.runJavaScript(js2, self._on_js_autofill_result)
+
     def autofill_all_to_suno(self, auto_create: bool = False):
         """Inject clean Title, Style, Lyrics, Exclude & More Options into Suno (and optionally click Create)."""
         self.ensure_browser_initialized()
+
+        # Auto-pull active Studio song / queue if Suno dock fields are currently empty
+        if (
+            not self.txt_title.text().strip()
+            and not self.txt_style.toPlainText().strip()
+            and not self.txt_lyrics.toPlainText().strip()
+        ):
+            self.pull_from_studio_requested.emit()
+
         title = self.txt_title.text().strip()
         style = self._prepared_style_text()
         raw_lyrics = self.txt_lyrics.toPlainText().strip()
@@ -1496,23 +1657,45 @@ class SunoBrowserView(QWidget):
         if lyrics_clip:
             QApplication.clipboard().setText(lyrics_clip)
 
+        # Ensure we are on suno.com/create before injecting (unless currently signing in)
+        if self.web_view is not None:
+            cur_url = self.web_view.url().toString().lower()
+            is_auth = any(tok in cur_url for tok in ("accounts.google", "clerk.", "sign-in", "/login", "/signin", "oauth"))
+            if is_auth:
+                self.lbl_download_status.setText("🔐 Please finish signing in to Suno — clean Lyrics copied to clipboard!")
+                return
+            if cur_url and "/create" not in cur_url:
+                self._pending_autofill = ("all", bool(auto_create))
+                self.lbl_download_status.setText("🌐 Opening Suno Create page & queuing Auto-Fill All...")
+                self.navigate_to("https://suno.com/create")
+                return
+
         js = self._build_autofill_js(
-            title, style, raw_lyrics, negative, mode="all", auto_create=auto_create
+            title, style, raw_lyrics, negative, mode="all", auto_create=bool(auto_create), is_retry=False
         )
         self._last_js_executed = js
+        self._pending_pass2_args = {
+            "title": title,
+            "style": style,
+            "raw_lyrics": raw_lyrics,
+            "negative": negative,
+            "mode": "all",
+            "auto_create": bool(auto_create),
+        }
 
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
         else:
             self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
-        orig = self.btn_autofill_all.text()
+        base_btn_txt = "⚡ Auto-Fill All to Suno (Title + Style + Lyrics)"
         self.btn_autofill_all.setText("🚀 Creating Song..." if auto_create else "✓ Injected Cleanly & Copied!")
-        QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(orig))
+        QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(base_btn_txt))
 
     def trigger_suno_lyricist_generate(self):
         """Inject a clean song idea into Suno's '+ Lyricist' box and click its orange ↑ Generate button."""
         self.ensure_browser_initialized()
+        self._pending_pass2_args = None
         prompt_txt = self._build_lyricist_prompt()
         QApplication.clipboard().setText(prompt_txt)
         js = self._build_autofill_js(mode="lyricist_generate", lyricist_prompt=prompt_txt)
@@ -1543,16 +1726,40 @@ class SunoBrowserView(QWidget):
         if clip_val:
             QApplication.clipboard().setText(clip_val)
 
-        js = self._build_autofill_js(title, style, raw_lyrics, negative, mode=field_mode)
+        js = self._build_autofill_js(title, style, raw_lyrics, negative, mode=field_mode, is_retry=False)
         self._last_js_executed = js
+        self._pending_pass2_args = (
+            {
+                "title": title,
+                "style": style,
+                "raw_lyrics": raw_lyrics,
+                "negative": negative,
+                "mode": field_mode,
+                "auto_create": False,
+            }
+            if field_mode in ("lyrics", "style", "title", "negative", "options")
+            else None
+        )
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
         else:
             self.lbl_download_status.setText(f"✓ Copied & prepared '{field_mode}' for Suno!")
 
     def _on_js_autofill_result(self, result):
-        res_str = str(result or "")
-        if res_str and res_str not in ("copied_fallback", "no_focus"):
+        tokens = [t.strip() for t in str(result or "").split(",") if t.strip()]
+        need_retry = "__retry__" in tokens
+        clean_tokens = [t for t in tokens if t != "__retry__"]
+
+        if need_retry and self._pending_pass2_args and self.web_page is not None:
+            args = self._pending_pass2_args
+            self._pending_pass2_args = None
+            self.lbl_download_status.setText("⏳ Switching Suno to Custom / More Options & completing Auto-Fill...")
+            QTimer.singleShot(350, lambda a=args: self._run_autofill_pass2(a))
+            return
+
+        self._pending_pass2_args = None
+        res_str = ", ".join(clean_tokens)
+        if res_str and res_str not in ("copied_fallback", "no_focus", "lyricist_not_found"):
             self.lbl_download_status.setText(f"⚡ Auto-filled Suno fields: {res_str} (also copied to clipboard)")
         else:
             self.lbl_download_status.setText("📋 Copied to clipboard! Click target box in Suno and press Ctrl+V.")
