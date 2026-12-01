@@ -925,6 +925,8 @@ class GenerateLyricWorker(QThread):
         banned_titles, banned_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=40, max_hooks=16)
 
         def _ensure_unique(title_val: str, lyrics_val: str) -> tuple[str, str]:
+            from app.humanizer_engine import HumanizerEngine
+
             cur_t, cur_l = title_val, lyrics_val
             is_dup, _ = BatchMemoryVault.is_duplicate(cur_t, cur_l)
             if is_dup:
@@ -936,6 +938,21 @@ class GenerateLyricWorker(QThread):
                 )
                 cur_t = mutated["title"]
                 cur_l = mutated["lyrics"]
+
+            # Automatic Humanizer Pass for single-song generation (removes AI clichés,
+            # adds natural vocal phrasing & enriches any [Style: ...] header for human vocal warmth)
+            if self.params.get("auto_humanize", True):
+                cur_l = HumanizerEngine.humanize_lyrics_locally(cur_l, language)
+                st_m = re.search(r"(?im)^(\s*\[Style:\s*)(.*?)(\]\s*)$", cur_l)
+                if st_m:
+                    eng_name = str(config_manager.get("suno_engine", "Suno v6 Pro / Max (1000 chars)"))
+                    lim_m = re.search(r"(\d+)\s*(?:chars|c\b)", eng_name, re.I) or re.search(r"\((\d+)", eng_name)
+                    s_lim = int(lim_m.group(1)) if lim_m else 1000
+                    enriched_st = HumanizerEngine.humanize_style_prompt_locally(
+                        st_m.group(2).strip(), language=language, max_chars=s_lim
+                    )
+                    cur_l = cur_l[:st_m.start()] + f"{st_m.group(1)}{enriched_st}{st_m.group(3)}" + cur_l[st_m.end():]
+
             BatchMemoryVault.record_single_song(
                 title=cur_t,
                 lyrics=cur_l,

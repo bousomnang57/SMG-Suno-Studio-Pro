@@ -324,6 +324,11 @@ class SunoBrowserView(QWidget):
         st_hdr.addWidget(self.lbl_style_tag)
         st_hdr.addStretch(1)
 
+        self.chk_human_vocal_style = QCheckBox("🎙️ Human")
+        self.chk_human_vocal_style.setChecked(True)
+        self.chk_human_vocal_style.setToolTip("Automatically enrich Style Prompt with organic human studio vocal cues (Neumann U47, Neve 1073 warmth, natural breath, live pocket) before Auto-Fill")
+        st_hdr.addWidget(self.chk_human_vocal_style)
+
         self.chk_auto_fit_style = QCheckBox("✂️ Auto-Fit")
         self.chk_auto_fit_style.setChecked(True)
         self.chk_auto_fit_style.setToolTip("Automatically deduplicate & trim Style Prompt to your Suno engine character limit before injecting")
@@ -1068,6 +1073,8 @@ class SunoBrowserView(QWidget):
         finally:
             self._suppress_more_opts_save = False
         self._save_more_options_state()
+        if hasattr(self, "chk_human_vocal_style") and self.chk_human_vocal_style.isChecked() and self.txt_style.toPlainText().strip():
+            self._prepared_style_text()
         if hasattr(self, "btn_toggle_more_opts") and not self.btn_toggle_more_opts.isChecked():
             self.btn_toggle_more_opts.setChecked(True)
         if hasattr(self, "lbl_download_status"):
@@ -1797,11 +1804,34 @@ class SunoBrowserView(QWidget):
 
     def _prepared_style_text(self) -> str:
         raw_style = self.txt_style.toPlainText().strip()
+        lyrics_txt = self.txt_lyrics.toPlainText().strip()
         if not raw_style:
-            _, extracted_style = self._clean_lyrics_for_suno(self.txt_lyrics.toPlainText().strip())
+            _, extracted_style = self._clean_lyrics_for_suno(lyrics_txt)
             raw_style = extracted_style
+
+        limit = self._get_engine_char_limit()
+        if (
+            raw_style
+            and hasattr(self, "chk_human_vocal_style")
+            and self.chk_human_vocal_style.isChecked()
+            and not re.search(
+                r"neumann|u47|neve\s*1073|tube\s+vocal|natural\s+breath|live\s+pocket|analog\s+warmth|warm\s+tube",
+                raw_style,
+                re.IGNORECASE,
+            )
+        ):
+            from app.humanizer_engine import HumanizerEngine
+            is_kh = bool(re.search(r"[\u1780-\u17FF]", f"{raw_style}\n{lyrics_txt}")) or ("khmer" in raw_style.lower())
+            enriched = HumanizerEngine.humanize_style_prompt_locally(
+                raw_style,
+                language="Khmer" if is_kh else "English",
+                max_chars=limit,
+            )
+            if enriched and enriched != raw_style:
+                raw_style = enriched
+                self.txt_style.setPlainText(raw_style)
+
         if self.chk_auto_fit_style.isChecked() and raw_style:
-            limit = self._get_engine_char_limit()
             if len(raw_style) > limit:
                 fitted = self._fit_style_to_limit(raw_style, limit)
                 self.txt_style.setPlainText(fitted)

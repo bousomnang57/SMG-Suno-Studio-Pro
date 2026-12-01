@@ -209,6 +209,7 @@ class AudioMasteringView(QWidget):
         self.batch_queue_indices: List[int] = []
 
         self._init_ui()
+        self._on_daw_chain_preset_changed(0)
         self.apply_theme(config_manager.get("theme", "obsidian"))
 
     # ── UI Construction ──
@@ -2494,6 +2495,20 @@ class AudioMasteringView(QWidget):
                 self.slider_transient_sustain.setValue(int(prof.get("transient_sustain", 0)))
             self.slider_deharsh.setValue(int(prof.get("deharsh", 70)))
             self.slider_debox.setValue(int(prof.get("debox", 80)))
+            if hasattr(self, "slider_deesser") and "deesser" in prof:
+                self.slider_deesser.setValue(int(prof["deesser"]))
+            if hasattr(self, "combo_human_voice_preset") and prof.get("human_voice_preset"):
+                hv_name = str(prof["human_voice_preset"])
+                if self.combo_human_voice_preset.findText(hv_name) >= 0:
+                    self.combo_human_voice_preset.blockSignals(True)
+                    self.combo_human_voice_preset.setCurrentText(hv_name)
+                    self.combo_human_voice_preset.blockSignals(False)
+            if hasattr(self, "slider_human_warmth") and "human_warmth" in prof:
+                self.slider_human_warmth.setValue(int(prof["human_warmth"]))
+            if hasattr(self, "slider_human_demetal") and "human_demetal" in prof:
+                self.slider_human_demetal.setValue(int(prof["human_demetal"]))
+            if hasattr(self, "slider_tube_mic") and "tube_mic" in prof:
+                self.slider_tube_mic.setValue(int(prof["tube_mic"]))
             self.slider_width.setValue(int(prof.get("width", 125)))
             self.slider_reverb.setValue(int(prof.get("reverb", 8)))
             if hasattr(self, "combo_convolver_preset"):
@@ -2549,6 +2564,8 @@ class AudioMasteringView(QWidget):
 
         idx = self.batch_queue_indices.pop(0)
         self._select_track(idx)
+        if 0 <= idx < len(self.tracks) and not self.tracks[idx].get("analysis"):
+            self._analyze_current_track()
         self._render_master_b()
 
     def _stop_batch(self):
