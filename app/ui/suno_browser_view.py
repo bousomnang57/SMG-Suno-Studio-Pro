@@ -303,7 +303,7 @@ class SunoBrowserView(QWidget):
         self.btn_autofill_all = QPushButton("⚡ Auto-Fill All to Suno (Title + Style + Lyrics)")
         self.btn_autofill_all.setFixedHeight(34)
         self.btn_autofill_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and inject Title, Style, Lyrics, Exclude & More Options")
+        self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and auto-fill Title, Style, Clean Lyrics, Exclude & More Options (fill-only, does NOT click Create)")
         self.btn_autofill_all.clicked.connect(lambda: self.autofill_all_to_suno(False))
         d_layout.addWidget(self.btn_autofill_all)
 
@@ -473,7 +473,7 @@ class SunoBrowserView(QWidget):
 
         d_layout.addLayout(grid)
 
-        # Suno Lyricist Generate (↑) & 1-Click Auto-Create Actions
+        # Suno Lyricist Generate (↑) Action
         gen_row = QHBoxLayout()
         gen_row.setSpacing(4)
         self.btn_lyricist_gen = QPushButton("✨ Lyricist ↑ Generate")
@@ -482,13 +482,6 @@ class SunoBrowserView(QWidget):
         self.btn_lyricist_gen.setToolTip("Send a clean song prompt to Suno's '+ Lyricist' box and click its orange ↑ Generate button")
         self.btn_lyricist_gen.clicked.connect(self.trigger_suno_lyricist_generate)
         gen_row.addWidget(self.btn_lyricist_gen)
-
-        self.btn_suno_create = QPushButton("🚀 Auto-Fill & Create")
-        self.btn_suno_create.setFixedHeight(26)
-        self.btn_suno_create.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_create.setToolTip("Inject clean Title, Style, Lyrics & More Options into Suno's main form and click Create")
-        self.btn_suno_create.clicked.connect(lambda: self.autofill_all_to_suno(auto_create=True))
-        gen_row.addWidget(self.btn_suno_create)
         d_layout.addLayout(gen_row)
 
         # Universal Focused Field Fallback
@@ -1576,18 +1569,6 @@ class SunoBrowserView(QWidget):
                 (data.lyrics && !filled.includes('lyrics'))
             );
             const needRetry = !data.is_retry && (openedCustom || openedMoreOpts || missingCore);
-
-            if (data.auto_create && data.mode === 'all' && !needRetry) {{
-                const btns = Array.from(document.querySelectorAll('button')).filter(isVisible);
-                for (const b of btns) {{
-                    const txt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-                    if ((txt === 'create' || txt.startsWith('create ')) && !b.disabled) {{
-                        b.click();
-                        filled.push('create_clicked');
-                        break;
-                    }}
-                }}
-            }}
             if (needRetry) filled.push('__retry__');
             return filled.join(',') || 'copied_fallback';
         }})();
@@ -1635,7 +1616,8 @@ class SunoBrowserView(QWidget):
         self.web_page.runJavaScript(js2, self._on_js_autofill_result)
 
     def autofill_all_to_suno(self, auto_create: bool = False):
-        """Inject clean Title, Style, Lyrics, Exclude & More Options into Suno (and optionally click Create)."""
+        """Inject clean Title, Style, Lyrics, Exclude & More Options into Suno (fill-only; never clicks Create)."""
+        _ = auto_create  # Strictly fill-only so Suno credits are never spent automatically
         self.ensure_browser_initialized()
 
         # Auto-pull active Studio song / queue if Suno dock fields are currently empty
@@ -1665,13 +1647,13 @@ class SunoBrowserView(QWidget):
                 self.lbl_download_status.setText("🔐 Please finish signing in to Suno — clean Lyrics copied to clipboard!")
                 return
             if cur_url and "/create" not in cur_url:
-                self._pending_autofill = ("all", bool(auto_create))
+                self._pending_autofill = ("all", False)
                 self.lbl_download_status.setText("🌐 Opening Suno Create page & queuing Auto-Fill All...")
                 self.navigate_to("https://suno.com/create")
                 return
 
         js = self._build_autofill_js(
-            title, style, raw_lyrics, negative, mode="all", auto_create=bool(auto_create), is_retry=False
+            title, style, raw_lyrics, negative, mode="all", auto_create=False, is_retry=False
         )
         self._last_js_executed = js
         self._pending_pass2_args = {
@@ -1680,7 +1662,7 @@ class SunoBrowserView(QWidget):
             "raw_lyrics": raw_lyrics,
             "negative": negative,
             "mode": "all",
-            "auto_create": bool(auto_create),
+            "auto_create": False,
         }
 
         if self.web_page is not None:
@@ -1689,7 +1671,7 @@ class SunoBrowserView(QWidget):
             self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
         base_btn_txt = "⚡ Auto-Fill All to Suno (Title + Style + Lyrics)"
-        self.btn_autofill_all.setText("🚀 Creating Song..." if auto_create else "✓ Injected Cleanly & Copied!")
+        self.btn_autofill_all.setText("✓ Auto-Filled Only & Copied!")
         QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(base_btn_txt))
 
     def trigger_suno_lyricist_generate(self):
@@ -1861,9 +1843,6 @@ class SunoBrowserView(QWidget):
 
         self.btn_autofill_all.setStyleSheet(
             f"background: {acc_grad}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 6px; font-weight: 800; font-size: 11px;"
-        )
-        self.btn_suno_create.setStyleSheet(
-            "background: #ea580c; color: #ffffff; border: 1px solid #f97316; border-radius: 5px; font-weight: 800; font-size: 10px; padding: 2px 7px;"
         )
         self.btn_mark_done.setStyleSheet(
             "background: #065f46; color: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
