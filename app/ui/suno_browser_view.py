@@ -300,7 +300,7 @@ class SunoBrowserView(QWidget):
         d_layout.addWidget(self.queue_nav_frame)
 
         # Primary 1-Click Auto-Fill All Button
-        self.btn_autofill_all = QPushButton("⚡ Auto-Fill All to Suno (Title + Style + Lyrics)")
+        self.btn_autofill_all = QPushButton("⚡ Auto-Fill All to Suno (Title + Style + Lyrics + Options)")
         self.btn_autofill_all.setFixedHeight(34)
         self.btn_autofill_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and auto-fill Title, Style, Clean Lyrics, Exclude & More Options (fill-only, does NOT click Create)")
@@ -388,6 +388,19 @@ class SunoBrowserView(QWidget):
         self.combo_more_preset.setFixedHeight(22)
         self.combo_more_preset.currentTextChanged.connect(self._on_more_preset_changed)
         mo_hdr.addWidget(self.combo_more_preset, stretch=1)
+
+        self.btn_recommend_more_opts = QPushButton("✨ Auto")
+        self.btn_recommend_more_opts.setFixedHeight(22)
+        self.btn_recommend_more_opts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_recommend_more_opts.setToolTip("Smart-recommend Vocal Gender, Duration, Max Mode, Weirdness, Style Influence & Variety from current song Style/Lyrics")
+        self.btn_recommend_more_opts.clicked.connect(self.recommend_more_options_for_song)
+        mo_hdr.addWidget(self.btn_recommend_more_opts)
+
+        self.chk_include_more_opts = QCheckBox("+Fill")
+        self.chk_include_more_opts.setChecked(True)
+        self.chk_include_more_opts.setToolTip("Automatically expand & inject Suno More Options during Auto-Fill All")
+        self.chk_include_more_opts.toggled.connect(self._save_more_options_state)
+        mo_hdr.addWidget(self.chk_include_more_opts)
         mo_layout.addLayout(mo_hdr)
 
         self.more_opts_body = QWidget()
@@ -974,6 +987,8 @@ class SunoBrowserView(QWidget):
                     cb.setCurrentText(val_str)
             if not self.txt_negative.text().strip():
                 self.txt_negative.setText(str(opts.get("exclude", defaults["exclude"])))
+            if hasattr(self, "chk_include_more_opts"):
+                self.chk_include_more_opts.setChecked(bool(opts.get("include_in_autofill", True)))
         finally:
             self._suppress_more_opts_save = False
 
@@ -982,6 +997,7 @@ class SunoBrowserView(QWidget):
         inf_val = int("".join(filter(str.isdigit, self.combo_style_inf.currentText())) or "75")
         return {
             "preset": self.combo_more_preset.currentText(),
+            "include_in_autofill": self.chk_include_more_opts.isChecked() if hasattr(self, "chk_include_more_opts") else True,
             "exclude": self.txt_negative.text().strip(),
             "vocal_gender": self.combo_vocal_gender.currentText(),
             "duration": self.combo_duration.currentText(),
@@ -991,6 +1007,50 @@ class SunoBrowserView(QWidget):
             "variety": self.combo_variety.currentText(),
             "personalize": self.combo_personalize.currentText(),
         }
+
+    def recommend_more_options_for_song(self):
+        """Smart-recommend Suno More Options (Preset, Vocal Gender, Sliders & Exclude) from current song."""
+        style_txt = (self.txt_style.toPlainText() or "").lower()
+        lyrics_txt = (self.txt_lyrics.toPlainText() or "").lower()
+        combined = f"{style_txt}\n{lyrics_txt}"
+
+        if any(k in combined for k in ("acoustic", "ballad", "khmer", "soul", "romvong", "guitar", "piano", "lo-fi", "sad", "slow")):
+            preset_name = "Acoustic / Khmer Soul Ballad"
+        elif any(k in combined for k in ("trap", "hip-hop", "hip hop", "rap", "edm", "club", "phonk", "808", "rock", "synthwave")):
+            preset_name = "Modern Pop / Trap Anthem"
+        elif any(k in combined for k in ("experimental", "avant", "psychedelic", "cinematic", "orchestral")):
+            preset_name = "Creative Experimental Blend"
+        else:
+            preset_name = "Human Hit Radio (Recommended)"
+
+        has_female = bool(re.search(r"\bfemale(?:\s+vocal)?\b|\bwoman\b|\bsoprano\b|\balto vocal\b|\bgirl vocal\b", style_txt))
+        has_male = bool(re.search(r"\bmale(?:\s+vocal|\s+singer)?\b|\bbaritone\b|\btenor\b|\bman vocal\b", style_txt))
+        is_duet = "duet" in style_txt or (has_female and has_male)
+        gender = "Auto" if is_duet else ("Female" if has_female else ("Male" if has_male else "Auto"))
+
+        p = SUNO_MORE_OPTION_PRESETS[preset_name]
+        self._suppress_more_opts_save = True
+        try:
+            self.combo_more_preset.setCurrentText(preset_name)
+            self.txt_negative.setText(str(p["exclude"]))
+            self.combo_vocal_gender.setCurrentText(gender)
+            self.combo_duration.setCurrentText(str(p["duration"]))
+            self.combo_max_mode.setCurrentText(str(p["max_mode"]))
+            self.combo_weirdness.setCurrentText(f"{p['weirdness']}%")
+            self.combo_style_inf.setCurrentText(f"{p['style_influence']}%")
+            self.combo_variety.setCurrentText(str(p["variety"]))
+            self.combo_personalize.setCurrentText(str(p["personalize"]))
+            if hasattr(self, "chk_include_more_opts"):
+                self.chk_include_more_opts.setChecked(True)
+        finally:
+            self._suppress_more_opts_save = False
+        self._save_more_options_state()
+        if hasattr(self, "btn_toggle_more_opts") and not self.btn_toggle_more_opts.isChecked():
+            self.btn_toggle_more_opts.setChecked(True)
+        if hasattr(self, "lbl_download_status"):
+            self.lbl_download_status.setText(
+                f"✨ Recommended Suno More Options: {preset_name} | Vocal={gender} | Max=On | Weird={p['weirdness']}% | StyleInf={p['style_influence']}%"
+            )
 
     def _save_more_options_state(self):
         if getattr(self, "_suppress_more_opts_save", False):
@@ -1182,6 +1242,11 @@ class SunoBrowserView(QWidget):
             lyricist_prompt = self._build_lyricist_prompt(title=title, style=style, raw_lyrics=lyrics)
 
         more_opts = self._get_more_options_payload() if hasattr(self, "combo_weirdness") else {}
+        include_more_opts = (
+            True
+            if mode == "options"
+            else (bool(more_opts.get("include_in_autofill", True)) if isinstance(more_opts, dict) else True)
+        )
         payload = json.dumps({
             "title": title,
             "style": style,
@@ -1191,6 +1256,7 @@ class SunoBrowserView(QWidget):
             "auto_create": bool(auto_create),
             "lyricist_prompt": lyricist_prompt,
             "more_options": more_opts,
+            "include_more_options": include_more_opts,
             "is_retry": bool(is_retry),
         }, ensure_ascii=False)
 
@@ -1374,19 +1440,27 @@ class SunoBrowserView(QWidget):
             function findRowByLabel(labelRegex) {{
                 const nodes = Array.from(document.querySelectorAll('span, label, div, p'))
                     .filter(el => isVisible(el) && el.children.length <= 2);
+                let bestRow = null;
+                let bestDepthScore = 9999;
                 for (const n of nodes) {{
                     const txt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
-                    if (txt && txt.length < 40 && labelRegex.test(txt)) {{
+                    if (txt && txt.length < 44 && labelRegex.test(txt)) {{
                         let row = n.parentElement;
                         for (let depth = 0; depth < 4 && row; depth++) {{
-                            if (row.querySelector('button, input[type="range"], [role="slider"]')) {{
-                                return row;
+                            const hasCtrl = row.querySelector('button, input[type="range"], [role="slider"], [role="radio"], [role="button"]');
+                            const hasTicks = Array.from(row.querySelectorAll('div, span')).some(c => c.children && c.children.length >= 5 && c.children.length <= 24);
+                            if (hasCtrl || hasTicks) {{
+                                if (depth < bestDepthScore) {{
+                                    bestDepthScore = depth;
+                                    bestRow = row;
+                                }}
+                                break;
                             }}
                             row = row.parentElement;
                         }}
                     }}
                 }}
-                return null;
+                return bestRow;
             }}
 
             function clickOptionButton(row, targetText) {{
@@ -1395,7 +1469,14 @@ class SunoBrowserView(QWidget):
                     .filter(isVisible);
                 for (const b of btns) {{
                     if ((b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === targetText.toLowerCase()) {{
-                        if (typeof b.click === 'function') b.click();
+                        const ds = (b.getAttribute('data-state') || '').toLowerCase();
+                        const alreadyOn = (
+                            b.getAttribute('aria-pressed') === 'true' ||
+                            b.getAttribute('aria-checked') === 'true' ||
+                            b.getAttribute('aria-selected') === 'true' ||
+                            ds === 'active' || ds === 'on' || ds === 'checked'
+                        );
+                        if (!alreadyOn && typeof b.click === 'function') b.click();
                         return true;
                     }}
                 }}
@@ -1413,30 +1494,46 @@ class SunoBrowserView(QWidget):
                     return setReactValue(rangeEl, String(val));
                 }}
                 const ariaSlider = row.querySelector('[role="slider"]');
-                let track = ariaSlider;
-                let bestWidth = (ariaSlider && ariaSlider.getBoundingClientRect) ? ariaSlider.getBoundingClientRect().width : 0;
-                // Walk up inside row to select the full-width slider track/root (not narrow Radix thumb wrapper)
-                let cur = ariaSlider ? ariaSlider.parentElement : null;
-                for (let d = 0; d < 4 && cur && row.contains(cur); d++) {{
-                    const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
-                    if (r && r.width > bestWidth && r.height <= 80) {{
-                        bestWidth = r.width;
-                        track = cur;
+                if (ariaSlider) {{
+                    let track = ariaSlider;
+                    let bestWidth = ariaSlider.getBoundingClientRect ? ariaSlider.getBoundingClientRect().width : 0;
+                    // Walk up inside row to select the full-width slider track/root (not narrow Radix thumb wrapper)
+                    let cur = ariaSlider.parentElement;
+                    for (let d = 0; d < 4 && cur && row.contains(cur); d++) {{
+                        const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+                        if (r && r.width > bestWidth && r.height <= 80) {{
+                            bestWidth = r.width;
+                            track = cur;
+                        }}
+                        cur = cur.parentElement;
                     }}
-                    cur = cur.parentElement;
+                    if (track && track.getBoundingClientRect) {{
+                        const rect = track.getBoundingClientRect();
+                        if (rect.width > 10) {{
+                            const x = rect.left + clamped * rect.width;
+                            const y = rect.top + rect.height / 2;
+                            const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                            for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
+                                track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }}));
+                            }}
+                            for (const evType of ['mousedown', 'mouseup', 'click']) {{
+                                track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }}));
+                            }}
+                            return true;
+                        }}
+                    }}
                 }}
-                if (track && track.getBoundingClientRect) {{
-                    const rect = track.getBoundingClientRect();
-                    if (rect.width > 10) {{
-                        const x = rect.left + clamped * rect.width;
-                        const y = rect.top + rect.height / 2;
+                // Fallback for Suno discrete vertical tick-bar sliders (>= 5 sibling bar controls in a flex container)
+                const containers = Array.from(row.querySelectorAll('div, span')).filter(el => el.children && el.children.length >= 5);
+                for (const c of containers) {{
+                    const ticks = Array.from(c.children).filter(isVisible);
+                    if (ticks.length >= 5 && ticks.length <= 24) {{
+                        const idx = Math.max(0, Math.min(ticks.length - 1, Math.round(clamped * (ticks.length - 1))));
+                        const targetTick = ticks[idx];
                         const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
-                        for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
-                            track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }}));
-                        }}
-                        for (const evType of ['mousedown', 'mouseup', 'click']) {{
-                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }}));
-                        }}
+                        targetTick.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0 }}));
+                        targetTick.dispatchEvent(new PtrEv('pointerup', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0 }}));
+                        if (typeof targetTick.click === 'function') targetTick.click();
                         return true;
                     }}
                 }}
@@ -1536,12 +1633,13 @@ class SunoBrowserView(QWidget):
 
             // 2. Expand "More Options" accordion if collapsed when filling all/negative/options
             let openedMoreOpts = false;
-            if (data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') {{
+            if (data.mode === 'negative' || data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) {{
                 const moBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
                 for (const b of moBtns) {{
                     if (/more options/i.test((b.innerText || b.textContent || '').trim())) {{
                         const expanded = b.getAttribute('aria-expanded');
-                        if (expanded === 'false' || !findRowByLabel(/weirdness/i)) {{
+                        if (expanded === 'false' || (expanded !== 'true' && !findRowByLabel(/weirdness/i) && !findRowByLabel(/vocal gender/i))) {{
+                            if (typeof b.scrollIntoView === 'function') b.scrollIntoView({{ block: 'center' }});
                             b.click();
                             openedMoreOpts = true;
                         }}
@@ -1593,18 +1691,18 @@ class SunoBrowserView(QWidget):
             if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics && setReactValue(lyricsEl, data.lyrics)) filled.push('lyrics');
             if ((data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') && data.negative && setReactValue(negEl, data.negative)) filled.push('negative');
 
-            if ((data.mode === 'all' || data.mode === 'options') && data.more_options) {{
+            if ((data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) && data.more_options) {{
                 const mo = data.more_options;
                 if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender/i), mo.vocal_gender)) filled.push('gender');
                 if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode)) filled.push('max_mode');
-                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize/i), mo.personalize)) filled.push('personalize');
+                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize|my taste/i), mo.personalize)) filled.push('personalize');
 
-                const durMap = {{ '2:00': 0.25, '2:30': 0.38, '3:00': 0.50, '3:30': 0.65, '4:00': 0.80 }};
+                const durMap = {{ '2:00': 0.22, '2:30': 0.36, '3:00': 0.50, '3:30': 0.64, '4:00': 0.78 }};
                 if (mo.duration && durMap[mo.duration] !== undefined && setSliderRatio(findRowByLabel(/duration/i), durMap[mo.duration])) filled.push('duration');
                 if (typeof mo.weirdness === 'number' && setSliderRatio(findRowByLabel(/weirdness/i), mo.weirdness / 100.0)) filled.push('weirdness');
                 if (typeof mo.style_influence === 'number' && setSliderRatio(findRowByLabel(/style influence/i), mo.style_influence / 100.0)) filled.push('style_inf');
 
-                const varMap = {{ 'Tight': 0.20, 'Normal': 0.32, 'Balanced': 0.52, 'High': 0.82 }};
+                const varMap = {{ 'Tight': 0.11, 'Normal': 0.22, 'Balanced': 0.50, 'High': 0.80 }};
                 if (mo.variety && varMap[mo.variety] !== undefined && setSliderRatio(findRowByLabel(/variety/i), varMap[mo.variety])) filled.push('variety');
             }}
 
@@ -1715,7 +1813,7 @@ class SunoBrowserView(QWidget):
         else:
             self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
-        base_btn_txt = "⚡ Auto-Fill All to Suno (Title + Style + Lyrics)"
+        base_btn_txt = "⚡ Auto-Fill All to Suno (Title + Style + Lyrics + Options)"
         self.btn_autofill_all.setText("✓ Auto-Filled Only & Copied!")
         QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(base_btn_txt))
 
@@ -1847,7 +1945,7 @@ class SunoBrowserView(QWidget):
             self.btn_download_link, self.btn_float_hud, self.btn_fullscreen,
             self.btn_sync_from_studio, self.btn_prev, self.btn_next,
             self.btn_fill_title, self.btn_fill_style, self.btn_fill_lyrics, self.btn_fill_neg,
-            self.btn_toggle_more_opts, self.btn_fill_options,
+            self.btn_toggle_more_opts, self.btn_recommend_more_opts, self.btn_fill_options,
             self.btn_lyricist_gen, self.btn_fill_focused, self.btn_open_dl_folder, self.btn_load_dl_to_editor,
             self.btn_paste_quick_dl, self.btn_quick_dl, self.btn_open_full_dl,
         ]:
