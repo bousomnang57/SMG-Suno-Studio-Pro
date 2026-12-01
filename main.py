@@ -71,6 +71,7 @@ except Exception:
 
 from app.config import config_manager, get_asset_path, get_resource_dir, APP_NAME, APP_VERSION
 from app.ui.styles import get_theme
+from app.ui.select_only_guard import install_select_only_guard
 from app.ui.main_window import MainWindow
 
 
@@ -160,6 +161,7 @@ def main():
     app.setStyleSheet(t_data["qss"])
 
     window = MainWindow()
+    install_select_only_guard(app, window)
     if logo_path.exists():
         window.setWindowIcon(QIcon(str(logo_path)))
 

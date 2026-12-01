@@ -25,6 +25,7 @@ from app.ui.wizard_view import SongCreationWizardView
 from app.ui.batch_generator_view import BatchGeneratorView
 from app.ui.suno_browser_view import SunoBrowserView
 from app.ui.suno_downloader_dialog import SunoLinkDownloadDialog
+from app.ui.select_only_guard import install_select_only_guard
 from app.ui.styles import STUDIO_THEMES, get_theme
 from app.gemini_client import (
     GenerateLyricWorker, RewriteWorker, RhymeWorker, SunoPromptWorker
@@ -104,6 +105,7 @@ class MainWindow(QMainWindow):
         self._connect_panels()
         self._apply_all_themes(self.current_theme)
         self._load_last_session()
+        install_select_only_guard(QApplication.instance(), self)
 
         # Check for updates in background (2.5s delay to keep UI boot instantaneous)
         if config_manager.get("auto_check_updates", True):

@@ -6,7 +6,7 @@ Engineered for clean UI fit, high contrast, responsive feedback, and seamless Li
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QGroupBox, QMessageBox, QFrame, QCheckBox,
-    QScrollArea, QWidget, QSpinBox
+    QScrollArea, QTabWidget, QWidget, QSpinBox
 )
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QIcon
@@ -63,17 +63,29 @@ class SettingsDialog(QDialog):
         self.title_lbl.setObjectName("headingLabel")
         outer_layout.addWidget(self.title_lbl)
 
-        # Scrollable Content Body so all settings cards fit cleanly on 1280x720 & 1366x768 screens
-        self.settings_scroll = QScrollArea()
-        self.settings_scroll.setWidgetResizable(True)
-        self.settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll_content = QWidget()
-        layout = QVBoxLayout(scroll_content)
-        layout.setContentsMargins(2, 2, 6, 2)
-        layout.setSpacing(12)
-        self.settings_scroll.setWidget(scroll_content)
-        outer_layout.addWidget(self.settings_scroll, stretch=1)
+        # Selectable 3-Tab Settings Container (All options selectable by click/tab — Zero scrolling!)
+        self.settings_tabs = QTabWidget()
+        self.settings_tabs.setUsesScrollButtons(False)
+
+        tab_ai = QWidget()
+        layout = QVBoxLayout(tab_ai)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(10)
+
+        tab_theme_suno = QWidget()
+        layout_ts = QVBoxLayout(tab_theme_suno)
+        layout_ts.setContentsMargins(8, 8, 8, 8)
+        layout_ts.setSpacing(10)
+
+        tab_updates = QWidget()
+        layout_upd = QVBoxLayout(tab_updates)
+        layout_upd.setContentsMargins(8, 8, 8, 8)
+        layout_upd.setSpacing(10)
+
+        self.settings_tabs.addTab(tab_ai, "1. AI && Model")
+        self.settings_tabs.addTab(tab_theme_suno, "2. Theme && Suno")
+        self.settings_tabs.addTab(tab_updates, "3. Updates && Pro")
+        outer_layout.addWidget(self.settings_tabs, stretch=1)
         self._outer_layout = outer_layout
 
         # Gemini API Box Card
@@ -166,6 +178,7 @@ class SettingsDialog(QDialog):
 
         g_layout.addLayout(test_box)
         layout.addWidget(self.api_group)
+        layout.addStretch(1)
 
         # 🎨 Studio Theme & Appearance Group
         self.theme_group = QGroupBox("🎨 Studio Theme && Appearance (5 Modern Clean Palettes)")
@@ -186,7 +199,7 @@ class SettingsDialog(QDialog):
             self.theme_cards[t_id] = card
 
         t_layout.addLayout(t_cards_row)
-        layout.addWidget(self.theme_group)
+        layout_ts.addWidget(self.theme_group)
         self._update_theme_cards_ui()
 
         # ── 🎵 Suno Account Profile & Credit Tracker (Local — No Password Needed) ──
@@ -268,7 +281,8 @@ class SettingsDialog(QDialog):
         suno_l.addLayout(s_links)
 
         self._on_suno_plan_changed(self.suno_plan_combo.currentText())
-        layout.addWidget(self.suno_group)
+        layout_ts.addWidget(self.suno_group)
+        layout_ts.addStretch(1)
 
         # ── 🚀 Application Updates & License Section ──
         self.update_group = QGroupBox("🚀 Application Updates && License")
@@ -322,7 +336,8 @@ class SettingsDialog(QDialog):
 
         u_layout.addLayout(lic_row)
 
-        layout.addWidget(self.update_group)
+        layout_upd.addWidget(self.update_group)
+        layout_upd.addStretch(1)
 
         # Pinned Bottom Action Buttons (always visible below scroll area)
         btn_box = QHBoxLayout()
