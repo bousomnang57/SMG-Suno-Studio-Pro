@@ -30,7 +30,7 @@ SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
     "Human Hit Radio (Recommended)": {
         "exclude": "auto-tune, robotic vocals, metallic fizz, harsh sibilance, lo-fi mud, over-compressed, heavy reverb wash, repetitive loop",
         "vocal_gender": "Auto",
-        "duration": "3:00",
+        "duration": "Auto",
         "max_mode": "On",
         "weirdness": 30,
         "style_influence": 75,
@@ -40,7 +40,7 @@ SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
     "Acoustic / Khmer Soul Ballad": {
         "exclude": "harsh distortion, trap hi-hats, EDM drop, auto-tune, robotic vocals, metallic fizz, club kick",
         "vocal_gender": "Auto",
-        "duration": "3:30",
+        "duration": "Auto",
         "max_mode": "On",
         "weirdness": 20,
         "style_influence": 75,
@@ -50,7 +50,7 @@ SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
     "Modern Pop / Trap Anthem": {
         "exclude": "muffled bass, clipping, off-beat drums, metallic screech, flat vocals, harsh static",
         "vocal_gender": "Auto",
-        "duration": "3:00",
+        "duration": "Auto",
         "max_mode": "On",
         "weirdness": 35,
         "style_influence": 70,
@@ -60,7 +60,7 @@ SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
     "Creative Experimental Blend": {
         "exclude": "clipping, harsh static, muddy sub",
         "vocal_gender": "Auto",
-        "duration": "3:30",
+        "duration": "Auto",
         "max_mode": "On",
         "weirdness": 60,
         "style_influence": 50,
@@ -412,7 +412,7 @@ class SunoBrowserView(QWidget):
         self.combo_vocal_gender = QComboBox()
         self.combo_vocal_gender.addItems(["Auto", "Male", "Female"])
         self.combo_duration = QComboBox()
-        self.combo_duration.addItems(["2:00", "2:30", "3:00", "3:30", "4:00"])
+        self.combo_duration.addItems(["Auto", "2:00", "2:30", "3:00", "3:30", "4:00"])
         self.combo_max_mode = QComboBox()
         self.combo_max_mode.addItems(["Off", "On"])
         self.combo_weirdness = QComboBox()
@@ -539,7 +539,7 @@ class SunoBrowserView(QWidget):
         self.btn_quick_dl = QPushButton("⬇️")
         self.btn_quick_dl.setFixedSize(28, 25)
         self.btn_quick_dl.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_quick_dl.setToolTip("Download MP3 from link")
+        self.btn_quick_dl.setToolTip("Download Audio (MP3), Clean Lyrics (.txt) & Cover Art (.jpg/.png) from Suno link")
         self.btn_quick_dl.clicked.connect(self._on_quick_download_clicked)
         quick_dl_row.addWidget(self.btn_quick_dl)
 
@@ -890,10 +890,10 @@ class SunoBrowserView(QWidget):
                 return
 
         from app.suno_downloader import SunoDownloadWorker
-        self.lbl_download_status.setText("⬇️ Connecting to Suno CDN...")
+        self.lbl_download_status.setText("⬇️ Downloading Suno Audio + Lyrics + Cover Art...")
         self.btn_quick_dl.setEnabled(False)
 
-        worker = SunoDownloadWorker(input_url_or_uuid=url, media_format="mp3", parent=self)
+        worker = SunoDownloadWorker(input_url_or_uuid=url, media_format="bundle", parent=self)
         self._quick_dl_worker = worker
 
         def _on_prog(pct, cur, tot, spd):
@@ -903,14 +903,21 @@ class SunoBrowserView(QWidget):
         def _on_done(ok, path, meta, err):
             self.btn_quick_dl.setEnabled(True)
             if ok and path:
-                self.last_downloaded_audio_path = path
                 p = Path(path)
-                self.lbl_download_status.setText(f"✅ Saved: {p.name}")
-                self.btn_load_dl_to_editor.setEnabled(True)
-                self.btn_load_dl_to_master.setEnabled(True)
+                aud_asset = (meta.get("downloaded_assets") or {}).get("audio", "") if isinstance(meta, dict) else ""
+                has_audio = bool(aud_asset and Path(aud_asset).exists()) or p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg")
+                if has_audio:
+                    self.last_downloaded_audio_path = aud_asset or path
+                    self.lbl_download_status.setText(f"✅ Saved Audio + Lyric + Art: {Path(self.last_downloaded_audio_path).name}")
+                    self.btn_load_dl_to_editor.setEnabled(True)
+                    self.btn_load_dl_to_master.setEnabled(True)
+                else:
+                    self.lbl_download_status.setText("✅ Saved Cover Art + Lyrics! Opening song page for official MP3/WAV...")
+                    if isinstance(meta, dict) and meta.get("page_url"):
+                        self.navigate_to(str(meta["page_url"]))
                 self.txt_quick_dl.clear()
             else:
-                self.lbl_download_status.setText(f"⚠️ Error: {err[:45]}")
+                self.lbl_download_status.setText(f"⚠️ Error: {err[:55]}")
 
         worker.progress.connect(_on_prog)
         worker.finished.connect(_on_done)
@@ -1437,21 +1444,45 @@ class SunoBrowserView(QWidget):
                 return false;
             }}
 
+            function isOptionCtrlButton(btn) {{
+                if (!btn || !isVisible(btn)) return false;
+                const txt = (btn.innerText || btn.textContent || '').replace(/\\s+/g, ' ').trim();
+                const ar = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase();
+                if (/info|tooltip|help|reset|clear/i.test(ar)) return false;
+                if (!txt || txt.length < 2 || /^[i?↺]+$/i.test(txt)) return false;
+                return /^(male|female|off|on|auto|custom)$/i.test(txt) || txt.length >= 2;
+            }}
+
             function findRowByLabel(labelRegex) {{
+                const optionLabelKeys = ['vocal gender', 'duration', 'max mode', 'weirdness', 'style influence', 'variety', 'personalize'];
                 const nodes = Array.from(document.querySelectorAll('span, label, div, p'))
-                    .filter(el => isVisible(el) && el.children.length <= 2);
+                    .filter(el => {{
+                        if (!isVisible(el) || el.children.length > 2) return false;
+                        // A pure label node must not itself contain real toggle buttons or sliders
+                        const ownCtrls = Array.from(el.querySelectorAll('button, [role="radio"], [role="button"], [role="slider"], input[type="range"]'))
+                            .filter(c => c.getAttribute('role') === 'slider' || c.tagName === 'INPUT' || isOptionCtrlButton(c));
+                        return ownCtrls.length === 0;
+                    }});
                 let bestRow = null;
-                let bestDepthScore = 9999;
+                let bestScore = 9999;
                 for (const n of nodes) {{
                     const txt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
                     if (txt && txt.length < 44 && labelRegex.test(txt)) {{
                         let row = n.parentElement;
-                        for (let depth = 0; depth < 4 && row; depth++) {{
-                            const hasCtrl = row.querySelector('button, input[type="range"], [role="slider"], [role="radio"], [role="button"]');
+                        for (let depth = 0; depth < 5 && row; depth++) {{
+                            const rowTxt = (row.innerText || row.textContent || '').toLowerCase();
+                            let labelHits = 0;
+                            for (const k of optionLabelKeys) {{
+                                if (rowTxt.includes(k)) labelHits++;
+                            }}
+                            // Never climb into an outer list container wrapping multiple More Options rows
+                            if (labelHits > 1) break;
+                            const realBtns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]')).filter(isOptionCtrlButton);
+                            const hasSlider = Boolean(row.querySelector('input[type="range"], [role="slider"], [data-orientation="horizontal"]'));
                             const hasTicks = Array.from(row.querySelectorAll('div, span')).some(c => c.children && c.children.length >= 5 && c.children.length <= 24);
-                            if (hasCtrl || hasTicks) {{
-                                if (depth < bestDepthScore) {{
-                                    bestDepthScore = depth;
+                            if (realBtns.length >= 2 || hasSlider || hasTicks) {{
+                                if (depth < bestScore) {{
+                                    bestScore = depth;
                                     bestRow = row;
                                 }}
                                 break;
@@ -1463,18 +1494,20 @@ class SunoBrowserView(QWidget):
                 return bestRow;
             }}
 
-            function clickOptionButton(row, targetText) {{
-                if (!row || !targetText || targetText === 'Auto') return false;
+            function clickOptionButton(row, targetText, allowAuto) {{
+                if (!row || !targetText || (!allowAuto && targetText === 'Auto')) return false;
                 const btns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]'))
                     .filter(isVisible);
                 for (const b of btns) {{
                     if ((b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === targetText.toLowerCase()) {{
                         const ds = (b.getAttribute('data-state') || '').toLowerCase();
+                        const arCls = (b.className || '').toLowerCase();
                         const alreadyOn = (
                             b.getAttribute('aria-pressed') === 'true' ||
                             b.getAttribute('aria-checked') === 'true' ||
                             b.getAttribute('aria-selected') === 'true' ||
-                            ds === 'active' || ds === 'on' || ds === 'checked'
+                            ds === 'active' || ds === 'on' || ds === 'checked' ||
+                            /border-white|bg-background|selected/i.test(arCls)
                         );
                         if (!alreadyOn && typeof b.click === 'function') b.click();
                         return true;
@@ -1494,33 +1527,41 @@ class SunoBrowserView(QWidget):
                     return setReactValue(rangeEl, String(val));
                 }}
                 const ariaSlider = row.querySelector('[role="slider"]');
+                const oriented = row.querySelector('[data-orientation="horizontal"]');
+                let track = oriented || ariaSlider;
                 if (ariaSlider) {{
-                    let track = ariaSlider;
-                    let bestWidth = ariaSlider.getBoundingClientRect ? ariaSlider.getBoundingClientRect().width : 0;
-                    // Walk up inside row to select the full-width slider track/root (not narrow Radix thumb wrapper)
+                    let bestWidth = (track && track.getBoundingClientRect) ? track.getBoundingClientRect().width : 0;
                     let cur = ariaSlider.parentElement;
-                    for (let d = 0; d < 4 && cur && row.contains(cur); d++) {{
+                    for (let d = 0; d < 4 && cur && cur !== row && row.contains(cur); d++) {{
+                        const cTxt = (cur.innerText || cur.textContent || '').trim();
+                        if (/weirdness|influence|variety|duration/i.test(cTxt)) break;
                         const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
-                        if (r && r.width > bestWidth && r.height <= 80) {{
+                        if (r && r.width > bestWidth && r.height <= 64) {{
                             bestWidth = r.width;
                             track = cur;
                         }}
                         cur = cur.parentElement;
                     }}
-                    if (track && track.getBoundingClientRect) {{
-                        const rect = track.getBoundingClientRect();
-                        if (rect.width > 10) {{
-                            const x = rect.left + clamped * rect.width;
-                            const y = rect.top + rect.height / 2;
-                            const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
-                            for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
-                                track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }}));
-                            }}
-                            for (const evType of ['mousedown', 'mouseup', 'click']) {{
-                                track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }}));
-                            }}
-                            return true;
+                }}
+                if (track && track.getBoundingClientRect) {{
+                    const rect = track.getBoundingClientRect();
+                    if (rect.width > 10) {{
+                        const x = rect.left + clamped * rect.width;
+                        const y = rect.top + rect.height / 2;
+                        const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                        for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
+                            track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons: 1 }}));
                         }}
+                        for (const evType of ['mousedown', 'mousemove', 'mouseup', 'click']) {{
+                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1 }}));
+                        }}
+                        // Also click nearest child tick bar if track renders discrete vertical bars inside
+                        const ticks = Array.from(track.querySelectorAll('div, span, button')).filter(el => isVisible(el) && el !== ariaSlider && el.children.length === 0);
+                        if (ticks.length >= 5 && ticks.length <= 24) {{
+                            const tidx = Math.max(0, Math.min(ticks.length - 1, Math.round(clamped * (ticks.length - 1))));
+                            if (typeof ticks[tidx].click === 'function') ticks[tidx].click();
+                        }}
+                        return true;
                     }}
                 }}
                 // Fallback for Suno discrete vertical tick-bar sliders (>= 5 sibling bar controls in a flex container)
@@ -1531,8 +1572,8 @@ class SunoBrowserView(QWidget):
                         const idx = Math.max(0, Math.min(ticks.length - 1, Math.round(clamped * (ticks.length - 1))));
                         const targetTick = ticks[idx];
                         const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
-                        targetTick.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0 }}));
-                        targetTick.dispatchEvent(new PtrEv('pointerup', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0 }}));
+                        targetTick.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, buttons: 1 }}));
+                        targetTick.dispatchEvent(new PtrEv('pointerup', {{ bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, buttons: 0 }}));
                         if (typeof targetTick.click === 'function') targetTick.click();
                         return true;
                     }}
@@ -1570,12 +1611,23 @@ class SunoBrowserView(QWidget):
                 return 'lyricist_not_found';
             }}
 
-            // 1. Ensure Custom Mode toggle / tab is active without accidentally toggling Custom OFF
+            // 1. Ensure Custom Mode toggle / tab is active without accidentally toggling Custom OFF (never match Duration -> Custom)
             let openedCustom = false;
             const switches = Array.from(document.querySelectorAll('button, [role="tab"], [role="radio"], [role="switch"], label, input[type="checkbox"]')).filter(isVisible);
             for (const sw of switches) {{
                 const txt = (sw.innerText || sw.textContent || sw.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
                 if (txt === 'custom' || txt === 'custom mode' || txt.includes('custom mode')) {{
+                    // Never mistake More Options -> Duration ("Custom | Auto") for top-level Custom Mode ("Simple | Custom")
+                    if (txt === 'custom') {{
+                        let grpNode = sw.parentElement;
+                        if (grpNode && grpNode.children && grpNode.children.length < 2 && grpNode.parentElement) {{
+                            grpNode = grpNode.parentElement;
+                        }}
+                        const grpTxt = grpNode ? (grpNode.innerText || grpNode.textContent || '').slice(0, 80).toLowerCase() : '';
+                        if (!/\\bsimple\\b/.test(grpTxt) && (/\\bduration\\b/.test(grpTxt) || /\\bauto\\b/.test(grpTxt))) {{
+                            continue;
+                        }}
+                    }}
                     const ds = (sw.getAttribute('data-state') || '').toLowerCase();
                     const checked = (
                         sw.getAttribute('aria-checked') === 'true' ||
@@ -1691,14 +1743,24 @@ class SunoBrowserView(QWidget):
             if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics && setReactValue(lyricsEl, data.lyrics)) filled.push('lyrics');
             if ((data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') && data.negative && setReactValue(negEl, data.negative)) filled.push('negative');
 
+            let openedDurationCustom = false;
             if ((data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) && data.more_options) {{
                 const mo = data.more_options;
-                if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender/i), mo.vocal_gender)) filled.push('gender');
-                if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode)) filled.push('max_mode');
-                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize|my taste/i), mo.personalize)) filled.push('personalize');
+                if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender/i), mo.vocal_gender, false)) filled.push('gender');
+                if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode, true)) filled.push('max_mode');
+                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize|my taste/i), mo.personalize, true)) filled.push('personalize');
 
+                const durRow = findRowByLabel(/duration/i);
                 const durMap = {{ '2:00': 0.22, '2:30': 0.36, '3:00': 0.50, '3:30': 0.64, '4:00': 0.78 }};
-                if (mo.duration && durMap[mo.duration] !== undefined && setSliderRatio(findRowByLabel(/duration/i), durMap[mo.duration])) filled.push('duration');
+                if (mo.duration === 'Auto') {{
+                    if (clickOptionButton(durRow, 'Auto', true)) filled.push('duration');
+                }} else if (mo.duration && durMap[mo.duration] !== undefined && durRow) {{
+                    const hasSlider = Boolean(durRow.querySelector('input[type="range"], [role="slider"]')) || Array.from(durRow.querySelectorAll('div, span')).some(c => c.children && c.children.length >= 5);
+                    if (!hasSlider && clickOptionButton(durRow, 'Custom', true)) {{
+                        openedDurationCustom = true;
+                    }}
+                    if (setSliderRatio(durRow, durMap[mo.duration])) filled.push('duration');
+                }}
                 if (typeof mo.weirdness === 'number' && setSliderRatio(findRowByLabel(/weirdness/i), mo.weirdness / 100.0)) filled.push('weirdness');
                 if (typeof mo.style_influence === 'number' && setSliderRatio(findRowByLabel(/style influence/i), mo.style_influence / 100.0)) filled.push('style_inf');
 
@@ -1711,7 +1773,7 @@ class SunoBrowserView(QWidget):
                 (data.style && !filled.includes('style')) ||
                 (data.lyrics && !filled.includes('lyrics'))
             );
-            const needRetry = !data.is_retry && (openedCustom || openedLyricsAcc || openedMoreOpts || missingCore);
+            const needRetry = !data.is_retry && (openedCustom || openedLyricsAcc || openedMoreOpts || openedDurationCustom || missingCore);
             if (needRetry) filled.push('__retry__');
             return filled.join(',') || 'copied_fallback';
         }})();

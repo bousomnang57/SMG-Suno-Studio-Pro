@@ -2297,8 +2297,39 @@ class MainWindow(QMainWindow):
         dlg.load_into_editor_requested.connect(self._load_downloaded_suno_audio_into_editor)
         if hasattr(dlg, "load_into_master_requested"):
             dlg.load_into_master_requested.connect(self._load_audio_into_mastering_studio)
+        if hasattr(dlg, "send_to_distro_requested"):
+            dlg.send_to_distro_requested.connect(self._load_downloaded_suno_into_distro)
+        if hasattr(dlg, "open_in_suno_browser_requested"):
+            dlg.open_in_suno_browser_requested.connect(self._open_url_in_suno_browser)
         dlg.import_lyrics_requested.connect(self._import_downloaded_suno_lyrics)
         dlg.exec()
+
+    def _open_url_in_suno_browser(self, target_url: str):
+        """Open a Suno song URL in Mode 5 signed-in Suno Browser so user can download official MP3/WAV."""
+        self._set_studio_mode(5)
+        if hasattr(self, "suno_browser_view") and target_url:
+            self.suno_browser_view.navigate_to(target_url)
+            self.status_bar.showMessage("🌐 Opened song in Suno Browser — click the song's '...' -> Download -> MP3/WAV", 5000)
+
+    def _load_downloaded_suno_into_distro(self, payload: dict):
+        """Handoff downloaded Suno Audio + Cover Art + Lyrics directly into Mode 7 Distro Upload Studio."""
+        if not hasattr(self, "distro_view") or not isinstance(payload, dict):
+            return
+        title = str(payload.get("title") or "Suno Track").strip()
+        artist = str(payload.get("artist") or "").strip()
+        audio_path = str(payload.get("audio_path") or "").strip()
+        cover_path = str(payload.get("cover_path") or "").strip()
+        lyrics = str(payload.get("lyrics") or "").strip()
+        self.distro_view.load_tracks_from_studio(
+            [{"title": title, "audio_path": audio_path, "lyrics": lyrics}],
+            release_title=title,
+            artist_name=artist if (artist and artist.lower() != "suno ai") else "",
+            release_mode="single",
+        )
+        if cover_path and Path(cover_path).exists() and hasattr(self.distro_view, "handle_dropped_files"):
+            self.distro_view.handle_dropped_files([cover_path])
+        self._set_studio_mode(7)
+        self.status_bar.showMessage(f"🚀 Loaded downloaded Suno assets for '{title}' into Distro Upload Tab", 4500)
 
     def _load_audio_into_mastering_studio(self, audio_path: str):
         """Handoff downloaded audio directly into Pro Mastering Studio & Suno Audio Fixer."""

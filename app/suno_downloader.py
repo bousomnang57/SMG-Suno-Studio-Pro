@@ -23,8 +23,13 @@ from typing import Dict, List, Optional, Tuple, Callable
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-# Standard desktop User-Agent to avoid generic scraper blocks
+# Standard desktop User-Agent & Suno referer headers
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+SUNO_REQUEST_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Referer": "https://suno.com/",
+    "Origin": "https://suno.com",
+}
 
 # Primary & alternate Suno CDN domains
 SUNO_CDN_SERVERS = [
@@ -78,6 +83,38 @@ class SunoAudioConverter:
             return sys_ffmpeg
 
         return None
+
+    @classmethod
+    def convert_to_mp3(
+        cls,
+        source_audio_path: str,
+        target_mp3_path: str,
+        bitrate: str = "320k",
+        sample_rate: int = 44100,
+    ) -> bool:
+        """Convert source audio stream (e.g. .m4a / .wav / .opus) locally to high-bitrate MP3 via FFmpeg."""
+        src = Path(source_audio_path)
+        dst = Path(target_mp3_path)
+        if not src.exists() or src.stat().st_size == 0:
+            return False
+        ffmpeg = cls.get_ffmpeg_path()
+        if not ffmpeg:
+            return False
+        try:
+            cmd = [
+                ffmpeg, "-y",
+                "-i", str(src),
+                "-vn",
+                "-c:a", "libmp3lame",
+                "-b:a", bitrate,
+                "-ar", str(sample_rate),
+                "-ac", "2",
+                str(dst),
+            ]
+            res = subprocess.run(cmd, capture_output=True, timeout=45)
+            return res.returncode == 0 and dst.exists() and dst.stat().st_size > 0
+        except Exception:
+            return False
 
     @classmethod
     def convert_to_wav(
@@ -289,23 +326,106 @@ class SunoLinkParser:
             "style": "",
             "lyrics": "",
             "audio_url": info.get("audio_url", ""),
+            "audio_urls": [u for u in (info.get("audio_url"), info.get("audio_url_alt")) if u],
             "video_url": info.get("video_url", ""),
             "image_url": info.get("image_url", ""),
+            "image_urls": [u for u in (info.get("image_large_url"), info.get("image_url")) if u],
             "duration": 0,
             "duration_str": "0:00",
-            "model_version": "v4",
+            "created_at": "",
+            "model_version": "v6",
             "uuid": info.get("uuid", ""),
             "page_url": info.get("page_url", ""),
         }
 
-        page_url = info.get("page_url")
-        if page_url and info.get("is_suno"):
+        uuid_val = info.get("uuid", "")
+        # 1. Primary: Official public clip JSON API (works on Suno v4/v5/v6 + CloudFront m4a + CDN2 large JPEG)
+        if uuid_val and info.get("is_suno"):
             try:
-                req = urllib.request.Request(page_url, headers={"User-Agent": USER_AGENT})
+                api_url = f"https://studio-api.prod.suno.com/api/clip/{uuid_val}"
+                req = urllib.request.Request(api_url, headers=SUNO_REQUEST_HEADERS)
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    clip = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(clip, dict):
+                    if clip.get("title"):
+                        meta["title"] = str(clip["title"]).strip()
+                    creator = str(clip.get("display_name") or clip.get("handle") or "").strip()
+                    if creator:
+                        meta["artist"] = creator
+                    if clip.get("major_model_version"):
+                        meta["model_version"] = str(clip["major_model_version"]).strip()
+                    if clip.get("created_at"):
+                        meta["created_at"] = str(clip["created_at"])[:10]
+
+                    aud_cands: List[str] = []
+                    has_encrypted_stream = False
+                    for m_item in (clip.get("media_urls") or []):
+                        if isinstance(m_item, dict):
+                            u = str(m_item.get("url") or "").strip()
+                            if m_item.get("encoding"):
+                                has_encrypted_stream = True
+                                continue
+                            if u and "/api/forbidden" not in u.lower() and u not in aud_cands:
+                                aud_cands.append(u)
+                    raw_aud = str(clip.get("audio_url") or "").strip()
+                    aud_forbidden = "/api/forbidden" in raw_aud.lower()
+                    if raw_aud and not aud_forbidden and raw_aud not in aud_cands:
+                        aud_cands.append(raw_aud)
+                    for fallback_u in (
+                        f"https://cdn1.suno.ai/{uuid_val}.mp3",
+                        f"https://cdn2.suno.ai/{uuid_val}.mp3",
+                        f"https://cdn1.suno.ai/{uuid_val}.m4a",
+                        f"https://cdn2.suno.ai/{uuid_val}.m4a",
+                    ):
+                        if fallback_u not in aud_cands:
+                            aud_cands.append(fallback_u)
+                    if aud_cands:
+                        meta["audio_url"] = aud_cands[0]
+                        meta["audio_urls"] = aud_cands
+                    meta["audio_protected"] = bool(aud_forbidden or has_encrypted_stream)
+
+                    raw_vid = str(clip.get("video_url") or "").strip()
+                    if raw_vid and "/api/forbidden" not in raw_vid.lower():
+                        meta["video_url"] = raw_vid
+
+                    img_cands: List[str] = []
+                    for ik in ("image_large_url", "image_url"):
+                        iu = str(clip.get(ik) or "").strip()
+                        if iu and "/api/forbidden" not in iu.lower() and iu not in img_cands:
+                            img_cands.append(iu)
+                    for fallback_img in (
+                        f"https://cdn2.suno.ai/image_large_{uuid_val}.jpeg",
+                        f"https://cdn2.suno.ai/image_{uuid_val}.jpeg",
+                        f"https://cdn1.suno.ai/image_large_{uuid_val}.png",
+                        f"https://cdn1.suno.ai/image_{uuid_val}.png",
+                    ):
+                        if fallback_img not in img_cands:
+                            img_cands.append(fallback_img)
+                    if img_cands:
+                        meta["image_url"] = img_cands[0]
+                        meta["image_urls"] = img_cands
+
+                    clip_meta = clip.get("metadata") or {}
+                    if isinstance(clip_meta, dict):
+                        if clip_meta.get("tags"):
+                            meta["style"] = str(clip_meta["tags"]).strip()
+                        if clip_meta.get("prompt"):
+                            meta["lyrics"] = str(clip_meta["prompt"]).strip()
+                        if clip_meta.get("duration"):
+                            dur = float(clip_meta["duration"])
+                            meta["duration"] = int(dur)
+                            meta["duration_str"] = f"{int(dur // 60)}:{int(dur % 60):02d}"
+            except Exception:
+                pass
+
+        page_url = info.get("page_url")
+        if page_url and info.get("is_suno") and (not meta["style"] or not meta["lyrics"] or meta["title"].startswith("Suno ")):
+            try:
+                req = urllib.request.Request(page_url, headers=SUNO_REQUEST_HEADERS)
                 with urllib.request.urlopen(req, timeout=6) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
 
-                # 1. Parse __NEXT_DATA__ JSON state (most complete source)
+                # 2. Legacy __NEXT_DATA__ JSON state fallback
                 next_m = re.search(r'<script\s+id="__NEXT_DATA__"\s+type="application/json">([^<]+)</script>', html)
                 if next_m:
                     try:
@@ -328,37 +448,33 @@ class SunoLinkParser:
 
                         clip = _search_clip(data)
                         if clip:
-                            if clip.get("title"):
+                            if clip.get("title") and meta["title"].startswith("Suno "):
                                 meta["title"] = clip["title"].strip()
-                            if clip.get("audio_url"):
+                            if clip.get("audio_url") and "/api/forbidden" not in str(clip["audio_url"]).lower():
                                 meta["audio_url"] = clip["audio_url"]
                             if clip.get("video_url"):
                                 meta["video_url"] = clip["video_url"]
-                            if clip.get("image_url"):
-                                meta["image_url"] = clip["image_url"]
-                            if clip.get("image_large_url"):
-                                meta["image_url"] = clip["image_large_url"]
-                            if clip.get("display_name"):
+                            if clip.get("image_large_url") or clip.get("image_url"):
+                                meta["image_url"] = clip.get("image_large_url") or clip["image_url"]
+                            if clip.get("display_name") and meta["artist"] == "Suno AI":
                                 meta["artist"] = clip["display_name"].strip()
                             if clip.get("major_model_version"):
                                 meta["model_version"] = clip["major_model_version"]
 
                             clip_meta = clip.get("metadata", {})
                             if isinstance(clip_meta, dict):
-                                if clip_meta.get("tags"):
+                                if clip_meta.get("tags") and not meta["style"]:
                                     meta["style"] = clip_meta["tags"].strip()
-                                if clip_meta.get("prompt"):
+                                if clip_meta.get("prompt") and not meta["lyrics"]:
                                     meta["lyrics"] = clip_meta["prompt"].strip()
-                                if clip_meta.get("duration"):
+                                if clip_meta.get("duration") and meta["duration"] == 0:
                                     dur = float(clip_meta["duration"])
                                     meta["duration"] = int(dur)
-                                    mins = int(dur // 60)
-                                    secs = int(dur % 60)
-                                    meta["duration_str"] = f"{mins}:{secs:02d}"
+                                    meta["duration_str"] = f"{int(dur // 60)}:{int(dur % 60):02d}"
                     except Exception:
                         pass
 
-                # 2. OpenGraph Fallbacks if title/lyrics are still missing
+                # 3. OpenGraph Fallbacks (skip generic marketing og:description slogan)
                 if meta["title"].startswith("Suno "):
                     og_title = re.search(r'<meta\s+(?:property|name)="og:title"\s+content="([^"]+)"', html, re.I)
                     if og_title:
@@ -370,7 +486,10 @@ class SunoLinkParser:
                     og_desc = re.search(r'<meta\s+(?:property|name)="og:description"\s+content="([^"]+)"', html, re.I)
                     if og_desc:
                         desc_txt = og_desc.group(1).strip()
-                        if "[" in desc_txt or "\n" in desc_txt or len(desc_txt) > 20:
+                        if (
+                            "listen and make your own on suno" not in desc_txt.lower()
+                            and ("[" in desc_txt or "\n" in desc_txt or len(desc_txt) > 40)
+                        ):
                             meta["lyrics"] = desc_txt
 
                 if not meta["image_url"]:
@@ -485,6 +604,96 @@ class SunoDownloadWorker(QThread):
         safe = re.sub(r"\s+", " ", safe)
         return safe or "Suno_Song"
 
+    @staticmethod
+    def _detect_image_ext(img_bytes_head: bytes, url: str = "") -> str:
+        if img_bytes_head.startswith(b"\xff\xd8\xff"):
+            return ".jpg"
+        if img_bytes_head.startswith(b"\x89PNG"):
+            return ".png"
+        if ".jpeg" in url.lower() or ".jpg" in url.lower():
+            return ".jpg"
+        return ".png"
+
+    @staticmethod
+    def _is_valid_audio_header(head: bytes) -> bool:
+        if not head or len(head) < 4:
+            return False
+        if head.startswith((b"ID3", b"RIFF", b"OggS", b"fLaC")):
+            return True
+        if b"ftyp" in head[:16]:
+            return True
+        # MPEG ADTS / MP3 frame sync (11 bits set)
+        if head[0] == 0xFF and (head[1] & 0xE0) == 0xE0:
+            return True
+        return False
+
+    @staticmethod
+    def _unique_path(base_dir: Path, base_stem: str, ext: str) -> Path:
+        candidate = base_dir / f"{base_stem}{ext}"
+        counter = 2
+        while candidate.exists():
+            candidate = base_dir / f"{base_stem}_{counter}{ext}"
+            counter += 1
+        return candidate
+
+    def _download_from_candidates(self, urls: List[str], out_path: Path) -> Tuple[bool, str, str]:
+        last_err = ""
+        for idx, dl_url in enumerate(urls):
+            if self._is_cancelled:
+                return False, "", "Download cancelled"
+            try:
+                self.status_message.emit(f"⬇️ Streaming from Suno CDN ({idx + 1}/{len(urls)})...")
+                ok = self._stream_download(dl_url, out_path)
+                if ok:
+                    return True, dl_url, ""
+            except Exception as exc:
+                last_err = str(exc)
+                if out_path.exists():
+                    try:
+                        out_path.unlink()
+                    except Exception:
+                        pass
+        return False, "", last_err or "Failed to stream from Suno CDN"
+
+    @staticmethod
+    def _write_clean_lyrics_txt(txt_path: Path, metadata: Dict, uuid: str) -> None:
+        lyrics = str(metadata.get("lyrics", "") or "").strip() or "(No lyrics metadata found)"
+        txt_content = (
+            f"Title: {metadata.get('title')}\n"
+            f"Artist: {metadata.get('artist')}\n"
+            f"Duration: {metadata.get('duration_str', '0:00')}\n"
+            f"Style Tags: {metadata.get('style')}\n"
+            f"Suno ID: {uuid}\n"
+            f"{'=' * 50}\n\n"
+            f"{lyrics}\n"
+        )
+        txt_path.write_text(txt_content, encoding="utf-8")
+
+    def _download_cover_file(self, metadata: Dict, uuid: str, out_dir: Path, base_stem: str) -> Optional[Path]:
+        img_urls: List[str] = list(metadata.get("image_urls") or [])
+        if metadata.get("image_url") and metadata["image_url"] not in img_urls:
+            img_urls.insert(0, str(metadata["image_url"]))
+        if uuid:
+            for cand in (
+                f"https://cdn2.suno.ai/image_large_{uuid}.jpeg",
+                f"https://cdn2.suno.ai/image_{uuid}.jpeg",
+                f"https://cdn1.suno.ai/image_large_{uuid}.png",
+                f"https://cdn1.suno.ai/image_{uuid}.png",
+            ):
+                if cand not in img_urls:
+                    img_urls.append(cand)
+        if not img_urls:
+            return None
+        tmp_img = self._unique_path(out_dir, f"{base_stem}_cover_tmp", ".bin")
+        ok, used_url, _ = self._download_from_candidates(img_urls, tmp_img)
+        if not ok or not tmp_img.exists():
+            return None
+        head = tmp_img.read_bytes()[:12]
+        real_ext = self._detect_image_ext(head, used_url)
+        final_cover = self._unique_path(out_dir, f"{base_stem}_Cover", real_ext)
+        tmp_img.replace(final_cover)
+        return final_cover
+
     def run(self):
         try:
             self.status_message.emit("🔍 Resolving Suno link & metadata...")
@@ -499,145 +708,183 @@ class SunoDownloadWorker(QThread):
             title_clean = self.sanitize_filename(metadata.get("title", "Suno_Song"))
             uuid = metadata.get("uuid", "")
             uuid_short = f"_{uuid[:8]}" if uuid else ""
+            base_stem = Path(self.custom_filename).stem if self.custom_filename else f"{title_clean}{uuid_short}"
 
-            # Handle Lyrics only export
+            # 1. Lyrics only export
             if self.media_format == "lyrics":
-                txt_path = dest_dir / f"{title_clean}{uuid_short}.txt"
-                lyrics = metadata.get("lyrics", "").strip() or "(No lyrics metadata found)"
-                txt_content = (
-                    f"Title: {metadata.get('title')}\n"
-                    f"Artist: {metadata.get('artist')}\n"
-                    f"Style Tags: {metadata.get('style')}\n"
-                    f"Suno ID: {uuid}\n"
-                    f"{'=' * 50}\n\n"
-                    f"{lyrics}\n"
-                )
-                txt_path.write_text(txt_content, encoding="utf-8")
+                txt_path = self._unique_path(dest_dir, base_stem, ".txt")
+                self._write_clean_lyrics_txt(txt_path, metadata, uuid)
+                metadata["downloaded_assets"] = {"lyrics": str(txt_path)}
                 self.finished.emit(True, str(txt_path), metadata, "")
                 return
 
-            # Determine primary media URLs to download
-            urls_to_try = []
-            target_ext = ".mp3"
+            # 2. Cover Art only export (supports JPG & PNG with proper extension detection)
+            if self.media_format in ("png", "jpg", "jpeg", "cover", "art"):
+                cover_path = self._download_cover_file(metadata, uuid, dest_dir, base_stem)
+                if not cover_path:
+                    self.finished.emit(False, "", metadata, "Failed to download Suno cover artwork from CDN.")
+                    return
+                metadata["downloaded_assets"] = {"cover": str(cover_path)}
+                self.status_message.emit(f"✅ Ready: {cover_path.name}")
+                self.finished.emit(True, str(cover_path), metadata, "")
+                return
 
+            # 3. MP4 Video export
             if self.media_format == "mp4":
-                target_ext = ".mp4"
+                urls_to_try: List[str] = []
                 if metadata.get("video_url"):
                     urls_to_try.append(metadata["video_url"])
                 if uuid:
-                    urls_to_try.append(f"https://cdn1.suno.ai/{uuid}.mp4")
-                    urls_to_try.append(f"https://cdn2.suno.ai/{uuid}.mp4")
-            elif self.media_format == "png":
-                target_ext = ".png"
-                if metadata.get("image_url"):
-                    urls_to_try.append(metadata["image_url"])
-                if uuid:
-                    urls_to_try.append(f"https://cdn1.suno.ai/image_large_{uuid}.png")
-                    urls_to_try.append(f"https://cdn1.suno.ai/image_{uuid}.png")
-            else:
-                # Audio (MP3, WAV, Original, Pack)
-                target_ext = ".mp3"
-                if metadata.get("audio_url"):
-                    urls_to_try.append(metadata["audio_url"])
-                if uuid:
-                    urls_to_try.append(f"https://cdn1.suno.ai/{uuid}.mp3")
-                    urls_to_try.append(f"https://cdn2.suno.ai/{uuid}.mp3")
-
-            if not urls_to_try:
-                self.finished.emit(False, "", metadata, "Could not determine a valid download endpoint for this link.")
+                    urls_to_try.extend([f"https://cdn1.suno.ai/{uuid}.mp4", f"https://cdn2.suno.ai/{uuid}.mp4"])
+                mp4_path = self._unique_path(dest_dir, base_stem, ".mp4")
+                ok, _, err = self._download_from_candidates(urls_to_try, mp4_path)
+                if not ok:
+                    self.finished.emit(False, "", metadata, err or "MP4 video unavailable for this Suno song.")
+                    return
+                metadata["downloaded_assets"] = {"video": str(mp4_path)}
+                self.status_message.emit(f"✅ Ready: {mp4_path.name}")
+                self.finished.emit(True, str(mp4_path), metadata, "")
                 return
 
-            dest_filename = self.custom_filename or f"{title_clean}{uuid_short}{target_ext}"
-            target_path = dest_dir / dest_filename
+            # 4. Audio candidate URLs (prefers working CloudFront .m4a stream from Suno API, then CDN fallbacks)
+            audio_urls: List[str] = list(metadata.get("audio_urls") or [])
+            if metadata.get("audio_url") and metadata["audio_url"] not in audio_urls:
+                audio_urls.insert(0, str(metadata["audio_url"]))
+            if uuid:
+                for cand in (
+                    f"https://cdn1.suno.ai/{uuid}.mp3",
+                    f"https://cdn2.suno.ai/{uuid}.mp3",
+                    f"https://cdn1.suno.ai/{uuid}.m4a",
+                    f"https://cdn2.suno.ai/{uuid}.m4a",
+                ):
+                    if cand not in audio_urls:
+                        audio_urls.append(cand)
 
-            counter = 2
-            stem = target_path.stem
-            while target_path.exists():
-                target_path = dest_dir / f"{stem}_{counter}{target_ext}"
-                counter += 1
+            if not audio_urls:
+                self.finished.emit(False, "", metadata, "Could not determine a valid audio stream URL for this link.")
+                return
 
-            # Download stream
-            success = False
-            last_err = ""
-            for idx, dl_url in enumerate(urls_to_try):
-                if self._is_cancelled:
-                    break
-                try:
-                    self.status_message.emit(f"⬇️ Streaming from Suno CDN ({idx + 1}/{len(urls_to_try)})...")
-                    success = self._stream_download(dl_url, target_path)
-                    if success:
-                        break
-                except Exception as e:
-                    last_err = str(e)
-                    continue
-
+            # Download stream into temp raw file first, verify unencrypted playable container, then transcode cleanly
+            bundle_dir = dest_dir / base_stem if self.media_format == "bundle" else dest_dir
+            bundle_dir.mkdir(parents=True, exist_ok=True)
+            tmp_raw = self._unique_path(bundle_dir, f".raw_{base_stem}", ".stream")
+            ok, used_audio_url, last_err = self._download_from_candidates(audio_urls, tmp_raw)
             if self._is_cancelled:
-                if target_path.exists():
-                    try:
-                        target_path.unlink()
-                    except Exception:
-                        pass
+                if tmp_raw.exists():
+                    tmp_raw.unlink(missing_ok=True)
                 self.finished.emit(False, "", metadata, "Download cancelled by user.")
                 return
 
-            if not success or not target_path.exists() or target_path.stat().st_size == 0:
-                self.finished.emit(False, "", metadata, last_err or "Failed to stream audio file from Suno CDN.")
+            audio_valid = False
+            if ok and tmp_raw.exists() and tmp_raw.stat().st_size > 0:
+                raw_head = tmp_raw.read_bytes()[:16]
+                audio_valid = self._is_valid_audio_header(raw_head)
+                if not audio_valid:
+                    tmp_raw.unlink(missing_ok=True)
+
+            if not audio_valid:
+                auth_msg = (
+                    "This Suno track's public CDN audio is access-protected (requires your signed-in Suno account). "
+                    "Cover Art & Lyrics download directly; click '🌐 Open in Suno Browser' to download the official MP3/WAV."
+                )
+                if self.media_format == "bundle":
+                    # Still save HD Cover Art + Clean Lyrics cleanly so user immediately has all open assets
+                    self.status_message.emit("🖼️ Saving HD Cover Art & 📝 Clean Lyrics...")
+                    txt_path = self._unique_path(bundle_dir, f"{base_stem}_Lyrics", ".txt")
+                    self._write_clean_lyrics_txt(txt_path, metadata, uuid)
+                    cover_path = self._download_cover_file(metadata, uuid, bundle_dir, base_stem)
+                    metadata["audio_requires_login"] = True
+                    metadata["downloaded_assets"] = {
+                        "audio": "",
+                        "lyrics": str(txt_path),
+                        "cover": str(cover_path) if cover_path else "",
+                        "folder": str(bundle_dir),
+                    }
+                    primary = str(cover_path) if cover_path else str(txt_path)
+                    self.status_message.emit("✅ Saved Cover Art & Lyrics! (Use Suno Browser for official MP3/WAV audio)")
+                    self.finished.emit(True, primary, metadata, "")
+                    return
+                self.finished.emit(False, "", metadata, auth_msg if (metadata.get("audio_protected") or "403" in last_err) else (last_err or auth_msg))
                 return
 
-            final_output_path = str(target_path)
+            raw_head = tmp_raw.read_bytes()[:16]
+            is_mp4_m4a = b"ftyp" in raw_head or ".m4a" in used_audio_url.lower()
+            src_ext = ".m4a" if is_mp4_m4a else ".mp3"
+            raw_path = self._unique_path(bundle_dir, base_stem, src_ext)
+            tmp_raw.replace(raw_path)
 
-            # Local Conversion: Lossless Studio WAV
-            if self.media_format == "wav":
+            final_output_path = str(raw_path)
+            assets: Dict[str, str] = {}
+
+            # Target format handling
+            if self.media_format == "original":
+                assets["audio"] = str(raw_path)
+
+            elif self.media_format == "wav":
                 self.status_message.emit("🎚️ Converting to Lossless Studio WAV (PCM 44.1kHz)...")
-                wav_path = target_path.with_suffix(".wav")
-                conv_ok = SunoAudioConverter.convert_to_wav(str(target_path), str(wav_path))
-                if conv_ok and wav_path.exists():
+                wav_path = self._unique_path(bundle_dir, base_stem, ".wav")
+                if SunoAudioConverter.convert_to_wav(str(raw_path), str(wav_path)):
                     final_output_path = str(wav_path)
-                    # Optionally remove intermediate mp3
-                    try:
-                        target_path.unlink()
-                    except Exception:
-                        pass
+                    raw_path.unlink(missing_ok=True)
                 else:
-                    self.status_message.emit("⚠️ WAV conversion unavailable; saved as high-quality MP3.")
+                    self.status_message.emit("⚠️ WAV conversion unavailable; saved original stream.")
+                assets["audio"] = final_output_path
 
-            # Local Production Bundle: ZIP
+            elif self.media_format == "mp3":
+                if src_ext != ".mp3":
+                    self.status_message.emit("🎵 Transcoding .m4a stream to MP3 (320k)...")
+                    mp3_path = self._unique_path(bundle_dir, base_stem, ".mp3")
+                    if SunoAudioConverter.convert_to_mp3(str(raw_path), str(mp3_path)):
+                        final_output_path = str(mp3_path)
+                        raw_path.unlink(missing_ok=True)
+                assets["audio"] = final_output_path
+
+            elif self.media_format == "bundle":
+                # Save All 3 cleanly in a song folder: Audio (.mp3), Cover Art (.jpg/.png), Lyrics (.txt)
+                audio_out = str(raw_path)
+                if src_ext != ".mp3":
+                    self.status_message.emit("🎵 Transcoding Audio to MP3 (320k)...")
+                    mp3_path = self._unique_path(bundle_dir, base_stem, ".mp3")
+                    if SunoAudioConverter.convert_to_mp3(str(raw_path), str(mp3_path)):
+                        audio_out = str(mp3_path)
+                        raw_path.unlink(missing_ok=True)
+                self.status_message.emit("🖼️ Saving HD Cover Art & 📝 Clean Lyrics...")
+                txt_path = self._unique_path(bundle_dir, f"{base_stem}_Lyrics", ".txt")
+                self._write_clean_lyrics_txt(txt_path, metadata, uuid)
+                cover_path = self._download_cover_file(metadata, uuid, bundle_dir, base_stem)
+                final_output_path = audio_out
+                assets = {
+                    "audio": audio_out,
+                    "lyrics": str(txt_path),
+                    "cover": str(cover_path) if cover_path else "",
+                    "folder": str(bundle_dir),
+                }
+
             elif self.media_format in ("pack", "zip"):
                 self.status_message.emit("📦 Compiling Full Production Bundle (ZIP)...")
-                wav_path = target_path.with_suffix(".wav")
-                SunoAudioConverter.convert_to_wav(str(target_path), str(wav_path))
+                mp3_path = str(raw_path)
+                if src_ext != ".mp3":
+                    conv_mp3 = self._unique_path(bundle_dir, base_stem, ".mp3")
+                    if SunoAudioConverter.convert_to_mp3(str(raw_path), str(conv_mp3)):
+                        mp3_path = str(conv_mp3)
+                wav_path = self._unique_path(bundle_dir, base_stem, ".wav")
+                SunoAudioConverter.convert_to_wav(str(raw_path), str(wav_path))
 
-                # Download companion artwork & lyrics
-                txt_path = target_path.with_suffix(".txt")
-                txt_content = (
-                    f"Title: {metadata.get('title')}\n"
-                    f"Artist: {metadata.get('artist')}\n"
-                    f"Style: {metadata.get('style')}\n"
-                    f"Suno ID: {uuid}\n"
-                    f"{'=' * 50}\n\n"
-                    f"{metadata.get('lyrics', '')}\n"
-                )
-                txt_path.write_text(txt_content, encoding="utf-8")
+                txt_path = self._unique_path(bundle_dir, f"{base_stem}_Lyrics", ".txt")
+                self._write_clean_lyrics_txt(txt_path, metadata, uuid)
+                cover_path = self._download_cover_file(metadata, uuid, bundle_dir, base_stem)
 
-                png_path = target_path.with_suffix(".png")
-                if metadata.get("image_url"):
-                    try:
-                        req = urllib.request.Request(metadata["image_url"], headers={"User-Agent": USER_AGENT})
-                        with urllib.request.urlopen(req, timeout=8) as r:
-                            png_path.write_bytes(r.read())
-                    except Exception:
-                        pass
-
-                zip_out = target_path.with_suffix(".zip")
+                zip_out = self._unique_path(bundle_dir, f"{base_stem}_Pack", ".zip")
                 assets = {
-                    "mp3": str(target_path) if target_path.exists() else "",
+                    "mp3": mp3_path if os.path.exists(mp3_path) else "",
                     "wav": str(wav_path) if wav_path.exists() else "",
                     "txt": str(txt_path) if txt_path.exists() else "",
-                    "png": str(png_path) if png_path.exists() else "",
+                    "cover": str(cover_path) if (cover_path and cover_path.exists()) else "",
                 }
-                zip_res = SunoAudioConverter.create_production_zip(str(zip_out), assets, metadata)
-                final_output_path = zip_res
+                final_output_path = SunoAudioConverter.create_production_zip(str(zip_out), assets, metadata)
+                assets["audio"] = mp3_path if os.path.exists(mp3_path) else str(raw_path)
 
+            metadata["downloaded_assets"] = assets
             self.status_message.emit(f"✅ Ready: {Path(final_output_path).name}")
             self.finished.emit(True, final_output_path, metadata, "")
 
@@ -646,8 +893,8 @@ class SunoDownloadWorker(QThread):
 
     def _stream_download(self, url: str, output_path: Path) -> bool:
         """Download file in 64KB chunks, calculating real-time speed and progress."""
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=12) as response:
+        req = urllib.request.Request(url, headers=SUNO_REQUEST_HEADERS)
+        with urllib.request.urlopen(req, timeout=15) as response:
             total_size = int(response.headers.get("Content-Length", 0))
             downloaded = 0
             chunk_size = 64 * 1024

@@ -89,7 +89,7 @@ DEFAULT_CONFIG = {
         "preset": "Human Hit Radio (Recommended)",
         "exclude": "auto-tune, robotic vocals, metallic fizz, harsh sibilance, lo-fi mud, over-compressed, heavy reverb wash, repetitive loop",
         "vocal_gender": "Auto",
-        "duration": "3:00",
+        "duration": "Auto",
         "max_mode": "On",
         "weirdness": 30,
         "style_influence": 75,

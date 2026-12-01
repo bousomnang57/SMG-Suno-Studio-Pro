@@ -18,12 +18,47 @@ from PyQt6.QtWidgets import (
     QMessageBox, QTabWidget, QWidget, QSplitter, QTableWidget, QTableWidgetItem,
     QHeaderView
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QTimer
+from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QTimer, QThread
 from PyQt6.QtGui import QIcon, QDesktopServices, QPixmap
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 
-from app.suno_downloader import SunoLinkParser, SunoDownloadWorker, SunoBulkDownloadWorker, SunoAudioConverter
+from app.suno_downloader import (
+    SUNO_REQUEST_HEADERS,
+    SunoAudioConverter,
+    SunoBulkDownloadWorker,
+    SunoDownloadWorker,
+    SunoLinkParser,
+)
 from app.ui.styles import get_theme
+
+
+class SunoInspectWorker(QThread):
+    """Background worker to resolve Suno link metadata and cover artwork thumbnail."""
+
+    inspected = pyqtSignal(str, dict, bytes)  # (input_url, metadata, cover_bytes)
+
+    def __init__(self, input_url: str, parent=None):
+        super().__init__(parent)
+        self.input_url = input_url
+
+    def run(self):
+        meta = SunoLinkParser.fetch_metadata(self.input_url)
+        img_bytes = b""
+        img_urls = list(meta.get("image_urls") or [])
+        if meta.get("image_url") and meta["image_url"] not in img_urls:
+            img_urls.insert(0, str(meta["image_url"]))
+        import urllib.request
+        for iu in img_urls[:3]:
+            try:
+                req = urllib.request.Request(iu, headers=SUNO_REQUEST_HEADERS)
+                with urllib.request.urlopen(req, timeout=6) as r:
+                    data = r.read()
+                    if data:
+                        img_bytes = data
+                        break
+            except Exception:
+                continue
+        self.inspected.emit(self.input_url, meta, img_bytes)
 
 
 class SunoLinkDownloadDialog(QDialog):
@@ -33,13 +68,17 @@ class SunoLinkDownloadDialog(QDialog):
     load_into_master_requested = pyqtSignal(str)  # audio_path
     import_lyrics_requested = pyqtSignal(str, str)  # title, lyrics
     send_to_visual_requested = pyqtSignal(dict)  # formula/tags
+    send_to_distro_requested = pyqtSignal(dict)  # title, artist, audio_path, cover_path, lyrics, style
+    open_in_suno_browser_requested = pyqtSignal(str)  # song page_url
 
     def __init__(self, parent=None, theme_key: str = "obsidian", initial_url: str = ""):
         super().__init__(parent)
         self.theme_key = theme_key
         self.download_worker: Optional[SunoDownloadWorker] = None
         self.bulk_worker: Optional[SunoBulkDownloadWorker] = None
+        self.inspect_worker: Optional[SunoInspectWorker] = None
         self.last_downloaded_path: str = ""
+        self.last_assets: Dict[str, str] = {}
         self.current_metadata: Dict = {}
 
         # Audio preview player for auditioning stream before/after download
@@ -288,20 +327,27 @@ class SunoLinkDownloadDialog(QDialog):
         grid.addWidget(self.btn_dl_video)
 
         self.btn_dl_art = QPushButton("🖼️ Cover Art")
-        self.btn_dl_art.setToolTip("Download full-resolution HD album cover artwork")
+        self.btn_dl_art.setToolTip("Download full-resolution HD album cover artwork (.jpg / .png)")
         self.btn_dl_art.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_dl_art.clicked.connect(lambda: self._trigger_download("png"))
+        self.btn_dl_art.clicked.connect(lambda: self._trigger_download("cover"))
         grid.addWidget(self.btn_dl_art)
 
         self.btn_dl_lyrics = QPushButton("📝 Lyrics .txt")
-        self.btn_dl_lyrics.setToolTip("Export song lyrics with style metadata")
+        self.btn_dl_lyrics.setToolTip("Export full song lyrics with style metadata")
         self.btn_dl_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_lyrics.clicked.connect(lambda: self._trigger_download("lyrics"))
         grid.addWidget(self.btn_dl_lyrics)
 
+        self.btn_dl_bundle = QPushButton("✨ Save All 3 (Audio+Lyric+Art)")
+        self.btn_dl_bundle.setObjectName("primaryGenerateButton")
+        self.btn_dl_bundle.setToolTip("Download MP3 Audio + HD Cover Art + Clean Lyrics .txt directly into a song folder")
+        self.btn_dl_bundle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_dl_bundle.clicked.connect(lambda: self._trigger_download("bundle"))
+        grid.addWidget(self.btn_dl_bundle)
+
         self.btn_dl_pack = QPushButton("📦 Full Pack (ZIP)")
         self.btn_dl_pack.setObjectName("accentButton")
-        self.btn_dl_pack.setToolTip("Download complete production pack: MP3 + WAV + Cover Art + Lyrics")
+        self.btn_dl_pack.setToolTip("Download complete production bundle (.zip): MP3 + WAV + Cover Art + Lyrics")
         self.btn_dl_pack.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_pack.clicked.connect(lambda: self._trigger_download("pack"))
         grid.addWidget(self.btn_dl_pack)
@@ -350,6 +396,20 @@ class SunoLinkDownloadDialog(QDialog):
         self.btn_send_visual.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_visual.clicked.connect(self._send_to_visual)
         spf_layout.addWidget(self.btn_send_visual)
+
+        self.btn_send_distro = QPushButton("🚀 Send to Distro Upload")
+        self.btn_send_distro.setFixedHeight(27)
+        self.btn_send_distro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_distro.setToolTip("Load downloaded Audio + Cover Art + Lyrics into Mode 7 DistroKid & TuneCore Upload Studio")
+        self.btn_send_distro.clicked.connect(self._send_to_distro)
+        spf_layout.addWidget(self.btn_send_distro)
+
+        self.btn_open_suno_browser = QPushButton("🌐 Get Audio in Browser")
+        self.btn_open_suno_browser.setFixedHeight(27)
+        self.btn_open_suno_browser.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_suno_browser.setToolTip("Open this song in Mode 5 Suno Browser (signed in) to download official MP3/WAV audio")
+        self.btn_open_suno_browser.clicked.connect(self._open_in_suno_browser)
+        spf_layout.addWidget(self.btn_open_suno_browser)
 
         self.btn_reveal_single = QPushButton("📁 Show File")
         self.btn_reveal_single.setFixedHeight(27)
@@ -413,7 +473,9 @@ class SunoLinkDownloadDialog(QDialog):
         self.combo_bulk_fmt.addItem("🎚️ Lossless Studio WAV", "wav")
         self.combo_bulk_fmt.addItem("🔊 Original Stream", "original")
         self.combo_bulk_fmt.addItem("🎬 MP4 Video", "mp4")
-        self.combo_bulk_fmt.addItem("🖼️ Cover Artwork", "png")
+        self.combo_bulk_fmt.addItem("🖼️ Cover Artwork (.jpg)", "cover")
+        self.combo_bulk_fmt.addItem("📝 Lyrics (.txt)", "lyrics")
+        self.combo_bulk_fmt.addItem("✨ Save All 3 (Audio+Lyric+Art)", "bundle")
         self.combo_bulk_fmt.addItem("📦 Full Bundle (ZIP)", "pack")
         b_ctrl.addWidget(self.combo_bulk_fmt)
 
@@ -460,18 +522,29 @@ class SunoLinkDownloadDialog(QDialog):
 
     def _on_url_text_changed(self, text: str):
         self.single_post_frame.hide()
+        self.last_assets = {}
         if not text.strip():
             self.lbl_title.setText("Ready to inspect Suno track or hook")
             self.lbl_artist.setText("Artist: - • Duration: 0:00")
             self.lbl_style.setText("Style / Mood: -")
+            self.lbl_art.setPixmap(QPixmap())
+            self.lbl_art.setText("🎵")
             self.txt_lyrics.clear()
 
     def _inspect_link(self):
         raw = self.txt_url.text().strip()
         if not raw:
             return
-        self.lbl_status.setText("🔍 Inspecting track metadata from Suno...")
-        meta = SunoLinkParser.fetch_metadata(raw)
+        self.lbl_status.setText("🔍 Inspecting track, cover art & lyrics from Suno...")
+        self.btn_inspect.setEnabled(False)
+        if self.inspect_worker and self.inspect_worker.isRunning():
+            self.inspect_worker.quit()
+        self.inspect_worker = SunoInspectWorker(raw, parent=self)
+        self.inspect_worker.inspected.connect(self._on_inspected_metadata)
+        self.inspect_worker.start()
+
+    def _on_inspected_metadata(self, _url: str, meta: Dict, img_bytes: bytes):
+        self.btn_inspect.setEnabled(True)
         self.current_metadata = meta
 
         title = meta.get("title") or "Suno Track"
@@ -479,11 +552,27 @@ class SunoLinkDownloadDialog(QDialog):
         self.badge_type.setText(f"🪝 {meta.get('track_type', 'Song')}" if meta.get("track_type") == "Hook" else "🎵 Song")
         artist = meta.get("artist") or "Suno AI"
         dur = meta.get("duration_str") or "0:00"
-        engine = meta.get("model_version", "v4")
-        self.lbl_artist.setText(f"Artist: {artist} • Engine: Suno {engine} • Duration: {dur}")
+        engine = meta.get("model_version", "v6")
+        dt_part = f" • {meta['created_at']}" if meta.get("created_at") else ""
+        self.lbl_artist.setText(f"Artist: {artist} • Engine: Suno {engine} • Duration: {dur}{dt_part}")
 
         style = meta.get("style") or "Auto-detected"
         self.lbl_style.setText(f"Style / Mood: {style}")
+
+        if img_bytes:
+            pix = QPixmap()
+            if pix.loadFromData(img_bytes):
+                self.lbl_art.setText("")
+                self.lbl_art.setPixmap(
+                    pix.scaled(
+                        86, 66,
+                        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        else:
+            self.lbl_art.setPixmap(QPixmap())
+            self.lbl_art.setText("🎵")
 
         lyrics = meta.get("lyrics", "").strip()
         if lyrics:
@@ -495,7 +584,12 @@ class SunoLinkDownloadDialog(QDialog):
 
         uuid = meta.get("uuid")
         if uuid:
-            self.lbl_status.setText(f"✓ Verified Suno ID: {uuid[:8]}... Select format below to download")
+            if meta.get("audio_protected"):
+                self.lbl_status.setText(
+                    f"✓ Loaded '{title}' ({uuid[:8]}...) — Cover Art & Lyrics ready directly; open in Suno Browser for protected audio!"
+                )
+            else:
+                self.lbl_status.setText(f"✓ Verified '{title}' ({uuid[:8]}...) — Ready to download Audio, Cover Art & Lyrics!")
         else:
             self.lbl_status.setText("✓ Ready to download media link")
 
@@ -548,7 +642,8 @@ class SunoLinkDownloadDialog(QDialog):
     def _set_chips_enabled(self, enabled: bool):
         for btn in [
             self.btn_dl_mp3, self.btn_dl_wav, self.btn_dl_orig,
-            self.btn_dl_video, self.btn_dl_art, self.btn_dl_lyrics, self.btn_dl_pack
+            self.btn_dl_video, self.btn_dl_art, self.btn_dl_lyrics,
+            self.btn_dl_bundle, self.btn_dl_pack
         ]:
             btn.setEnabled(enabled)
 
@@ -567,18 +662,48 @@ class SunoLinkDownloadDialog(QDialog):
         if success and file_path and Path(file_path).exists():
             self.last_downloaded_path = file_path
             self.current_metadata = metadata
+            dl_assets = metadata.get("downloaded_assets") or {}
+            if isinstance(dl_assets, dict):
+                for k, v in dl_assets.items():
+                    if v:
+                        self.last_assets[k] = str(v)
             p = Path(file_path)
-            self.lbl_status.setText(f"✅ Ready: {p.name}")
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                self.last_assets["cover"] = file_path
+            elif p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"):
+                self.last_assets["audio"] = file_path
+            elif p.suffix.lower() == ".txt":
+                self.last_assets["lyrics"] = file_path
+
+            self.lbl_status.setText(
+                f"✅ Saved Cover Art & Lyrics (Audio requires signed-in Suno Browser)"
+                if metadata.get("audio_requires_login")
+                else f"✅ Ready: {p.name}"
+            )
             self.progress_single.setValue(100)
             self.single_post_frame.show()
 
-            is_audio = p.suffix.lower() in [".mp3", ".wav", ".m4a", ".ogg"]
+            aud_path = self.last_assets.get("audio", "")
+            is_audio = bool(aud_path and Path(aud_path).exists()) or p.suffix.lower() in [".mp3", ".wav", ".m4a", ".ogg"]
             self.btn_audition_editor.setEnabled(is_audio)
             self.btn_master_audio.setEnabled(is_audio)
+            if hasattr(self, "btn_open_suno_browser"):
+                self.btn_open_suno_browser.setVisible(bool(metadata.get("audio_requires_login") or metadata.get("audio_protected")))
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                pix = QPixmap(file_path)
+                if not pix.isNull():
+                    self.lbl_art.setText("")
+                    self.lbl_art.setPixmap(pix.scaled(86, 66, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
         else:
             self.progress_single.hide()
             self.lbl_status.setText(f"⚠️ Error: {err}")
-            QMessageBox.critical(self, "Download Error", f"Failed to download Suno media:\n\n{err}")
+            if "signed-in suno account" in err.lower() or "403" in err.lower():
+                self.single_post_frame.show()
+                self.btn_audition_editor.setEnabled(False)
+                self.btn_master_audio.setEnabled(False)
+                if hasattr(self, "btn_open_suno_browser"):
+                    self.btn_open_suno_browser.setVisible(True)
+            QMessageBox.warning(self, "Suno Download Notice", err)
 
     # ── Bulk / Playlist Tab Actions ──
     def _clear_bulk_queue(self):
@@ -678,16 +803,37 @@ class SunoLinkDownloadDialog(QDialog):
 
     # ── Post-Download Studio Integration ──
     def _audition_in_editor(self):
-        if self.last_downloaded_path and Path(self.last_downloaded_path).exists():
+        aud = self.last_assets.get("audio") or self.last_downloaded_path
+        if aud and Path(aud).exists() and Path(aud).suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"):
             self.preview_player.stop()
-            self.load_into_editor_requested.emit(self.last_downloaded_path)
+            self.load_into_editor_requested.emit(aud)
             self.accept()
 
     def _master_audio(self):
-        if self.last_downloaded_path and Path(self.last_downloaded_path).exists():
+        aud = self.last_assets.get("audio") or self.last_downloaded_path
+        if aud and Path(aud).exists() and Path(aud).suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"):
             self.preview_player.stop()
-            self.load_into_master_requested.emit(self.last_downloaded_path)
+            self.load_into_master_requested.emit(aud)
             self.accept()
+
+    def _send_to_distro(self):
+        aud = self.last_assets.get("audio", "")
+        if not aud and self.last_downloaded_path and Path(self.last_downloaded_path).suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"):
+            aud = self.last_downloaded_path
+        cov = self.last_assets.get("cover", "")
+        lyrics = self.current_metadata.get("lyrics", "").strip()
+        if not lyrics and self.last_assets.get("lyrics") and Path(self.last_assets["lyrics"]).exists():
+            lyrics = Path(self.last_assets["lyrics"]).read_text(encoding="utf-8", errors="ignore")
+        self.preview_player.stop()
+        self.send_to_distro_requested.emit({
+            "title": self.current_metadata.get("title", "").strip() or "Suno Track",
+            "artist": self.current_metadata.get("artist", "").strip(),
+            "audio_path": aud if (aud and Path(aud).exists()) else "",
+            "cover_path": cov if (cov and Path(cov).exists()) else "",
+            "lyrics": lyrics,
+            "style": self.current_metadata.get("style", ""),
+        })
+        self.accept()
 
     def _import_lyrics(self):
         lyrics = self.current_metadata.get("lyrics", "").strip() or self.txt_lyrics.toPlainText().strip()
@@ -707,6 +853,12 @@ class SunoLinkDownloadDialog(QDialog):
             "style_prompt": style,
             "lyrics": lyrics,
         })
+        self.accept()
+
+    def _open_in_suno_browser(self):
+        target = self.current_metadata.get("page_url") or self.txt_url.text().strip() or "https://suno.com/"
+        self.preview_player.stop()
+        self.open_in_suno_browser_requested.emit(target)
         self.accept()
 
     def _reveal_last_file(self):
@@ -729,6 +881,9 @@ class SunoLinkDownloadDialog(QDialog):
 
     def _on_close(self):
         self.preview_player.stop()
+        if self.inspect_worker and self.inspect_worker.isRunning():
+            self.inspect_worker.quit()
+            self.inspect_worker.wait(500)
         if self.download_worker and self.download_worker.isRunning():
             self.download_worker.cancel()
             self.download_worker.wait(800)
