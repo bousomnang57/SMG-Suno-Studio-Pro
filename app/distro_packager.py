@@ -1220,15 +1220,17 @@ class DistroAutoFillBuilder:
 
     // Safety guard: never run on login / sign-in / verification gates
     const urlLower = (window.location.href || '').toLowerCase();
-    if (urlLower.includes('/signin') || urlLower.includes('/login') || urlLower.includes('challenge')) {{
+    if (urlLower.includes('/signin') || urlLower.includes('/sign-in') || urlLower.includes('/login') || urlLower.includes('challenge') || urlLower.includes('sso.')) {{
         return {{ ok: false, reason: 'auth_page', filled: 0 }};
     }}
 
     function isVisible(el) {{
         if (!el) return false;
-        const rect = el.getBoundingClientRect();
-        const style = window.getComputedStyle(el);
-        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+        const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) return false;
+        if (el.offsetParent !== null) return true;
+        const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        return Boolean(rect && (rect.width > 0 || rect.height > 0));
     }}
 
     function getElHintText(el) {{
@@ -1238,30 +1240,68 @@ class DistroAutoFillBuilder:
         const ph = el.getAttribute('placeholder') || '';
         const nm = el.getAttribute('name') || '';
         const id = el.id || '';
-        const wrapLbl = el.closest('label') ? el.closest('label').innerText : '';
-        const prevTxt = (el.parentElement && el.parentElement.innerText) ? el.parentElement.innerText.slice(0, 120) : '';
-        const lbl = labelEl ? labelEl.innerText : wrapLbl;
-        return `${{id}} ${{nm}} ${{ph}} ${{aria}} ${{lbl}} ${{prevTxt}}`.toLowerCase();
+        const dt = el.getAttribute('data-testid') || '';
+        const wrapLbl = el.closest('label') ? (el.closest('label').innerText || el.closest('label').textContent || '') : '';
+        let nearLbl = '';
+        let p = el.parentElement;
+        for (let d = 0; d < 3 && p; d++) {{
+            const subCtrlCount = Array.from(p.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
+                .filter(isVisible).length;
+            if (subCtrlCount > 1) break;
+            const lblNodes = Array.from(p.querySelectorAll('label, legend, h1, h2, h3, h4, span, p'))
+                .filter(n => n !== el && !n.contains(el) && n.children.length <= 2);
+            const parts = [];
+            for (const n of lblNodes) {{
+                const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (t && t.length <= 60) parts.push(t);
+            }}
+            if (parts.length) nearLbl = parts.slice(0, 4).join(' ');
+            p = p.parentElement;
+        }}
+        const lbl = labelEl ? (labelEl.innerText || labelEl.textContent || '') : wrapLbl;
+        return `${{id}} ${{nm}} ${{dt}} ${{ph}} ${{aria}} ${{lbl}} ${{nearLbl}}`.toLowerCase();
     }}
 
     function setReactValue(el, val) {{
         if (!el || val === undefined || val === null || val === '') return false;
         if (el.type === 'password' || el.type === 'file' || el.disabled || el.readOnly) return false;
+        let finalVal = String(val);
+        // Adapt date format when target is <input type="text"> vs <input type="date">
+        if (el.type === 'date' && /^\\d{{2}}\\/\\d{{2}}\\/\\d{{4}}$/.test(finalVal)) {{
+            const [m, d, y] = finalVal.split('/');
+            finalVal = `${{y}}-${{m}}-${{d}}`;
+        }} else if (el.type === 'text' && /^\\d{{4}}-\\d{{2}}-\\d{{2}}$/.test(finalVal)) {{
+            const ph = (el.getAttribute('placeholder') || '').toLowerCase();
+            if (ph.includes('mm/dd/yyyy')) {{
+                const [y, m, d] = finalVal.split('-');
+                finalVal = `${{m}}/${{d}}/${{y}}`;
+            }}
+        }}
         try {{
+            if (typeof el.focus === 'function') el.focus();
             const proto = el.tagName === 'TEXTAREA'
                 ? window.HTMLTextAreaElement.prototype
                 : window.HTMLInputElement.prototype;
             const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-            if (desc && desc.set) {{
-                desc.set.call(el, val);
-            }} else {{
-                el.value = val;
+            if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {{
+                el._valueTracker.setValue('');
             }}
-            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            if (desc && desc.set) {{
+                desc.set.call(el, finalVal);
+            }} else {{
+                el.value = finalVal;
+            }}
+            try {{
+                el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: finalVal }}));
+            }} catch (_e) {{
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            }}
             el.dispatchEvent(new Event('change', {{ bubbles: true }}));
             el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
-            el.style.outline = '2px solid #10b981';
-            el.style.outlineOffset = '1px';
+            if (el.style) {{
+                el.style.outline = '2px solid #10b981';
+                el.style.outlineOffset = '1px';
+            }}
             return true;
         }} catch (err) {{
             return false;
@@ -1279,7 +1319,7 @@ class DistroAutoFillBuilder:
                 sel.value = opt.value;
                 sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
                 sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                sel.style.outline = '2px solid #10b981';
+                if (sel.style) sel.style.outline = '2px solid #10b981';
                 matched = true;
                 break;
             }}
@@ -1293,6 +1333,7 @@ class DistroAutoFillBuilder:
         for (const el of nodes) {{
             if (!isVisible(el)) continue;
             const hay = getElHintText(el);
+            if (/\\bsearch\\b/i.test(hay) && !hints.includes('spotify') && !hints.includes('apple')) continue;
             if (hints.some(h => hay.includes(h))) {{
                 matches.push(el);
             }} else if (exactWordHints && exactWordHints.some(w => new RegExp(`\\\\b${{w}}\\\\b`, 'i').test(hay))) {{
@@ -1302,33 +1343,70 @@ class DistroAutoFillBuilder:
         return matches;
     }}
 
-    function clickRadioByPrompt(groupKeywords, answerKeywords) {{
-        const radios = Array.from(document.querySelectorAll('input[type="radio"]')).filter(r => !r.disabled);
+    function findRadioGroupContainers(groupKeywords) {{
+        const radios = Array.from(document.querySelectorAll('input[type="radio"], [role="radio"]')).filter(r => !r.disabled && isVisible(r));
+        const seen = [];
+        for (const r of radios) {{
+            let container = r.parentElement;
+            let matchedContainer = null;
+            for (let d = 0; d < 5 && container; d++) {{
+                const innerRadios = Array.from(container.querySelectorAll('input[type="radio"], [role="radio"]'));
+                const otherCtrls = container.querySelectorAll('input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]), select, textarea');
+                const txt = (container.innerText || container.textContent || '').trim().toLowerCase();
+                if (otherCtrls.length > 3 || innerRadios.length > 6 || txt.length > 360) break;
+                const sameNameCount = r.name ? innerRadios.filter(ir => ir.name === r.name).length : innerRadios.length;
+                if (innerRadios.length >= 2 && sameNameCount === innerRadios.length && groupKeywords.some(k => txt.includes(k))) {{
+                    matchedContainer = container;
+                    break;
+                }}
+                container = container.parentElement;
+            }}
+            if (matchedContainer && !seen.includes(matchedContainer)) {{
+                seen.push(matchedContainer);
+            }}
+        }}
+        return seen;
+    }}
+
+    function clickRadioInContainer(container, answerKeywords) {{
+        if (!container) return 0;
+        const radios = Array.from(container.querySelectorAll('input[type="radio"], [role="radio"]')).filter(r => !r.disabled);
         let clicked = 0;
         for (const r of radios) {{
-            const groupBlock = r.closest('fieldset, .form-group, .row, section, div');
-            const blockTxt = (groupBlock ? groupBlock.innerText : '').toLowerCase();
-            if (!groupKeywords.some(k => blockTxt.includes(k))) continue;
-            const rLbl = (r.closest('label') ? r.closest('label').innerText : getElHintText(r)).toLowerCase();
+            const wrap = r.closest('label');
+            const rLbl = (wrap ? (wrap.innerText || wrap.textContent || '') : getElHintText(r)).toLowerCase();
             const rVal = String(r.value || '').toLowerCase();
+            const ariaChk = r.getAttribute('aria-checked') === 'true';
             if (answerKeywords.some(a => rLbl.includes(a) || rVal === a)) {{
-                if (!r.checked) {{
+                if (!r.checked && !ariaChk) {{
                     r.click();
                     r.dispatchEvent(new Event('change', {{ bubbles: true }}));
                     clicked++;
                 }}
+                break;
             }}
         }}
         return clicked;
     }}
 
+    function clickRadioByPrompt(groupKeywords, answerKeywords, groupIndex) {{
+        const groups = findRadioGroupContainers(groupKeywords);
+        if (typeof groupIndex === 'number') {{
+            return groups[groupIndex] ? clickRadioInContainer(groups[groupIndex], answerKeywords) : 0;
+        }}
+        let clicked = 0;
+        for (const g of groups) clicked += clickRadioInContainer(g, answerKeywords);
+        return clicked;
+    }}
+
     function setCheckboxByHints(hints, wantChecked) {{
-        const boxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(isVisible);
+        const boxes = Array.from(document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')).filter(isVisible);
         let changed = 0;
         for (const cb of boxes) {{
             const hay = getElHintText(cb);
             if (hints.some(h => hay.includes(h))) {{
-                if (Boolean(cb.checked) !== Boolean(wantChecked)) {{
+                const isChk = cb.tagName === 'INPUT' ? Boolean(cb.checked) : cb.getAttribute('aria-checked') === 'true';
+                if (isChk !== Boolean(wantChecked)) {{
                     cb.click();
                     cb.dispatchEvent(new Event('change', {{ bubbles: true }}));
                     changed++;
@@ -1345,12 +1423,26 @@ class DistroAutoFillBuilder:
         for (const tr of triggers) {{
             const hay = getElHintText(tr);
             if (!labelHints.some(h => hay.includes(h))) continue;
-            tr.click();
-            const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li')).filter(isVisible);
-            const hit = opts.find(o => o.innerText.toLowerCase().includes(needle));
+            const curTxt = (tr.innerText || tr.textContent || tr.value || '').toLowerCase().trim();
+            if (curTxt === needle || curTxt.includes(needle)) {{
+                if (tr.style) tr.style.outline = '2px solid #10b981';
+                return true;
+            }}
+            const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+            tr.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
+            tr.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
+            if (typeof tr.click === 'function') tr.click();
+            if (tr.tagName === 'INPUT') {{
+                setReactValue(tr, valueText);
+            }}
+            const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [data-radix-collection-item], ul[role="menu"] li')).filter(isVisible);
+            const hit = opts.find(o => {{
+                const ot = (o.innerText || o.textContent || '').toLowerCase().trim();
+                return ot === needle || ot.startsWith(needle) || ot.includes(needle);
+            }});
             if (hit) {{
                 hit.click();
-                tr.style.outline = '2px solid #10b981';
+                if (tr.style) tr.style.outline = '2px solid #10b981';
                 return true;
             }}
         }}
@@ -1381,7 +1473,11 @@ class DistroAutoFillBuilder:
 
         // Release / Album / Single Title
         const albumEls = findInputsByHints(['album title', 'release title', 'album name', 'ep title', 'single title', 'albumtitle']);
-        if (albumEls.length && setReactValue(albumEls[0], DATA.releaseTitle)) passFilled++;
+        let usedAlbumEl = null;
+        if (albumEls.length && setReactValue(albumEls[0], DATA.releaseTitle)) {{
+            usedAlbumEl = albumEls[0];
+            passFilled++;
+        }}
 
         // Record Label & Mandatory Copyright (C) / (P) Lines (TuneCore + DistroKid)
         if (DATA.recordLabel) {{
@@ -1463,8 +1559,11 @@ class DistroAutoFillBuilder:
             }}
         }}
 
-        // Track Titles (1..N)
-        const trackTitleEls = findInputsByHints(['track title', 'song title', 'track name', 'title of song', 'songtitle'], ['title']);
+        // Track Titles (1..N) — exclude Album/Release Title element so Track 1 isn't conflated with Album Title
+        const rawTrackTitleEls = findInputsByHints(['track title', 'song title', 'track name', 'title of song', 'songtitle'], ['title']);
+        const trackTitleEls = (usedAlbumEl && (DATA.releaseMode === 'album' || rawTrackTitleEls.length > DATA.tracks.length))
+            ? rawTrackTitleEls.filter(el => el !== usedAlbumEl)
+            : rawTrackTitleEls;
         if (trackTitleEls.length) {{
             DATA.tracks.forEach((tr, idx) => {{
                 if (idx < trackTitleEls.length && setReactValue(trackTitleEls[idx], tr.title)) {{
@@ -1473,12 +1572,10 @@ class DistroAutoFillBuilder:
             }});
         }}
 
-        // Track-level Explicit & Instrumental radio controls
+        // Track-level Explicit & Instrumental radio controls (Single & all Album tracks)
         DATA.tracks.forEach((tr, idx) => {{
-            if (idx === 0) {{
-                passFilled += clickRadioByPrompt(['explicit'], tr.explicit ? ['yes'] : ['no']);
-                passFilled += clickRadioByPrompt(['instrumental', 'contain lyrics'], tr.instrumental ? ['instrumental'] : ['lyrics', 'no']);
-            }}
+            passFilled += clickRadioByPrompt(['explicit'], tr.explicit ? ['yes'] : ['no'], idx);
+            passFilled += clickRadioByPrompt(['instrumental', 'contain lyrics'], tr.instrumental ? ['instrumental', 'yes'] : ['lyrics', 'no'], idx);
         }});
 
         // DistroKid Preview Clip Radio + Split MM / SS Dropdowns + Text Fallback

@@ -169,6 +169,7 @@ class MainWindow(QMainWindow):
         self.master_view = AudioMasteringView(parent=self)
         self.master_view.send_to_editor_requested.connect(self._on_master_sent_to_editor)
         self.master_view.send_to_distro_requested.connect(self._on_master_sent_to_distro)
+        self.master_view.send_to_distro_configured.connect(self._on_master_sent_to_distro_configured)
         self.master_view.switch_to_suno_requested.connect(lambda: self._set_studio_mode(5))
         self.stack.addWidget(self.master_view)
 
@@ -2311,18 +2312,38 @@ class MainWindow(QMainWindow):
 
     def _on_master_sent_to_distro(self, tracks: list, artist: str, platform: str):
         """Bridge from Mode 6 Mastering Studio straight into Mode 7 DistroKid & TuneCore Studio."""
-        if not hasattr(self, "distro_view"):
+        self._on_master_sent_to_distro_configured(tracks, artist, platform, "", False)
+
+    def _on_master_sent_to_distro_configured(
+        self, tracks: list, artist: str, platform: str, release_mode: str = "", append: bool = False
+    ):
+        """Bridge from Mode 6 Mastering Studio straight into Mode 7 DistroKid & TuneCore Studio (Single or Album)."""
+        if not hasattr(self, "distro_view") or not tracks:
             return
         if platform:
             self.distro_view.set_platform(platform)
         editor_lyrics = self.editor_panel.get_lyrics() if hasattr(self, "editor_panel") else ""
-        if len(tracks) == 1 and editor_lyrics and not tracks[0].get("lyrics"):
+        if len(tracks) == 1 and editor_lyrics and not tracks[0].get("lyrics") and not append:
             tracks[0]["lyrics"] = editor_lyrics
-        rel_title = tracks[0].get("title", "New Single") if len(tracks) == 1 else f"{artist} — Studio Album"
-        self.distro_view.load_tracks_from_studio(tracks, release_title=rel_title, artist_name=artist)
+        composer = str(tracks[0].get("composer", "") or "")
+        eff_mode = release_mode if release_mode in ("single", "album") else ("album" if (append or len(tracks) >= 2) else "single")
+        rel_title = (
+            tracks[0].get("title", "New Single")
+            if eff_mode == "single"
+            else (f"{artist} — Studio Album" if len(tracks) >= 2 and not append else "")
+        )
+        self.distro_view.load_tracks_from_studio(
+            tracks,
+            release_title=rel_title,
+            artist_name=artist,
+            release_mode=eff_mode,
+            append=append,
+            composer=composer,
+        )
         self._set_studio_mode(7)
+        verb = "Added" if append else "Sent"
         self.status_bar.showMessage(
-            f"🚀 Sent {len(tracks)} track(s) from Mastering Studio to {self.distro_view.current_platform} Upload Tab",
+            f"🚀 {verb} {len(tracks)} track(s) ({eff_mode.title()}) from Mastering Studio to {self.distro_view.current_platform} Upload Tab",
             4500,
         )
 
@@ -2332,6 +2353,10 @@ class MainWindow(QMainWindow):
             return
         mv = self.master_view
         artist = mv.txt_dist_artist.text().strip() if hasattr(mv, "txt_dist_artist") else "SMG Studio Artist"
+        composer = mv.txt_dist_composer.text().strip() if hasattr(mv, "txt_dist_composer") else ""
+        adv_txt = mv.combo_dist_explicit.currentText() if hasattr(mv, "combo_dist_explicit") else ""
+        exp_flag = "Explicit" in adv_txt
+        inst_flag = "Instrumental" in adv_txt
         if mv.tracks:
             payload = []
             for idx, tr in enumerate(mv.tracks):
@@ -2340,9 +2365,13 @@ class MainWindow(QMainWindow):
                     "title": tr.get("title", f"Track {idx + 1}"),
                     "audio_path": best_p,
                     "lyrics": self.editor_panel.get_lyrics() if (idx == 0 and len(mv.tracks) == 1) else "",
+                    "explicit": exp_flag,
+                    "instrumental": inst_flag,
                 })
             rel_t = payload[0]["title"] if len(payload) == 1 else f"{artist} — Mastered Album"
-            self.distro_view.load_tracks_from_studio(payload, release_title=rel_t, artist_name=artist)
+            self.distro_view.load_tracks_from_studio(
+                payload, release_title=rel_t, artist_name=artist, composer=composer
+            )
             self.status_bar.showMessage(f"🎛️ Pulled {len(payload)} track(s) from Mastering Queue into Distro Tab", 3500)
         else:
             self._sync_editor_into_distro()

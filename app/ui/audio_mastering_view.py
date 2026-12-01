@@ -176,6 +176,7 @@ class AudioMasteringView(QWidget):
 
     send_to_editor_requested = pyqtSignal(str)  # audio_path
     send_to_distro_requested = pyqtSignal(list, str, str)  # tracks, artist, platform
+    send_to_distro_configured = pyqtSignal(list, str, str, str, bool)  # tracks, artist, platform, release_mode, append
     switch_to_suno_requested = pyqtSignal()
     open_settings_requested = pyqtSignal()
 
@@ -1621,46 +1622,101 @@ class AudioMasteringView(QWidget):
         self.btn_build_distro_pack.clicked.connect(self._build_distribution_release_pack)
         l_rel.addWidget(self.btn_build_distro_pack, 4, 0, 1, 2)
 
-        self.btn_send_to_distro_tab = QPushButton("🚀 Send Single / Album Queue to DistroKid && TuneCore Upload Tab ➔")
+        distro_btn_row = QHBoxLayout()
+        distro_btn_row.setSpacing(6)
+
+        self.btn_send_single_distro = QPushButton("🎵 Upload Active as Single ➔")
+        self.btn_send_single_distro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_single_distro.setFixedHeight(28)
+        self.btn_send_single_distro.setStyleSheet(
+            "background: #0284c7; color: #ffffff; font-weight: 900; font-size: 9.5px; padding: 4px 8px; border-radius: 5px;"
+        )
+        self.btn_send_single_distro.setToolTip(
+            "Send ONLY the currently selected/mastered track as a Single release to DistroKid & TuneCore"
+        )
+        self.btn_send_single_distro.clicked.connect(lambda: self._send_queue_to_distro_tab(release_mode="single", append=False))
+        distro_btn_row.addWidget(self.btn_send_single_distro)
+
+        self.btn_send_to_distro_tab = QPushButton("💿 Upload Queue as Album ➔")
         self.btn_send_to_distro_tab.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_send_to_distro_tab.setFixedHeight(30)
+        self.btn_send_to_distro_tab.setFixedHeight(28)
         self.btn_send_to_distro_tab.setStyleSheet(
-            "background: #0284c7; color: #ffffff; font-weight: 900; font-size: 9.5px; padding: 5px 10px; border-radius: 5px;"
+            "background: #7c3aed; color: #ffffff; font-weight: 900; font-size: 9.5px; padding: 4px 8px; border-radius: 5px;"
         )
         self.btn_send_to_distro_tab.setToolTip(
-            "Send active mastered song (Single) or all queued tracks (Album/EP) directly to Mode 7 Distro Auto-Upload Tab"
+            "Send all checked mastered tracks as an Album / EP tracklist to DistroKid & TuneCore"
         )
-        self.btn_send_to_distro_tab.clicked.connect(self._send_queue_to_distro_tab)
-        l_rel.addWidget(self.btn_send_to_distro_tab, 5, 0, 1, 2)
+        self.btn_send_to_distro_tab.clicked.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=False))
+        distro_btn_row.addWidget(self.btn_send_to_distro_tab)
+        l_rel.addLayout(distro_btn_row, 5, 0, 1, 2)
+
+        self.btn_append_album_distro = QPushButton("➕ Add Active Track to Upload Album Queue")
+        self.btn_append_album_distro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_append_album_distro.setFixedHeight(26)
+        self.btn_append_album_distro.setStyleSheet(
+            "background: #0f766e; color: #ffffff; font-weight: 800; font-size: 9.5px; padding: 3px 8px; border-radius: 5px;"
+        )
+        self.btn_append_album_distro.setToolTip(
+            "Append the active mastered track into the existing Mode 7 Distro Album tracklist without overwriting earlier tracks"
+        )
+        self.btn_append_album_distro.clicked.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=True))
+        l_rel.addWidget(self.btn_append_album_distro, 6, 0, 1, 2)
 
         layout.addWidget(g_rel, stretch=2)
         return widget
 
-    def _send_queue_to_distro_tab(self):
-        dist_choice = self.combo_distributor.currentText()
-        platform = "TuneCore" if "TuneCore" in dist_choice else "DistroKid"
-        artist = self.txt_dist_artist.text().strip() or "SMG Studio Artist"
-        isrc_val = self.txt_dist_isrc.text().strip()
-        exp_flag = "Explicit" in self.combo_dist_explicit.currentText()
-
-        checked_tracks = [tr for tr in self.tracks if tr.get("checked", True)]
-        if not checked_tracks and self.current_input_path:
-            checked_tracks = [{
+    def _active_master_track_dict(self) -> Optional[Dict]:
+        if 0 <= self.current_track_idx < len(self.tracks):
+            return dict(self.tracks[self.current_track_idx])
+        if self.current_input_path:
+            return {
                 "title": self.txt_active_title.text().strip() or Path(self.current_input_path).stem,
                 "path": self.current_input_path,
                 "master_path": self.current_master_path,
-            }]
+            }
+        return None
+
+    def _send_queue_to_distro_tab(self, release_mode: str = "", append: bool = False):
+        dist_choice = self.combo_distributor.currentText()
+        platform = "TuneCore" if "TuneCore" in dist_choice else "DistroKid"
+        artist = self.txt_dist_artist.text().strip() or "SMG Studio Artist"
+        composer = self.txt_dist_composer.text().strip() if hasattr(self, "txt_dist_composer") else ""
+        isrc_val = self.txt_dist_isrc.text().strip()
+        adv_txt = self.combo_dist_explicit.currentText()
+        exp_flag = "Explicit" in adv_txt
+        inst_flag = "Instrumental" in adv_txt
+
+        eff_mode = str(release_mode or "").lower()
+        if eff_mode == "single" or append:
+            active_tr = self._active_master_track_dict()
+            selected_tracks = [active_tr] if active_tr else []
+        else:
+            selected_tracks = [tr for tr in self.tracks if tr.get("checked", True)]
+            if not selected_tracks:
+                active_tr = self._active_master_track_dict()
+                if active_tr:
+                    selected_tracks = [active_tr]
+
+        if not selected_tracks:
+            self.lbl_status.setText("⚠️ Please add or select a track in Mastering Queue before sending to Upload.")
+            return
 
         payload = []
-        for idx, tr in enumerate(checked_tracks):
+        for idx, tr in enumerate(selected_tracks):
             best_audio = tr.get("master_path") if (tr.get("master_path") and Path(str(tr["master_path"])).exists()) else tr.get("path", "")
             payload.append({
                 "title": tr.get("title", f"Track {idx + 1}"),
                 "audio_path": best_audio,
-                "isrc": isrc_val if idx == 0 else "",
+                "isrc": isrc_val if (idx == 0 and not append) else "",
                 "explicit": exp_flag,
+                "instrumental": inst_flag,
+                "composer": composer,
             })
-        self.send_to_distro_requested.emit(payload, artist, platform)
+
+        if eff_mode in ("single", "album"):
+            self.send_to_distro_configured.emit(payload, artist, platform, eff_mode, bool(append))
+        else:
+            self.send_to_distro_requested.emit(payload, artist, platform)
 
     # ── Drag-and-Drop Support ──
 

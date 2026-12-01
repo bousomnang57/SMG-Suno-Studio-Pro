@@ -156,6 +156,7 @@ class DistroUploadView(QWidget):
         self.web_profile = None
         self.web_page = None
         self._browser_initialized: bool = False
+        self._pending_autofill: bool = False
         self._next_audio_upload_idx: int = 0
         self._zoom_factor: float = 1.0
         self._is_fullscreen_active: bool = False
@@ -1516,14 +1517,14 @@ class DistroUploadView(QWidget):
         self.run_preflight_qc()
 
     # ── Single vs. Album Mode & Tracklist Management ──
-    def set_release_mode(self, mode: str):
+    def set_release_mode(self, mode: str, suppress_placeholder: bool = False):
         mode = "album" if str(mode).lower() == "album" else "single"
         self.release_mode = mode
         self.btn_mode_single.setChecked(mode == "single")
         self.btn_mode_album.setChecked(mode == "album")
         self.lbl_release_title.setText("Single Title:" if mode == "single" else "Album / EP Title:")
 
-        if mode == "album" and len(self.tracks) < 2:
+        if mode == "album" and len(self.tracks) < 2 and not suppress_placeholder:
             self.tracks.append({
                 "title": "Electric Horizon",
                 "audio_path": "",
@@ -1752,6 +1753,9 @@ class DistroUploadView(QWidget):
         release_title: str = "",
         artist_name: str = "",
         genre: str = "",
+        release_mode: str = "",
+        append: bool = False,
+        composer: str = "",
     ):
         """Bridge receiver for Mastered Queue, Batch Album, or Active Editor Song."""
         if not tracks_list:
@@ -1773,31 +1777,62 @@ class DistroUploadView(QWidget):
                 "instrumental": bool(item.get("instrumental", False)),
             })
 
-        self.tracks = normalized
+        if append:
+            existing = [
+                dict(t) for t in self.tracks
+                if (str(t.get("audio_path", "")).strip() or str(t.get("lyrics", "")).strip() or str(t.get("title", "")).strip() not in ("", "Midnight Neon Lights", "Untitled Midnight", "Electric Horizon"))
+            ]
+            # Replace same-audio track if already in album queue, else append up to 30 tracks
+            for new_tr in normalized:
+                replaced = False
+                if new_tr["audio_path"]:
+                    for i, ex in enumerate(existing):
+                        if ex.get("audio_path") == new_tr["audio_path"]:
+                            existing[i] = new_tr
+                            replaced = True
+                            break
+                if not replaced and len(existing) < 30:
+                    existing.append(new_tr)
+            self.tracks = existing or normalized
+        else:
+            self.tracks = normalized
+
         if artist_name:
             self.txt_artist_name.setText(artist_name)
+        if composer and composer != "SMG Studio Songwriter":
+            c_parts = composer.strip().split(None, 1)
+            if c_parts:
+                self.txt_sw_first.setText(c_parts[0])
+                if len(c_parts) > 1:
+                    self.txt_sw_last.setText(c_parts[1])
         if genre:
             g_idx = self.combo_genre.findText(genre, Qt.MatchFlag.MatchContains)
             if g_idx >= 0:
                 self.combo_genre.setCurrentIndex(g_idx)
 
-        if len(normalized) >= 2:
-            self.set_release_mode("album")
-            if release_title:
+        eff_mode = str(release_mode or "").lower()
+        if eff_mode not in ("single", "album"):
+            eff_mode = "album" if len(self.tracks) >= 2 else "single"
+
+        if eff_mode == "album":
+            self.set_release_mode("album", suppress_placeholder=append or len(self.tracks) >= 1)
+            if release_title and not append:
                 self.txt_release_title.setText(format_store_compliant_title(release_title))
-            elif self.txt_release_title.text().strip() == normalized[0]["title"]:
-                self.txt_release_title.setText(f"{normalized[0]['title']} (EP)")
+            elif not self.txt_release_title.text().strip() or self.txt_release_title.text().strip() in ("Midnight Neon Lights", self.tracks[0]["title"]):
+                base_a = artist_name or self.txt_artist_name.text().strip() or str(self.tracks[0]["title"])
+                self.txt_release_title.setText(format_store_compliant_title(f"{base_a} — Studio Album" if len(self.tracks) >= 2 else f"{self.tracks[0]['title']} (EP)"))
         else:
             self.set_release_mode("single")
-            single_t = format_store_compliant_title(release_title or str(normalized[0]["title"]))
+            single_t = format_store_compliant_title(release_title or str(self.tracks[0]["title"]))
             self.txt_release_title.setText(single_t)
 
+        focus_idx = len(self.tracks) - 1 if append else 0
         self._refresh_track_table()
-        self._load_track_into_inspector(0)
+        self._load_track_into_inspector(focus_idx)
         self._generate_3000_cover()
         self.run_preflight_qc()
         self.lbl_status.setText(
-            f"🚀 Loaded {len(normalized)} track(s) into {self.current_platform} Studio (Titles, Hooks & Lyrics ready!)"
+            f"🚀 {'Added to Album Queue' if append else 'Loaded'} ({len(self.tracks)} track(s), {self.release_mode.upper()}) for {self.current_platform}!"
         )
 
     def _add_blank_album_track(self):
@@ -1977,6 +2012,27 @@ class DistroUploadView(QWidget):
 
         self.ensure_browser_initialized()
         if self.web_view is not None and self.web_page is not None:
+            cur_u = self.web_view.url().toString().lower()
+            is_auth = any(tok in cur_u for tok in ("/signin", "/sign-in", "/login", "challenge", "sso.", "accounts."))
+            if is_auth:
+                self.lbl_status.setText(
+                    f"🔑 Please sign into your {self.current_platform} account first, then click Auto-Fill."
+                )
+                return
+            # Auto-navigate from DistroKid MyMusic or TuneCore Dashboard straight to Single/Album upload form
+            if self.current_platform == "TuneCore" and cur_u.endswith("/dashboard"):
+                key = "single_upload_url" if self.release_mode == "single" else "album_upload_url"
+                tgt = str(DISTRO_PLATFORMS["TuneCore"][key])
+                self._pending_autofill = True
+                self.lbl_status.setText(f"🌐 Opening TuneCore {self.release_mode.title()} Upload & queuing Auto-Fill...")
+                self.navigate_to(tgt)
+                return
+            if self.current_platform == "DistroKid" and "/mymusic" in cur_u:
+                tgt = str(DISTRO_PLATFORMS["DistroKid"]["new_upload_url"])
+                self._pending_autofill = True
+                self.lbl_status.setText("🌐 Opening DistroKid Upload Form & queuing Auto-Fill...")
+                self.navigate_to(tgt)
+                return
             self.web_page.runJavaScript(js, self._on_autofill_js_completed)
         else:
             tr_count = 1 if self.release_mode == "single" else len(self.tracks)
@@ -1991,11 +2047,16 @@ class DistroUploadView(QWidget):
                     f"🔑 Please sign into your {self.current_platform} account first, open New Upload, then click Auto-Fill."
                 )
                 return
-            filled = result.get("filled", 0)
-            t_cnt = result.get("trackCount", 1)
-            self.lbl_status.setText(
-                f"✅ Auto-filled {filled} field(s) ({t_cnt} track(s) + Hook times) on {self.current_platform}!"
-            )
+            filled = int(result.get("filled", 0) or 0)
+            t_cnt = int(result.get("trackCount", 1) or 1)
+            if filled > 0:
+                self.lbl_status.setText(
+                    f"✅ Auto-filled {filled} field(s) ({t_cnt} track(s) + Hook times) on {self.current_platform}!"
+                )
+            else:
+                self.lbl_status.setText(
+                    f"⚠️ Open {self.current_platform}'s Single/Album Upload form (and ensure signed in), then click Auto-Fill."
+                )
 
     def autofill_current_track_lyrics(self):
         vis = self._visible_tracks()
@@ -2117,8 +2178,9 @@ class DistroUploadView(QWidget):
             def _on_load_finished(ok: bool):
                 if not ok:
                     return
-                if view_ref.chk_auto_step_fill.isChecked():
-                    view_ref.autofill_active_portal_form()
+                if view_ref._pending_autofill or view_ref.chk_auto_step_fill.isChecked():
+                    view_ref._pending_autofill = False
+                    QTimer.singleShot(600, view_ref.autofill_active_portal_form)
 
             page.loadFinished.connect(_on_load_finished)
 
