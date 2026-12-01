@@ -102,6 +102,30 @@ DISTRO_LANGUAGES: List[str] = [
     "Instrumental (No Lyrics)",
 ]
 
+DISTRO_PERFORMER_ROLES: List[str] = [
+    "Vocals",
+    "Lead Vocals",
+    "Programming",
+    "Synthesizer",
+    "Keyboards",
+    "Piano",
+    "Acoustic Guitar",
+    "Electric Guitar",
+    "Bass",
+    "Drums",
+    "Strings",
+    "Arranger",
+]
+
+DISTRO_PRODUCER_ROLES: List[str] = [
+    "Producer",
+    "Executive Producer",
+    "Co-Producer",
+    "Recording Engineer",
+    "Mixing Engineer",
+    "Mastering Engineer",
+]
+
 _DISTROKID_GENRE_MAP: Dict[str, str] = {
     "Hip Hop/Rap": "Hip-Hop/Rap",
     "Instrumental / Lo-Fi": "Electronic",
@@ -817,6 +841,19 @@ class DistroPreflightValidator:
             "detail": sp_detail,
         })
 
+        # 8. Apple Music Mandatory Performer & Producer Credits (DistroKid Requirement)
+        perf_role = str(project.get("performer_role", "Vocals") or "Vocals").strip()
+        perf_name = str(project.get("performer_name", "") or artist or f"{legal_first} {legal_last}".strip()).strip()
+        prod_role = str(project.get("producer_role", "Producer") or "Producer").strip()
+        prod_name = str(project.get("producer_name", "") or f"{legal_first} {legal_last}".strip() or artist).strip()
+        am_ok = bool(perf_role and perf_name and prod_role and prod_name)
+        checks.append({
+            "label": "Apple Music Credits (Performer + Producer)",
+            "ok": am_ok,
+            "detail": f"Performer: {perf_name} ({perf_role}) | Producer: {prod_name} ({prod_role})"
+            if am_ok else "Enter Performer & Producer credit names/roles for Apple Music delivery",
+        })
+
         passed_count = sum(1 for c in checks if c["ok"])
         score = int(round((passed_count / max(1, len(checks))) * 100))
         all_passed = passed_count == len(checks)
@@ -1162,6 +1199,13 @@ class DistroAutoFillBuilder:
         raw_sec_genre = str(project.get("secondary_genre", "")).strip()
         raw_lang = str(project.get("language", "English")).strip()
         artist = str(project.get("artist_name", "")).strip()
+        sw_first = str(project.get("songwriter_first", "")).strip()
+        sw_last = str(project.get("songwriter_last", "")).strip()
+        legal_full = f"{sw_first} {sw_last}".strip()
+        perf_role = str(project.get("performer_role", "") or "Vocals").strip()
+        perf_name = str(project.get("performer_name", "") or artist or legal_full).strip()
+        prod_role = str(project.get("producer_role", "") or "Producer").strip()
+        prod_name = str(project.get("producer_name", "") or legal_full or artist).strip()
         record_label = str(project.get("record_label", "")).strip() or artist
         c_holder = str(project.get("copyright_holder", "")).strip() or record_label or artist
 
@@ -1171,6 +1215,10 @@ class DistroAutoFillBuilder:
             parts = hk.split(":")
             hk_min = str(int(parts[0])) if len(parts) == 2 and parts[0].isdigit() else "0"
             hk_sec = str(int(parts[1])) if len(parts) == 2 and parts[1].isdigit() else "42"
+            is_inst = bool(tr.get("instrumental", False))
+            tr_perf_role = str(tr.get("performer_role", "") or perf_role).strip()
+            if is_inst and tr_perf_role.lower() in ("vocals", "lead vocals", "backing vocals", ""):
+                tr_perf_role = "Programming"
             track_payload.append({
                 "index": idx,
                 "title": str(tr.get("title", "")).strip() or f"Song {idx}",
@@ -1179,8 +1227,12 @@ class DistroAutoFillBuilder:
                 "hookSec": hk_sec,
                 "featured": str(tr.get("featured_artist", "")).strip(),
                 "explicit": bool(tr.get("explicit", project.get("explicit", False))),
-                "instrumental": bool(tr.get("instrumental", False)),
+                "instrumental": is_inst,
                 "isrc": str(tr.get("isrc", "")).strip(),
+                "performerRole": tr_perf_role,
+                "performerName": str(tr.get("performer_name", "") or perf_name).strip(),
+                "producerRole": str(tr.get("producer_role", "") or prod_role).strip(),
+                "producerName": str(tr.get("producer_name", "") or prod_name).strip(),
                 "lyrics": clean_lyrics_for_stores(str(tr.get("lyrics", ""))),
             })
 
@@ -1190,10 +1242,14 @@ class DistroAutoFillBuilder:
             "trackCount": max(1, len(tracks)),
             "artistName": artist,
             "releaseTitle": str(project.get("release_title", "")).strip(),
-            "songwriterFirst": str(project.get("songwriter_first", "")).strip(),
+            "songwriterFirst": sw_first,
             "songwriterMiddle": str(project.get("songwriter_middle", "")).strip(),
-            "songwriterLast": str(project.get("songwriter_last", "")).strip(),
+            "songwriterLast": sw_last,
             "songwriterRole": str(project.get("songwriter_role", "Music & lyrics")).strip(),
+            "performerRole": perf_role,
+            "performerName": perf_name,
+            "producerRole": prod_role,
+            "producerName": prod_name,
             "primaryGenre": map_genre_for_platform(raw_genre, platform) or raw_genre,
             "secondaryGenre": map_genre_for_platform(raw_sec_genre, platform),
             "language": map_language_for_platform(raw_lang, platform),
@@ -1589,11 +1645,11 @@ class DistroAutoFillBuilder:
             if (tr.hookStart && idx < hookEls.length && setReactValue(hookEls[idx], tr.hookStart)) passFilled++;
         }});
 
-        // Songwriter Role & Real Legal First / Middle / Last Name (all tracks)
+        // Songwriter Role & Real Legal First / Middle / Last Name (all tracks; skip Performer/Producer credit selects)
         passFilled += clickRadioByPrompt(['songwriter', 'wrote this song'], ['music & lyrics', 'music and lyrics', 'both']);
         selectsNow.forEach(sel => {{
             const meta = `${{sel.id}} ${{sel.name}} ${{getElHintText(sel)}}`;
-            if (meta.includes('role') || meta.includes('songwriter')) {{
+            if ((meta.includes('songwriter') || meta.includes('role')) && !/performer|producer|select a role/i.test(meta)) {{
                 if (setSelectByTextOrValue(sel, DATA.songwriterRole || 'Music & lyrics')) passFilled++;
             }}
         }});
@@ -1609,6 +1665,134 @@ class DistroAutoFillBuilder:
             const lastEls = findInputsByHints(['last name', 'lastname', 'surname', 'songwriter_last', 'legal last']);
             lastEls.forEach(el => {{ if (setReactValue(el, DATA.songwriterLast)) passFilled++; }});
         }}
+
+        // Apple Music Additional Requirements: Performer & Producer Credits per song (DistroKid)
+        function findCreditBlocks(kindWord, excludeWord) {{
+            const titleRegex = new RegExp(`^\\\\s*${{kindWord}}s?\\\\s*$`, 'i');
+            const reqRegex = new RegExp(`\\\\b${{kindWord}}\\\\s+(?:role|name)\\\\s+required\\\\b`, 'i');
+            const hdrNodes = Array.from(document.querySelectorAll('label, h1, h2, h3, h4, h5, span, p, div, strong'))
+                .filter(el => isVisible(el) && el.children.length <= 2);
+            const blocks = [];
+            for (const n of hdrNodes) {{
+                const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (!t || t.length > 60) continue;
+                if (!titleRegex.test(t) && !reqRegex.test(t)) continue;
+                let blk = n.parentElement;
+                for (let d = 0; d < 4 && blk; d++) {{
+                    const bTxt = (blk.innerText || blk.textContent || '').toLowerCase();
+                    if (new RegExp(`\\\\b${{excludeWord}}\\\\b`, 'i').test(bTxt)) break;
+                    const roleCtrl = blk.querySelector('select, [role="combobox"], button[aria-haspopup="listbox"]');
+                    const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
+                        .find(inp => isVisible(inp));
+                    if (roleCtrl && nameInp) {{
+                        if (!blocks.includes(blk)) blocks.push(blk);
+                        break;
+                    }}
+                    blk = blk.parentElement;
+                }}
+            }}
+            return blocks;
+        }}
+
+        function selectRoleExactOrFallback(blk, priorityRoles) {{
+            if (!blk) return false;
+            const sel = blk.querySelector('select');
+            if (sel && sel.options && sel.options.length) {{
+                // First pass: exact option text/value match across priority list (avoids Executive Producer matching Producer first)
+                for (const role of priorityRoles) {{
+                    const needle = String(role || '').toLowerCase().trim();
+                    if (!needle) continue;
+                    for (const opt of Array.from(sel.options)) {{
+                        const ov = String(opt.value || '').toLowerCase().trim();
+                        const ot = String(opt.text || '').toLowerCase().trim();
+                        if (ot === 'select a role' || ov === '') continue;
+                        if (ov === needle || ot === needle) {{
+                            sel.value = opt.value;
+                            sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                            sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                            if (sel.style) sel.style.outline = '2px solid #10b981';
+                            return true;
+                        }}
+                    }}
+                }}
+                // Second pass: substring match excluding placeholder
+                for (const role of priorityRoles) {{
+                    const needle = String(role || '').toLowerCase().trim();
+                    if (!needle) continue;
+                    for (const opt of Array.from(sel.options)) {{
+                        const ov = String(opt.value || '').toLowerCase().trim();
+                        const ot = String(opt.text || '').toLowerCase().trim();
+                        if (ot === 'select a role' || ov === '') continue;
+                        if (ot.startsWith(needle) || ot.includes(needle)) {{
+                            sel.value = opt.value;
+                            sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                            sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                            if (sel.style) sel.style.outline = '2px solid #10b981';
+                            return true;
+                        }}
+                    }}
+                }}
+            }}
+            const combo = blk.querySelector('[role="combobox"], button[aria-haspopup="listbox"]');
+            if (combo && isVisible(combo)) {{
+                for (const role of priorityRoles) {{
+                    const needle = String(role || '').toLowerCase().trim();
+                    if (!needle) continue;
+                    const curTxt = (combo.innerText || combo.textContent || combo.value || '').toLowerCase().trim();
+                    if (curTxt === needle) return true;
+                    const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                    combo.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
+                    combo.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
+                    if (typeof combo.click === 'function') combo.click();
+                    const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [data-radix-collection-item]')).filter(isVisible);
+                    const hit = opts.find(o => (o.innerText || o.textContent || '').toLowerCase().trim() === needle)
+                        || opts.find(o => (o.innerText || o.textContent || '').toLowerCase().includes(needle));
+                    if (hit) {{
+                        hit.click();
+                        if (combo.style) combo.style.outline = '2px solid #10b981';
+                        return true;
+                    }}
+                }}
+            }}
+            return false;
+        }}
+
+        // Expand "Add credits for each song on this release" if collapsed
+        const creditHdrBtns = Array.from(document.querySelectorAll('button, [role="button"], a')).filter(isVisible);
+        for (const b of creditHdrBtns) {{
+            const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (/add credits for each song/i.test(bt)) {{
+                const exp = b.getAttribute('aria-expanded');
+                if (exp === 'false' || (exp !== 'true' && findCreditBlocks('performer', 'producer').length === 0 && bt.startsWith('+'))) {{
+                    b.click();
+                }}
+                break;
+            }}
+        }}
+
+        const perfBlocks = findCreditBlocks('performer', 'producer');
+        perfBlocks.forEach((blk, idx) => {{
+            const tr = DATA.tracks[Math.min(idx, DATA.tracks.length - 1)] || {{}};
+            const baseRoles = tr.instrumental
+                ? [tr.performerRole || 'Programming', 'Programming', 'Synthesizer', 'Keyboards', 'Piano', 'Acoustic Guitar', 'Instrumentalist']
+                : [tr.performerRole || DATA.performerRole || 'Vocals', 'Vocals', 'Lead Vocals', 'Main Vocal', 'Synthesizer', 'Keyboards', 'Programming', 'Primary Artist'];
+            if (selectRoleExactOrFallback(blk, baseRoles)) passFilled++;
+            const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
+                .find(inp => isVisible(inp));
+            const perfName = tr.performerName || DATA.performerName || DATA.artistName;
+            if (nameInp && perfName && setReactValue(nameInp, perfName)) passFilled++;
+        }});
+
+        const prodBlocks = findCreditBlocks('producer', 'performer');
+        prodBlocks.forEach((blk, idx) => {{
+            const tr = DATA.tracks[Math.min(idx, DATA.tracks.length - 1)] || {{}};
+            const prodRoles = [tr.producerRole || DATA.producerRole || 'Producer', 'Producer', 'Executive Producer', 'Co-Producer'];
+            if (selectRoleExactOrFallback(blk, prodRoles)) passFilled++;
+            const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
+                .find(inp => isVisible(inp));
+            const prodName = tr.producerName || DATA.producerName || `${{DATA.songwriterFirst}} ${{DATA.songwriterLast}}`.trim() || DATA.artistName;
+            if (nameInp && prodName && setReactValue(nameInp, prodName)) passFilled++;
+        }});
 
         // Optional ISRC codes per track
         const isrcEls = findInputsByHints(['isrc']);

@@ -57,7 +57,9 @@ from app.cover_art_generator import STYLE_PRESETS
 from app.distro_packager import (
     DISTRO_GENRES,
     DISTRO_LANGUAGES,
+    DISTRO_PERFORMER_ROLES,
     DISTRO_PLATFORMS,
+    DISTRO_PRODUCER_ROLES,
     DistroAutoFillBuilder,
     DistroPreflightValidator,
     DistroStagePackager,
@@ -656,6 +658,38 @@ class DistroUploadView(QWidget):
         grid.addWidget(self.txt_upc, 6, 1)
         grid.addWidget(self.txt_original_release_date, 6, 2)
 
+        lbl_perf = QLabel("Performer (Music):")
+        lbl_perf.setStyleSheet("font-size: 10px; font-weight: 700;")
+        lbl_perf.setToolTip("Required by Apple Music / DistroKid: at least one Performer role & name per song")
+        self.combo_performer_role = QComboBox()
+        self.combo_performer_role.setFixedHeight(25)
+        self.combo_performer_role.addItems(DISTRO_PERFORMER_ROLES)
+        self.combo_performer_role.setCurrentText("Vocals")
+        self.combo_performer_role.currentTextChanged.connect(lambda _: self.run_preflight_qc())
+        self.txt_performer_name = QLineEdit("")
+        self.txt_performer_name.setFixedHeight(25)
+        self.txt_performer_name.setPlaceholderText("Performer Name (Auto = Artist)")
+        self.txt_performer_name.textChanged.connect(lambda _: self.run_preflight_qc())
+        grid.addWidget(lbl_perf, 7, 0)
+        grid.addWidget(self.combo_performer_role, 7, 1)
+        grid.addWidget(self.txt_performer_name, 7, 2)
+
+        lbl_prod = QLabel("Producer (Music):")
+        lbl_prod.setStyleSheet("font-size: 10px; font-weight: 700;")
+        lbl_prod.setToolTip("Required by Apple Music / DistroKid: at least one Producer role & name per song")
+        self.combo_producer_role = QComboBox()
+        self.combo_producer_role.setFixedHeight(25)
+        self.combo_producer_role.addItems(DISTRO_PRODUCER_ROLES)
+        self.combo_producer_role.setCurrentText("Producer")
+        self.combo_producer_role.currentTextChanged.connect(lambda _: self.run_preflight_qc())
+        self.txt_producer_name = QLineEdit("")
+        self.txt_producer_name.setFixedHeight(25)
+        self.txt_producer_name.setPlaceholderText("Producer Name (Auto = Legal Writer)")
+        self.txt_producer_name.textChanged.connect(lambda _: self.run_preflight_qc())
+        grid.addWidget(lbl_prod, 8, 0)
+        grid.addWidget(self.combo_producer_role, 8, 1)
+        grid.addWidget(self.txt_producer_name, 8, 2)
+
         lay.addLayout(grid)
 
         flags_row = QHBoxLayout()
@@ -1071,6 +1105,10 @@ class DistroUploadView(QWidget):
             "primary_genre": self.combo_genre.currentText(),
             "secondary_genre": self.combo_secondary_genre.currentText(),
             "language": self.combo_language.currentText(),
+            "performer_role": self.combo_performer_role.currentText(),
+            "performer_name": self.txt_performer_name.text().strip(),
+            "producer_role": self.combo_producer_role.currentText(),
+            "producer_name": self.txt_producer_name.text().strip(),
         }
         config_manager.set("distro_artist_profiles", self.artist_profiles)
         self.combo_artist_profile.blockSignals(True)
@@ -1100,6 +1138,14 @@ class DistroUploadView(QWidget):
         l_idx = self.combo_language.findText(prof.get("language", "English"))
         if l_idx >= 0:
             self.combo_language.setCurrentIndex(l_idx)
+        if prof.get("performer_role"):
+            self.combo_performer_role.setCurrentText(str(prof["performer_role"]))
+        if "performer_name" in prof:
+            self.txt_performer_name.setText(str(prof.get("performer_name", "")))
+        if prof.get("producer_role"):
+            self.combo_producer_role.setCurrentText(str(prof["producer_role"]))
+        if "producer_name" in prof:
+            self.txt_producer_name.setText(str(prof.get("producer_name", "")))
         self.run_preflight_qc()
         self.lbl_status.setText(f"👤 Loaded Artist Profile: {prof_name}")
 
@@ -1130,6 +1176,10 @@ class DistroUploadView(QWidget):
             "primary_genre": self.combo_genre.currentText(),
             "secondary_genre": self.combo_secondary_genre.currentText(),
             "language": self.combo_language.currentText(),
+            "performer_role": self.combo_performer_role.currentText(),
+            "performer_name": self.txt_performer_name.text().strip(),
+            "producer_role": self.combo_producer_role.currentText(),
+            "producer_name": self.txt_producer_name.text().strip(),
             "cover_style": str(self.combo_cover_style.currentData() or "cyberpunk_neon"),
             "auto_master": self.chk_auto_master.isChecked(),
             "auto_attach": self.chk_auto_attach.isChecked(),
@@ -1164,10 +1214,14 @@ class DistroUploadView(QWidget):
             (self.combo_genre, "primary_genre"),
             (self.combo_secondary_genre, "secondary_genre"),
             (self.combo_language, "language"),
+            (self.combo_performer_role, "performer_role"),
+            (self.combo_producer_role, "producer_role"),
         ]:
             idx = combo.findText(str(defaults.get(key, "")))
             if idx >= 0:
                 combo.setCurrentIndex(idx)
+        self.txt_performer_name.setText(str(defaults.get("performer_name", "")))
+        self.txt_producer_name.setText(str(defaults.get("producer_name", "")))
         c_idx = self.combo_cover_style.findData(defaults.get("cover_style", "cyberpunk_neon"))
         if c_idx >= 0:
             self.combo_cover_style.setCurrentIndex(c_idx)
@@ -1272,6 +1326,10 @@ class DistroUploadView(QWidget):
         self.combo_genre.setCurrentText("Pop")
         self.combo_secondary_genre.setCurrentIndex(0)
         self.combo_language.setCurrentText("English")
+        self.combo_performer_role.setCurrentText("Vocals")
+        self.txt_performer_name.setText("")
+        self.combo_producer_role.setCurrentText("Producer")
+        self.txt_producer_name.setText("")
         self.chk_auto_master.setChecked(True)
         self.chk_auto_attach.setChecked(True)
         self.chk_auto_step_fill.setChecked(False)
@@ -1810,6 +1868,11 @@ class DistroUploadView(QWidget):
             if g_idx >= 0:
                 self.combo_genre.setCurrentIndex(g_idx)
 
+        if self.tracks and all(bool(t.get("instrumental", False)) for t in self.tracks):
+            self.combo_performer_role.setCurrentText("Programming")
+        elif self.combo_performer_role.currentText() == "Programming":
+            self.combo_performer_role.setCurrentText("Vocals")
+
         eff_mode = str(release_mode or "").lower()
         if eff_mode not in ("single", "album"):
             eff_mode = "album" if len(self.tracks) >= 2 else "single"
@@ -1920,15 +1983,23 @@ class DistroUploadView(QWidget):
             sec_g = ""
         lbl = self.txt_record_label.text().strip()
         c_hold = self.txt_copyright_holder.text().strip() or lbl or self.txt_artist_name.text().strip()
+        artist = self.txt_artist_name.text().strip()
+        sw_first = self.txt_sw_first.text().strip()
+        sw_last = self.txt_sw_last.text().strip()
+        legal_full = f"{sw_first} {sw_last}".strip()
         return {
             "platform": self.current_platform,
             "release_mode": self.release_mode,
-            "artist_name": self.txt_artist_name.text().strip(),
+            "artist_name": artist,
             "release_title": self.txt_release_title.text().strip(),
-            "songwriter_first": self.txt_sw_first.text().strip(),
+            "songwriter_first": sw_first,
             "songwriter_middle": "",
-            "songwriter_last": self.txt_sw_last.text().strip(),
+            "songwriter_last": sw_last,
             "songwriter_role": "Music & lyrics",
+            "performer_role": self.combo_performer_role.currentText(),
+            "performer_name": self.txt_performer_name.text().strip() or artist or legal_full,
+            "producer_role": self.combo_producer_role.currentText(),
+            "producer_name": self.txt_producer_name.text().strip() or legal_full or artist,
             "primary_genre": self.combo_genre.currentText(),
             "secondary_genre": sec_g,
             "language": self.combo_language.currentText(),
