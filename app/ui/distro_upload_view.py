@@ -20,11 +20,12 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QAction, QDesktopServices, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -39,6 +40,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -160,6 +162,7 @@ class DistroUploadView(QWidget):
         self._pre_fs_dock_visible: bool = True
 
         self._setup_ui()
+        self.apply_saved_defaults(silent=True)
         self._ensure_default_cover()
         self._refresh_track_table()
         self._load_track_into_inspector(0)
@@ -356,6 +359,35 @@ class DistroUploadView(QWidget):
         )
         self.btn_fix_titles.clicked.connect(self.auto_fix_all_store_titles)
         sync_row.addWidget(self.btn_fix_titles, stretch=1)
+
+        self.btn_reset_menu = QPushButton("🧹 Reset")
+        self.btn_reset_menu.setFixedHeight(25)
+        self.btn_reset_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_menu.setToolTip("Clear Form, Delete Tracks/Staged Pack, Set Current as Default, or Restore Factory Defaults")
+        reset_menu = QMenu(self)
+        act_clear_form = QAction("🧹 Clear Release Form (Keep Artist Default)", self)
+        act_clear_form.triggered.connect(self.clear_release_form)
+        act_clear_tracks = QAction("🗑️ Clear Tracklist (Reset to 1 Empty Track)", self)
+        act_clear_tracks.triggered.connect(self.clear_all_tracks)
+        act_clear_lyrics = QAction("📝 Clear All Track Lyrics", self)
+        act_clear_lyrics.triggered.connect(self.clear_all_track_lyrics)
+        act_clear_cover = QAction("🖼️ Clear Cover Art", self)
+        act_clear_cover.triggered.connect(self.clear_cover_art)
+        act_clear_cookies = QAction("🍪 Clear Browser Profile Cookies", self)
+        act_clear_cookies.triggered.connect(self.clear_browser_profile_data)
+        act_set_def = QAction("⭐ Set Current Metadata as Default", self)
+        act_set_def.triggered.connect(self.set_current_as_default)
+        act_load_def = QAction("🔄 Load Saved Default", self)
+        act_load_def.triggered.connect(lambda: self.apply_saved_defaults(silent=False))
+        act_factory = QAction("↺ Restore Factory Defaults", self)
+        act_factory.triggered.connect(self.restore_factory_defaults)
+        for act in (act_clear_form, act_clear_tracks, act_clear_lyrics, act_clear_cover, act_clear_cookies):
+            reset_menu.addAction(act)
+        reset_menu.addSeparator()
+        for act in (act_set_def, act_load_def, act_factory):
+            reset_menu.addAction(act)
+        self.btn_reset_menu.setMenu(reset_menu)
+        sync_row.addWidget(self.btn_reset_menu)
         d_lay.addLayout(sync_row)
 
         # Clean 4-Step Sub-Tabs (All 4 Always Visible Side-by-Side — Zero Scroll Arrows!)
@@ -509,12 +541,26 @@ class DistroUploadView(QWidget):
         self.combo_artist_profile.activated.connect(self._on_artist_profile_selected)
         prof_row.addWidget(self.combo_artist_profile, stretch=1)
 
-        self.btn_save_profile = QPushButton("💾 Save Artist")
+        self.btn_save_profile = QPushButton("💾 Save")
         self.btn_save_profile.setFixedHeight(25)
         self.btn_save_profile.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_save_profile.setToolTip("Save current Artist Name, Legal Songwriter, Label & Genre for future releases")
+        self.btn_save_profile.setToolTip("Save current Artist Name, Legal Songwriter, Label & Genre into preset list")
         self.btn_save_profile.clicked.connect(self.save_current_artist_profile)
         prof_row.addWidget(self.btn_save_profile)
+
+        self.btn_set_default_profile = QPushButton("⭐ Default")
+        self.btn_set_default_profile.setFixedHeight(25)
+        self.btn_set_default_profile.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_set_default_profile.setToolTip("Set current Artist, Songwriter, Label, Genres & Platform as startup Default")
+        self.btn_set_default_profile.clicked.connect(self.set_current_as_default)
+        prof_row.addWidget(self.btn_set_default_profile)
+
+        self.btn_delete_profile = QPushButton("🗑️")
+        self.btn_delete_profile.setFixedSize(26, 25)
+        self.btn_delete_profile.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_delete_profile.setToolTip("Delete currently selected Artist Preset")
+        self.btn_delete_profile.clicked.connect(self.delete_selected_artist_profile)
+        prof_row.addWidget(self.btn_delete_profile)
         lay.addLayout(prof_row)
 
         # Clean Metadata Grid
@@ -667,6 +713,13 @@ class DistroUploadView(QWidget):
         self.btn_browse_cover.setToolTip("Select any JPG/PNG (or drag & drop) to auto-fit to exact 3000×3000 RGB")
         self.btn_browse_cover.clicked.connect(self._browse_and_fit_cover)
         cov_btns.addWidget(self.btn_browse_cover, stretch=1)
+
+        self.btn_clear_cover = QPushButton("✕")
+        self.btn_clear_cover.setFixedSize(25, 25)
+        self.btn_clear_cover.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear_cover.setToolTip("Clear current cover artwork")
+        self.btn_clear_cover.clicked.connect(self.clear_cover_art)
+        cov_btns.addWidget(self.btn_clear_cover)
         cov_right.addLayout(cov_btns)
 
         self.lbl_cover_status = QLabel("✅ Verified 3000×3000 px RGB")
@@ -891,8 +944,16 @@ class DistroUploadView(QWidget):
 
         self.btn_remove_split = QPushButton("✕")
         self.btn_remove_split.setFixedSize(24, 24)
+        self.btn_remove_split.setToolTip("Delete selected collaborator split row")
         self.btn_remove_split.clicked.connect(self._remove_selected_split)
         sp_hdr.addWidget(self.btn_remove_split)
+
+        self.btn_reset_splits = QPushButton("↺ 100%")
+        self.btn_reset_splits.setFixedHeight(24)
+        self.btn_reset_splits.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_splits.setToolTip("Clear co-writers and reset to 100% Primary Artist")
+        self.btn_reset_splits.clicked.connect(self.reset_splits_to_owner)
+        sp_hdr.addWidget(self.btn_reset_splits)
         lay.addLayout(sp_hdr)
 
         self.table_splits = QTableWidget(0, 3)
@@ -938,15 +999,22 @@ class DistroUploadView(QWidget):
 
         st_btns = QHBoxLayout()
         st_btns.setSpacing(5)
-        self.btn_copy_stage_path = QPushButton("📋 Copy Folder Path")
+        self.btn_copy_stage_path = QPushButton("📋 Copy Path")
         self.btn_copy_stage_path.setFixedHeight(25)
         self.btn_copy_stage_path.clicked.connect(self._copy_stage_path)
         st_btns.addWidget(self.btn_copy_stage_path)
 
-        self.btn_open_stage_dir = QPushButton("📂 Open Staged Folder")
+        self.btn_open_stage_dir = QPushButton("📂 Open Folder")
         self.btn_open_stage_dir.setFixedHeight(25)
         self.btn_open_stage_dir.clicked.connect(self._open_staged_folder)
         st_btns.addWidget(self.btn_open_stage_dir)
+
+        self.btn_delete_staged = QPushButton("🗑️ Delete Staged")
+        self.btn_delete_staged.setFixedHeight(25)
+        self.btn_delete_staged.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_delete_staged.setToolTip("Delete the exported staged release folder from disk")
+        self.btn_delete_staged.clicked.connect(self.delete_staged_release_dir)
+        st_btns.addWidget(self.btn_delete_staged)
         lay.addLayout(st_btns)
         return w
 
@@ -1033,6 +1101,233 @@ class DistroUploadView(QWidget):
             self.combo_language.setCurrentIndex(l_idx)
         self.run_preflight_qc()
         self.lbl_status.setText(f"👤 Loaded Artist Profile: {prof_name}")
+
+    def delete_selected_artist_profile(self):
+        prof_name = self.combo_artist_profile.currentText()
+        if not prof_name or len(self.artist_profiles) <= 1:
+            self.lbl_status.setText("⚠️ Keep at least 1 Artist Profile in presets.")
+            return
+        self.artist_profiles.pop(prof_name, None)
+        config_manager.set("distro_artist_profiles", self.artist_profiles)
+        self.combo_artist_profile.blockSignals(True)
+        self.combo_artist_profile.clear()
+        self.combo_artist_profile.addItems(list(self.artist_profiles.keys()))
+        self.combo_artist_profile.setCurrentIndex(0)
+        self.combo_artist_profile.blockSignals(False)
+        self._on_artist_profile_selected(0)
+        self.lbl_status.setText(f"🗑️ Deleted Artist Profile: {prof_name}")
+
+    def set_current_as_default(self):
+        defaults = {
+            "platform": self.current_platform,
+            "release_mode": self.release_mode,
+            "artist_name": self.txt_artist_name.text().strip() or "SMG Studio Artist",
+            "songwriter_first": self.txt_sw_first.text().strip(),
+            "songwriter_last": self.txt_sw_last.text().strip(),
+            "record_label": self.txt_record_label.text().strip(),
+            "copyright_holder": self.txt_copyright_holder.text().strip(),
+            "primary_genre": self.combo_genre.currentText(),
+            "secondary_genre": self.combo_secondary_genre.currentText(),
+            "language": self.combo_language.currentText(),
+            "cover_style": str(self.combo_cover_style.currentData() or "cyberpunk_neon"),
+            "auto_master": self.chk_auto_master.isChecked(),
+            "auto_attach": self.chk_auto_attach.isChecked(),
+            "auto_step_fill": self.chk_auto_step_fill.isChecked(),
+            "store_all": self.chk_store_all.isChecked(),
+            "store_social": self.chk_store_social.isChecked(),
+            "store_cid": self.chk_store_cid.isChecked(),
+            "export_canvas": self.chk_export_canvas.isChecked(),
+        }
+        config_manager.set("distro_defaults", defaults)
+        self.save_current_artist_profile()
+        self.lbl_status.setText(
+            f"⭐ Saved '{defaults['artist_name']}' ({defaults['platform']} • {defaults['primary_genre']}) as startup Default!"
+        )
+
+    def apply_saved_defaults(self, silent: bool = False):
+        defaults = config_manager.get("distro_defaults", None)
+        if not isinstance(defaults, dict) or not defaults:
+            if not silent:
+                self.lbl_status.setText("ℹ️ No custom default saved yet — click '⭐ Default' to set one.")
+            return
+        if defaults.get("platform") in DISTRO_PLATFORMS:
+            self.set_platform(str(defaults["platform"]))
+        if defaults.get("release_mode") in ("single", "album"):
+            self.set_release_mode(str(defaults["release_mode"]))
+        self.txt_artist_name.setText(str(defaults.get("artist_name", "SMG Studio Artist")))
+        self.txt_sw_first.setText(str(defaults.get("songwriter_first", "Alex")))
+        self.txt_sw_last.setText(str(defaults.get("songwriter_last", "Rivers")))
+        self.txt_record_label.setText(str(defaults.get("record_label", "SMG Independent Records")))
+        self.txt_copyright_holder.setText(str(defaults.get("copyright_holder", "SMG Independent Records")))
+        for combo, key in [
+            (self.combo_genre, "primary_genre"),
+            (self.combo_secondary_genre, "secondary_genre"),
+            (self.combo_language, "language"),
+        ]:
+            idx = combo.findText(str(defaults.get(key, "")))
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        c_idx = self.combo_cover_style.findData(defaults.get("cover_style", "cyberpunk_neon"))
+        if c_idx >= 0:
+            self.combo_cover_style.setCurrentIndex(c_idx)
+        self.chk_auto_master.setChecked(bool(defaults.get("auto_master", True)))
+        self.chk_auto_attach.setChecked(bool(defaults.get("auto_attach", True)))
+        self.chk_auto_step_fill.setChecked(bool(defaults.get("auto_step_fill", False)))
+        self.chk_store_all.setChecked(bool(defaults.get("store_all", True)))
+        self.chk_store_social.setChecked(bool(defaults.get("store_social", True)))
+        self.chk_store_cid.setChecked(bool(defaults.get("store_cid", False)))
+        self.chk_export_canvas.setChecked(bool(defaults.get("export_canvas", True)))
+        if self.splits:
+            sw_full = f"{self.txt_sw_first.text().strip()} {self.txt_sw_last.text().strip()}".strip()
+            self.splits[0]["name"] = sw_full or self.txt_artist_name.text().strip()
+            self._refresh_splits_table()
+        if not silent:
+            self.run_preflight_qc()
+            self.lbl_status.setText("🔄 Loaded your saved Default Artist & Release preferences!")
+
+    def clear_cover_art(self):
+        self.cover_path = ""
+        self.lbl_cover_thumb.setPixmap(QPixmap())
+        self.lbl_cover_thumb.setText("No Cover\n(3000×3000)")
+        self.lbl_cover_status.setText("⚠️ No cover selected — click 'Generate 3000px' or 'Browse Image'")
+        self.lbl_cover_status.setStyleSheet("font-size: 9.5px; font-weight: 700; color: #f59e0b;")
+        self.run_preflight_qc()
+        self.lbl_status.setText("🧹 Cleared cover artwork.")
+
+    def clear_all_track_lyrics(self):
+        for tr in self.tracks:
+            tr["lyrics"] = ""
+        self._load_track_into_inspector(self.selected_track_idx)
+        self._refresh_track_table()
+        self.run_preflight_qc()
+        self.lbl_status.setText("🗑️ Cleared lyrics across all tracks.")
+
+    def clear_all_tracks(self):
+        self.tracks = [{
+            "title": "",
+            "audio_path": "",
+            "hook_start": "00:42",
+            "lyrics": "",
+            "featured_artist": "",
+            "isrc": "",
+            "explicit": False,
+            "instrumental": False,
+        }]
+        self.selected_track_idx = 0
+        self._next_audio_upload_idx = 0
+        self.set_release_mode("single")
+        self._refresh_track_table()
+        self._load_track_into_inspector(0)
+        self.run_preflight_qc()
+        self.lbl_status.setText("🗑️ Cleared tracklist back to 1 empty track.")
+
+    def reset_splits_to_owner(self):
+        sw_full = f"{self.txt_sw_first.text().strip()} {self.txt_sw_last.text().strip()}".strip()
+        owner = sw_full or self.txt_artist_name.text().strip() or "Primary Artist"
+        self.splits = [{
+            "name": owner,
+            "role": "Primary Artist & Songwriter",
+            "email": "artist@example.com",
+            "share_pct": 100.0,
+        }]
+        self._refresh_splits_table()
+        self.run_preflight_qc()
+        self.lbl_status.setText("↺ Reset Royalty Splits to 100% Primary Artist.")
+
+    def clear_release_form(self):
+        self.txt_release_title.blockSignals(True)
+        self.txt_release_title.setText("")
+        self.txt_release_title.blockSignals(False)
+        self.txt_upc.setText("")
+        self.chk_explicit.setChecked(False)
+        self.chk_previously_released.setChecked(False)
+        self.txt_original_release_date.setText("")
+        self.txt_release_date.setText((datetime.date.today() + datetime.timedelta(days=7)).isoformat())
+        self.last_stage_dir = ""
+        self.lbl_stage_path.setText("📁 Staged Release Folder: Not built yet (Click Step 1 below)")
+        self.clear_all_tracks()
+        self.clear_cover_art()
+        self.reset_splits_to_owner()
+        self.run_preflight_qc()
+        self.lbl_status.setText("🧹 Cleared release form for a fresh release (kept your Artist Default)!")
+
+    def restore_factory_defaults(self):
+        config_manager.set("distro_defaults", None)
+        self.set_platform("DistroKid")
+        self.set_release_mode("single")
+        self.txt_release_title.blockSignals(True)
+        self.txt_release_title.setText("Midnight Neon Lights")
+        self.txt_release_title.blockSignals(False)
+        self.txt_artist_name.setText("SMG Studio Artist")
+        self.txt_sw_first.setText("Alex")
+        self.txt_sw_last.setText("Rivers")
+        self.txt_record_label.setText("SMG Independent Records")
+        self.txt_copyright_holder.setText("SMG Independent Records")
+        self.txt_upc.setText("")
+        self.chk_explicit.setChecked(False)
+        self.chk_previously_released.setChecked(False)
+        self.txt_original_release_date.setText("")
+        self.txt_release_date.setText((datetime.date.today() + datetime.timedelta(days=7)).isoformat())
+        self.combo_genre.setCurrentText("Pop")
+        self.combo_secondary_genre.setCurrentIndex(0)
+        self.combo_language.setCurrentText("English")
+        self.chk_auto_master.setChecked(True)
+        self.chk_auto_attach.setChecked(True)
+        self.chk_auto_step_fill.setChecked(False)
+        self.chk_store_all.setChecked(True)
+        self.chk_store_social.setChecked(True)
+        self.chk_store_cid.setChecked(False)
+        self.chk_export_canvas.setChecked(True)
+        self.tracks = [{
+            "title": "Midnight Neon Lights",
+            "audio_path": "",
+            "hook_start": "00:42",
+            "lyrics": (
+                "Streetlights flicker on the wet windshield glass\n"
+                "Every mile marker lets the old doubts pass\n\n"
+                "Underneath the midnight neon lights\n"
+                "We are turning broken yesterdays to flights"
+            ),
+            "featured_artist": "",
+            "isrc": "",
+            "explicit": False,
+            "instrumental": False,
+        }]
+        self.selected_track_idx = 0
+        self._next_audio_upload_idx = 0
+        self.last_stage_dir = ""
+        self.lbl_stage_path.setText("📁 Staged Release Folder: Not built yet (Click Step 1 below)")
+        self._generate_3000_cover()
+        self.reset_splits_to_owner()
+        self._refresh_track_table()
+        self._load_track_into_inspector(0)
+        self.run_preflight_qc()
+        self.lbl_status.setText("↺ Restored factory studio defaults for Mode 7 Distro!")
+
+    def delete_staged_release_dir(self):
+        target = self.last_stage_dir
+        if not target or not Path(target).exists():
+            self.lbl_status.setText("ℹ️ No staged release folder on disk to delete.")
+            return
+        shutil.rmtree(target, ignore_errors=True)
+        self.last_stage_dir = ""
+        self.lbl_stage_path.setText("📁 Staged Release Folder: Deleted from disk")
+        self.lbl_status.setText(f"🗑️ Deleted staged release folder: {Path(target).name}")
+
+    def clear_browser_profile_data(self):
+        if self.web_profile is not None:
+            try:
+                self.web_profile.cookieStore().deleteAllCookies()
+            except Exception:
+                pass
+        p_dir = self._profile_dir(self.current_account_slot)
+        for sub in ("cache", "storage"):
+            sub_p = p_dir / sub
+            if sub_p.exists():
+                shutil.rmtree(sub_p, ignore_errors=True)
+        if self.web_view is not None and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            self.web_view.reload()
+        self.lbl_status.setText(f"🍪 Cleared cookies & cache for profile '{self.current_account_slot}'.")
 
     def auto_fix_all_store_titles(self):
         fixed_rel = format_store_compliant_title(self.txt_release_title.text())
@@ -1538,10 +1833,20 @@ class DistroUploadView(QWidget):
 
     def _remove_selected_track(self):
         if len(self.tracks) <= 1:
-            self.tracks[0]["audio_path"] = ""
+            self.tracks[0].update({
+                "title": "",
+                "audio_path": "",
+                "hook_start": "00:42",
+                "lyrics": "",
+                "featured_artist": "",
+                "isrc": "",
+                "explicit": False,
+                "instrumental": False,
+            })
             self._refresh_track_table()
             self._load_track_into_inspector(0)
             self.run_preflight_qc()
+            self.lbl_status.setText("🗑️ Cleared selected track details.")
             return
         del self.tracks[self.selected_track_idx]
         if len(self.tracks) == 1 and self.release_mode == "album":
@@ -2021,6 +2326,8 @@ class DistroUploadView(QWidget):
             self.btn_move_down,
             self.btn_remove_track,
             self.btn_remove_split,
+            self.btn_delete_profile,
+            self.btn_clear_cover,
         ):
             ib.setStyleSheet(icon_btn_qss)
 

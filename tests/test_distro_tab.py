@@ -198,12 +198,29 @@ def run_all_tests():
         assert dv.tracks[dv.selected_track_idx]["explicit"] is True
         assert dv.tracks[dv.selected_track_idx]["instrumental"] is True
 
-        # Test Artist Profile Save & Reload
+        # Test Artist Profile Save, Set Default, Delete Profile, Clear & Restore Defaults
         dv.txt_artist_name.setText("Nova Pulse")
         dv.txt_sw_first.setText("Liam")
         dv.txt_sw_last.setText("Carter")
-        dv.save_current_artist_profile()
+        dv.set_current_as_default()
         assert "Nova Pulse" in dv.artist_profiles
+        dv.restore_factory_defaults()
+        assert dv.txt_artist_name.text() == "SMG Studio Artist"
+        dv.combo_artist_profile.setCurrentText("Nova Pulse")
+        dv.delete_selected_artist_profile()
+        assert "Nova Pulse" not in dv.artist_profiles
+
+        # Test Clear Cover, Clear Release Form, Reset Splits & Delete Staged Folder
+        dv.clear_cover_art()
+        assert dv.cover_path == ""
+        dv.clear_release_form()
+        assert dv.txt_release_title.text() == ""
+        dv.restore_factory_defaults()
+        dv.build_staged_release_pack()
+        staged_p = dv.last_stage_dir
+        assert staged_p and Path(staged_p).exists()
+        dv.delete_staged_release_dir()
+        assert dv.last_stage_dir == "" and not Path(staged_p).exists()
 
         # Test Even Collaborator Splits
         dv._add_collaborator_split()
