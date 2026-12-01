@@ -31,6 +31,8 @@ from app.distro_packager import (
     generate_synced_lrc,
     generate_vertical_canvas_1080x1920,
     has_store_title_warning,
+    map_genre_for_platform,
+    map_language_for_platform,
     normalize_image_to_store_3000,
     validate_cover_art,
 )
@@ -153,12 +155,15 @@ def run_all_tests():
         assert Path(album_pack["social_path"]).exists()
         print("  ✓ Album 100/100 QC, numbered 24-bit WAVs, Splits CSV, 9:16 Canvas & Social Launch Copy verified")
 
-        print("[3/6] Testing DistroKid & TuneCore Auto-Fill JS (Hook Start Times + Splits + Safety Guard)...")
+        print("[3/6] Testing DistroKid & TuneCore Auto-Fill JS (Radios, Split MM/SS Hook, Combobox, Copyright & Safety Guard)...")
+        assert map_genre_for_platform("Hip Hop/Rap", "DistroKid") == "Hip-Hop/Rap"
+        assert map_language_for_platform("Instrumental (No Lyrics)", "TuneCore") == "No linguistic content"
         js_tc = DistroAutoFillBuilder.build_autofill_js("TuneCore", album_proj)
         assert "00:38" in js_tc and "maya@example.com" in js_tc and "auth_page" in js_tc
-        print("  ✓ Auto-Fill JS verified with Hook Start Time, Collaborator Splits & Auth Safety Guard")
+        assert "clickRadioByPrompt" in js_tc and "selectReactCombobox" in js_tc and "hookMin" in js_tc
+        print("  ✓ Both-Website Auto-Fill JS verified with Radios, Split MM/SS, Comboboxes & Safety Guard")
 
-        print("[4/6] Testing Clean 4-Tab DistroUploadView, Artist Presets, Splits & Drag-and-Drop...")
+        print("[4/6] Testing Clean 4-Tab DistroUploadView, Smart Pickers, UPC/Copyright, Splits & Drag-and-Drop...")
         win = MainWindow()
         win.resize(1400, 860)
         win.show()
@@ -168,12 +173,30 @@ def run_all_tests():
         assert dv.dock_tabs.count() == 4
         assert dv.dock_tabs.usesScrollButtons() is False
 
-        # Verify official TuneCore domain (web.tunecore.com, NEVER non-existent app.tunecore.com)
+        # Verify official TuneCore domain & smart Single/Album route switching
+        dv.set_release_mode("single")
         dv.set_platform("TuneCore")
-        assert "web.tunecore.com" in dv.txt_url.text()
+        assert "web.tunecore.com/singles/new" in dv.txt_url.text()
         assert "app.tunecore.com" not in dv.txt_url.text()
+        dv.set_release_mode("album")
+        assert "web.tunecore.com/albums/new" in dv.txt_url.text()
         dv.set_platform("DistroKid")
         assert "distrokid.com" in dv.txt_url.text()
+
+        # Verify UPC validation & new store metadata controls
+        dv.txt_upc.setText("123")
+        assert dv.run_preflight_qc()["passed"] is False
+        dv.txt_upc.setText("012345678905")
+        dv.chk_previously_released.setChecked(True)
+        assert dv.txt_original_release_date.isEnabled() is True
+        dv.chk_previously_released.setChecked(False)
+        dv.txt_upc.setText("")
+
+        # Verify Track-Level Explicit & Instrumental Toggles
+        dv.chk_track_explicit.setChecked(True)
+        dv.chk_track_instrumental.setChecked(True)
+        assert dv.tracks[dv.selected_track_idx]["explicit"] is True
+        assert dv.tracks[dv.selected_track_idx]["instrumental"] is True
 
         # Test Artist Profile Save & Reload
         dv.txt_artist_name.setText("Nova Pulse")
@@ -187,17 +210,22 @@ def run_all_tests():
         dv._balance_even_splits()
         assert abs(sum(float(s["share_pct"]) for s in dv.splits) - 100.0) < 0.01
 
-        # Test Drag-and-Drop File Routing (2 WAVs + 1 Cover Image -> Album Mode!)
+        # Test Drag-and-Drop File Routing + Auto-Attach File Picker Resolution!
         dv.handle_dropped_files([wav1, wav2, str(raw_rect)])
         assert dv.release_mode == "album"
         assert len(dv.tracks) == 2
         assert validate_cover_art(dv.cover_path)["ok"] is True
+        picked_img = dv._resolve_picker_files_for_mime(["image/jpeg", "image/png"])
+        assert len(picked_img) == 1 and Path(picked_img[0]).exists()
+        picked_tr1 = dv._resolve_picker_files_for_mime(["audio/wav", "audio/*"])
+        picked_tr2 = dv._resolve_picker_files_for_mime(["audio/wav", "audio/*"])
+        assert picked_tr1 == [wav1] and picked_tr2 == [wav2]
 
         # Test Title Fixer Button
         dv.txt_release_title.setText("01 - SUMMER NIGHTS_Mastered_Pro")
         dv.auto_fix_all_store_titles()
         assert dv.txt_release_title.text() == "Summer Nights"
-        print("  ✓ Clean 4-Tab UI, Saved Artist Profiles, 100% Splits, Title Shield & Drag-Drop verified")
+        print("  ✓ Clean 4-Tab UI, Auto-Attach Pickers, UPC/Prev/Expl/Inst, Splits & Drag-Drop verified")
 
         print("[5/6] Testing All 5 Studio Themes & Bridges...")
         for th in ["obsidian", "cyber_blue", "emerald", "sunset_amber", "canvas_light"]:

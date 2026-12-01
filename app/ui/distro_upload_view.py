@@ -154,6 +154,7 @@ class DistroUploadView(QWidget):
         self.web_profile = None
         self.web_page = None
         self._browser_initialized: bool = False
+        self._next_audio_upload_idx: int = 0
         self._zoom_factor: float = 1.0
         self._is_fullscreen_active: bool = False
         self._pre_fs_dock_visible: bool = True
@@ -395,20 +396,40 @@ class DistroUploadView(QWidget):
 
         sub_act_row = QHBoxLayout()
         sub_act_row.setSpacing(5)
-        self.btn_autofill_lyrics = QPushButton("📝 Auto-Fill Store Lyrics")
+        self.btn_autofill_lyrics = QPushButton("📝 Auto-Fill Lyrics")
         self.btn_autofill_lyrics.setFixedHeight(25)
         self.btn_autofill_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_lyrics.setToolTip("Inject clean plain-text lyrics (no [Tags]) into open store lyrics box & copy")
         self.btn_autofill_lyrics.clicked.connect(self.autofill_current_track_lyrics)
         sub_act_row.addWidget(self.btn_autofill_lyrics, stretch=1)
 
-        self.btn_open_folder_bottom = QPushButton("📂 Open Staged Folder")
+        self.btn_open_folder_bottom = QPushButton("📂 Staged Folder")
         self.btn_open_folder_bottom.setFixedHeight(25)
         self.btn_open_folder_bottom.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_folder_bottom.setToolTip("Open the staged release folder containing 3000x3000 Cover & 24-bit WAVs")
         self.btn_open_folder_bottom.clicked.connect(self._open_staged_folder)
         sub_act_row.addWidget(self.btn_open_folder_bottom, stretch=1)
+
+        self.btn_reset_attach_queue = QPushButton("↺ File Q")
+        self.btn_reset_attach_queue.setFixedHeight(25)
+        self.btn_reset_attach_queue.setFixedWidth(64)
+        self.btn_reset_attach_queue.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_attach_queue.setToolTip("Reset next-audio auto-attach index back to Track 01")
+        self.btn_reset_attach_queue.clicked.connect(self._reset_upload_file_queue)
+        sub_act_row.addWidget(self.btn_reset_attach_queue)
         af_lay.addLayout(sub_act_row)
+
+        attach_opts = QHBoxLayout()
+        attach_opts.setSpacing(8)
+        self.chk_auto_attach = QCheckBox("📎 Auto-Attach Cover && WAV Pickers")
+        self.chk_auto_attach.setChecked(True)
+        self.chk_auto_attach.setToolTip("When clicking Cover or Track file pickers on DistroKid/TuneCore, auto-supply staged 3000px Cover & WAVs")
+        self.chk_auto_step_fill = QCheckBox("Auto-Fill TuneCore Steps")
+        self.chk_auto_step_fill.setChecked(False)
+        self.chk_auto_step_fill.setToolTip("Automatically run form Auto-Fill after navigating to each TuneCore / DistroKid step page")
+        attach_opts.addWidget(self.chk_auto_attach)
+        attach_opts.addWidget(self.chk_auto_step_fill)
+        af_lay.addLayout(attach_opts)
 
         self.lbl_status = QLabel("📥 Tip: Drag & drop WAV/MP3 + Cover Art here, or click Step 1 & Step 2")
         self.lbl_status.setWordWrap(True)
@@ -536,41 +557,72 @@ class DistroUploadView(QWidget):
         grid.addWidget(self.txt_sw_first, 2, 1)
         grid.addWidget(self.txt_sw_last, 2, 2)
 
-        lbl_gen = QLabel("Genre / Lang:")
-        lbl_gen.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        lbl_gen = QLabel("Genres (1st/2nd):")
+        lbl_gen.setStyleSheet("font-size: 10px; font-weight: 700;")
         self.combo_genre = QComboBox()
-        self.combo_genre.setFixedHeight(26)
+        self.combo_genre.setFixedHeight(25)
         self.combo_genre.addItems(DISTRO_GENRES)
-        self.combo_language = QComboBox()
-        self.combo_language.setFixedHeight(26)
-        self.combo_language.addItems(DISTRO_LANGUAGES)
-        self.combo_language.setCurrentText("English")
+        self.combo_secondary_genre = QComboBox()
+        self.combo_secondary_genre.setFixedHeight(25)
+        self.combo_secondary_genre.addItems(["None (Optional)"] + DISTRO_GENRES)
         grid.addWidget(lbl_gen, 3, 0)
         grid.addWidget(self.combo_genre, 3, 1)
-        grid.addWidget(self.combo_language, 3, 2)
+        grid.addWidget(self.combo_secondary_genre, 3, 2)
 
         default_date = (datetime.date.today() + datetime.timedelta(days=7)).isoformat()
-        lbl_dt = QLabel("Date / Label:")
-        lbl_dt.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        lbl_ld = QLabel("Lang / Date:")
+        lbl_ld.setStyleSheet("font-size: 10px; font-weight: 700;")
+        self.combo_language = QComboBox()
+        self.combo_language.setFixedHeight(25)
+        self.combo_language.addItems(DISTRO_LANGUAGES)
+        self.combo_language.setCurrentText("English")
         self.txt_release_date = QLineEdit(default_date)
-        self.txt_release_date.setFixedHeight(26)
-        self.txt_release_date.setPlaceholderText("YYYY-MM-DD")
+        self.txt_release_date.setFixedHeight(25)
+        self.txt_release_date.setPlaceholderText("Release YYYY-MM-DD")
+        grid.addWidget(lbl_ld, 4, 0)
+        grid.addWidget(self.combo_language, 4, 1)
+        grid.addWidget(self.txt_release_date, 4, 2)
+
+        lbl_dt = QLabel("Label / © Owner:")
+        lbl_dt.setStyleSheet("font-size: 10px; font-weight: 700;")
         self.txt_record_label = QLineEdit("SMG Independent Records")
-        self.txt_record_label.setFixedHeight(26)
-        self.txt_record_label.setPlaceholderText("Record Label / Copyright")
-        grid.addWidget(lbl_dt, 4, 0)
-        grid.addWidget(self.txt_release_date, 4, 1)
-        grid.addWidget(self.txt_record_label, 4, 2)
+        self.txt_record_label.setFixedHeight(25)
+        self.txt_record_label.setPlaceholderText("Record Label")
+        self.txt_copyright_holder = QLineEdit("SMG Independent Records")
+        self.txt_copyright_holder.setFixedHeight(25)
+        self.txt_copyright_holder.setPlaceholderText("© / ℗ Owner (TuneCore)")
+        grid.addWidget(lbl_dt, 5, 0)
+        grid.addWidget(self.txt_record_label, 5, 1)
+        grid.addWidget(self.txt_copyright_holder, 5, 2)
+
+        lbl_up = QLabel("UPC / Orig Date:")
+        lbl_up.setStyleSheet("font-size: 10px; font-weight: 700;")
+        self.txt_upc = QLineEdit("")
+        self.txt_upc.setFixedHeight(25)
+        self.txt_upc.setPlaceholderText("UPC/EAN (Blank = Free Auto)")
+        self.txt_upc.textChanged.connect(lambda _: self.run_preflight_qc())
+        self.txt_original_release_date = QLineEdit("")
+        self.txt_original_release_date.setFixedHeight(25)
+        self.txt_original_release_date.setPlaceholderText("Orig Date (if Re-Release)")
+        self.txt_original_release_date.setEnabled(False)
+        grid.addWidget(lbl_up, 6, 0)
+        grid.addWidget(self.txt_upc, 6, 1)
+        grid.addWidget(self.txt_original_release_date, 6, 2)
 
         lay.addLayout(grid)
 
         flags_row = QHBoxLayout()
-        flags_row.setSpacing(12)
-        self.chk_explicit = QCheckBox("Explicit Lyrics")
+        flags_row.setSpacing(8)
+        self.chk_explicit = QCheckBox("Explicit")
         self.chk_explicit.setChecked(False)
-        self.chk_auto_master = QCheckBox("Auto-Master Audio to 24-bit WAV (-14 LUFS)")
+        self.chk_previously_released = QCheckBox("Prev Released")
+        self.chk_previously_released.setChecked(False)
+        self.chk_previously_released.setToolTip("Check only if this song was previously released (enables Original Release Date)")
+        self.chk_previously_released.toggled.connect(self.txt_original_release_date.setEnabled)
+        self.chk_auto_master = QCheckBox("24-bit WAV (-14 LUFS)")
         self.chk_auto_master.setChecked(True)
         flags_row.addWidget(self.chk_explicit)
+        flags_row.addWidget(self.chk_previously_released)
         flags_row.addWidget(self.chk_auto_master, stretch=1)
         lay.addLayout(flags_row)
 
@@ -754,7 +806,17 @@ class DistroUploadView(QWidget):
         self.txt_track_hook.textChanged.connect(self._on_inspector_track_edited)
         lyr_hdr.addWidget(self.txt_track_hook)
 
-        lbl_lyr = QLabel("• Store Plain Lyrics:")
+        self.chk_track_explicit = QCheckBox("Expl")
+        self.chk_track_explicit.setToolTip("Mark selected track as Explicit Lyrics")
+        self.chk_track_explicit.toggled.connect(self._on_inspector_track_edited)
+        lyr_hdr.addWidget(self.chk_track_explicit)
+
+        self.chk_track_instrumental = QCheckBox("Inst")
+        self.chk_track_instrumental.setToolTip("Mark selected track as Instrumental (no sung lyrics)")
+        self.chk_track_instrumental.toggled.connect(self._on_inspector_track_edited)
+        lyr_hdr.addWidget(self.chk_track_instrumental)
+
+        lbl_lyr = QLabel("Lyrics:")
         lbl_lyr.setStyleSheet("font-size: 9.5px; font-weight: 800;")
         lyr_hdr.addWidget(lbl_lyr, stretch=1)
 
@@ -936,7 +998,9 @@ class DistroUploadView(QWidget):
             "songwriter_first": self.txt_sw_first.text().strip(),
             "songwriter_last": self.txt_sw_last.text().strip(),
             "record_label": self.txt_record_label.text().strip(),
+            "copyright_holder": self.txt_copyright_holder.text().strip(),
             "primary_genre": self.combo_genre.currentText(),
+            "secondary_genre": self.combo_secondary_genre.currentText(),
             "language": self.combo_language.currentText(),
         }
         config_manager.set("distro_artist_profiles", self.artist_profiles)
@@ -956,9 +1020,14 @@ class DistroUploadView(QWidget):
         self.txt_sw_first.setText(prof.get("songwriter_first", ""))
         self.txt_sw_last.setText(prof.get("songwriter_last", ""))
         self.txt_record_label.setText(prof.get("record_label", ""))
+        if prof.get("copyright_holder"):
+            self.txt_copyright_holder.setText(prof["copyright_holder"])
         g_idx = self.combo_genre.findText(prof.get("primary_genre", "Pop"))
         if g_idx >= 0:
             self.combo_genre.setCurrentIndex(g_idx)
+        sg_idx = self.combo_secondary_genre.findText(prof.get("secondary_genre", "None (Optional)"))
+        if sg_idx >= 0:
+            self.combo_secondary_genre.setCurrentIndex(sg_idx)
         l_idx = self.combo_language.findText(prof.get("language", "English"))
         if l_idx >= 0:
             self.combo_language.setCurrentIndex(l_idx)
@@ -1173,6 +1242,15 @@ class DistroUploadView(QWidget):
 
         self._refresh_track_table()
         self._update_autofill_button_label()
+        # Smartly align TuneCore URL when switching between Single (/singles/new) & Album (/albums/new)
+        if self.current_platform == "TuneCore":
+            cur_u = self.txt_url.text().strip().lower()
+            if "/singles/new" in cur_u or "/albums/new" in cur_u or cur_u.endswith("/dashboard"):
+                key = "single_upload_url" if mode == "single" else "album_upload_url"
+                tgt_u = str(DISTRO_PLATFORMS["TuneCore"][key])
+                self.txt_url.setText(tgt_u)
+                if self._browser_initialized and self.web_view is not None and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+                    self.web_view.setUrl(QUrl(tgt_u))
         self.run_preflight_qc()
 
     def set_platform(self, platform_name: str):
@@ -1183,6 +1261,8 @@ class DistroUploadView(QWidget):
         self.btn_plat_distrokid.setChecked(platform_name == "DistroKid")
         self.btn_plat_tunecore.setChecked(platform_name == "TuneCore")
         url_key = str(self.combo_portal_page.currentData() or "new_upload_url")
+        if platform_name == "TuneCore" and url_key == "new_upload_url":
+            url_key = "single_upload_url" if self.release_mode == "single" else "album_upload_url"
         target_url = str(DISTRO_PLATFORMS[platform_name].get(url_key, DISTRO_PLATFORMS[platform_name]["new_upload_url"]))
         self.txt_url.setText(target_url)
         if self._browser_initialized:
@@ -1290,6 +1370,8 @@ class DistroUploadView(QWidget):
         self.txt_track_hook.setText(str(tr.get("hook_start", "00:42")))
         self.txt_track_isrc.setText(str(tr.get("isrc", "")))
         self.txt_track_audio.setText(str(tr.get("audio_path", "")))
+        self.chk_track_explicit.setChecked(bool(tr.get("explicit", False)))
+        self.chk_track_instrumental.setChecked(bool(tr.get("instrumental", False)))
         self.txt_track_lyrics.setPlainText(str(tr.get("lyrics", "")))
         self._updating_track_fields = False
 
@@ -1304,6 +1386,8 @@ class DistroUploadView(QWidget):
         tr["hook_start"] = self.txt_track_hook.text().strip() or "00:42"
         tr["isrc"] = self.txt_track_isrc.text().strip()
         tr["audio_path"] = self.txt_track_audio.text().strip()
+        tr["explicit"] = self.chk_track_explicit.isChecked()
+        tr["instrumental"] = self.chk_track_instrumental.isChecked()
         tr["lyrics"] = self.txt_track_lyrics.toPlainText()
 
         if self.release_mode == "single" and self.selected_track_idx == 0:
@@ -1491,6 +1575,11 @@ class DistroUploadView(QWidget):
 
     # ── Project Snapshot, Pre-Flight QC & Release Staging ──
     def build_project_dict(self) -> Dict[str, object]:
+        sec_g = self.combo_secondary_genre.currentText()
+        if sec_g.startswith("None"):
+            sec_g = ""
+        lbl = self.txt_record_label.text().strip()
+        c_hold = self.txt_copyright_holder.text().strip() or lbl or self.txt_artist_name.text().strip()
         return {
             "platform": self.current_platform,
             "release_mode": self.release_mode,
@@ -1499,12 +1588,17 @@ class DistroUploadView(QWidget):
             "songwriter_first": self.txt_sw_first.text().strip(),
             "songwriter_middle": "",
             "songwriter_last": self.txt_sw_last.text().strip(),
+            "songwriter_role": "Music & lyrics",
             "primary_genre": self.combo_genre.currentText(),
-            "secondary_genre": "",
+            "secondary_genre": sec_g,
             "language": self.combo_language.currentText(),
             "release_date": self.txt_release_date.text().strip(),
-            "record_label": self.txt_record_label.text().strip(),
+            "previously_released": self.chk_previously_released.isChecked(),
+            "original_release_date": self.txt_original_release_date.text().strip(),
+            "record_label": lbl,
+            "copyright_holder": c_hold,
             "copyright_year": str(datetime.date.today().year),
+            "upc": self.txt_upc.text().strip(),
             "explicit": self.chk_explicit.isChecked(),
             "cover_path": self.cover_path,
             "cover_style": str(self.combo_cover_style.currentData() or "cyberpunk_neon"),
@@ -1550,6 +1644,7 @@ class DistroUploadView(QWidget):
                     self.tracks[idx]["hook_start"] = et["hook_start"]
 
         self._set_cover_file(self.cover_path)
+        self._next_audio_upload_idx = 0
         self._refresh_track_table()
         self._load_track_into_inspector(self.selected_track_idx)
         self.lbl_stage_path.setText(f"📁 Staged Release Folder: {self.last_stage_dir}")
@@ -1654,11 +1749,49 @@ class DistroUploadView(QWidget):
                 "Click '↗ Browser' above to open DistroKid / TuneCore in your system browser."
             )
 
+    def _reset_upload_file_queue(self):
+        self._next_audio_upload_idx = 0
+        self.lbl_status.setText("↺ Reset auto-attach queue back to Track 01 + Cover Art.")
+
+    def _resolve_picker_files_for_mime(self, accepted_mime_types: List[str], multi: bool = False) -> List[str]:
+        """Resolves staged Cover Art (3000px JPG) or sequential Track WAVs for QWebEnginePage.chooseFiles."""
+        mimes = " ".join(str(m).lower() for m in (accepted_mime_types or []))
+        is_image = any(k in mimes for k in ("image", "jpg", "jpeg", "png", "gif")) and "audio" not in mimes
+        if is_image:
+            if self.cover_path and Path(self.cover_path).exists():
+                self.lbl_status.setText(f"📎 Auto-attached Cover Art: {Path(self.cover_path).name}")
+                return [str(self.cover_path)]
+            return []
+
+        vis = self._visible_tracks()
+        valid_tracks = [str(tr.get("audio_path", "")).strip() for tr in vis if tr.get("audio_path") and Path(str(tr.get("audio_path"))).exists()]
+        if not valid_tracks:
+            return []
+        if multi:
+            self.lbl_status.setText(f"📎 Auto-attached {len(valid_tracks)} staged track(s)!")
+            return valid_tracks
+        idx = self._next_audio_upload_idx % len(valid_tracks)
+        chosen = valid_tracks[idx]
+        self._next_audio_upload_idx += 1
+        self.lbl_status.setText(f"📎 Auto-attached Track {idx + 1}/{len(valid_tracks)}: {Path(chosen).name}")
+        return [chosen]
+
     def _mount_account_profile(self, slot_name: str):
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" or self.web_view is None:
             return
         try:
             from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+
+            view_ref = self
+
+            class DistroWebEnginePage(QWebEnginePage):
+                def chooseFiles(self, mode, old_files, accepted_mime_types):
+                    if view_ref.chk_auto_attach.isChecked():
+                        multi = (mode == QWebEnginePage.FileSelectionMode.FileSelectOpenMultiple)
+                        auto_files = view_ref._resolve_picker_files_for_mime(accepted_mime_types, multi=multi)
+                        if auto_files:
+                            return auto_files
+                    return super().chooseFiles(mode, old_files, accepted_mime_types)
 
             p_dir = self._profile_dir(slot_name)
             storage_name = f"SMGDistro_{re.sub(r'[^a-zA-Z0-9]', '', slot_name)}"
@@ -1669,12 +1802,20 @@ class DistroUploadView(QWidget):
                 QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
             )
 
-            page = QWebEnginePage(profile, self.web_view)
+            page = DistroWebEnginePage(profile, self.web_view)
             settings = page.settings()
             settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+
+            def _on_load_finished(ok: bool):
+                if not ok:
+                    return
+                if view_ref.chk_auto_step_fill.isChecked():
+                    view_ref.autofill_active_portal_form()
+
+            page.loadFinished.connect(_on_load_finished)
 
             self.web_view.setPage(page)
             self.web_profile = profile
@@ -1683,7 +1824,7 @@ class DistroUploadView(QWidget):
             self.web_view.loadProgress.connect(
                 lambda p: self.lbl_status.setText(f"🌐 Loading {self.current_platform}: {p}%")
                 if p < 100
-                else self.lbl_status.setText(f"✅ {self.current_platform} Ready • {slot_name} • Auto-Fill Armed")
+                else self.lbl_status.setText(f"✅ {self.current_platform} Ready • {slot_name} • Pickers & Auto-Fill Armed")
             )
             target_url = self.txt_url.text().strip() or str(DISTRO_PLATFORMS[self.current_platform]["new_upload_url"])
             self.web_view.setUrl(QUrl(target_url))

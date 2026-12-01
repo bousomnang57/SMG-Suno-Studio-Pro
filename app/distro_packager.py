@@ -102,6 +102,36 @@ DISTRO_LANGUAGES: List[str] = [
     "Instrumental (No Lyrics)",
 ]
 
+_DISTROKID_GENRE_MAP: Dict[str, str] = {
+    "Hip Hop/Rap": "Hip-Hop/Rap",
+    "Instrumental / Lo-Fi": "Electronic",
+    "R&B/Soul": "R&B/Soul",
+}
+
+_TUNECORE_GENRE_MAP: Dict[str, str] = {
+    "Hip Hop/Rap": "Hip-Hop/Rap",
+    "Indie Pop": "Pop",
+    "Instrumental / Lo-Fi": "Electronic",
+}
+
+
+def map_genre_for_platform(genre: str, platform: str) -> str:
+    """Maps generic studio genre names to exact DistroKid / TuneCore dropdown labels."""
+    g = (genre or "").strip()
+    if not g or g.lower() == "none":
+        return ""
+    if "tunecore" in (platform or "").lower():
+        return _TUNECORE_GENRE_MAP.get(g, g)
+    return _DISTROKID_GENRE_MAP.get(g, g)
+
+
+def map_language_for_platform(language: str, platform: str) -> str:
+    """Maps studio language selection to store dropdown labels."""
+    lang = (language or "").strip() or "English"
+    if "instrumental" in lang.lower():
+        return "Instrumental" if "distrokid" in (platform or "").lower() else "No linguistic content"
+    return lang
+
 # Minor words kept lowercase in English Title Case (except first/last word)
 _TITLE_MINOR_WORDS = {
     "a", "an", "and", "as", "at", "but", "by", "for", "from", "in",
@@ -775,8 +805,14 @@ class DistroPreflightValidator:
         else:
             splits_ok = bool(genre)
             sp_detail = f"Genre: {genre} | Language: {project.get('language', 'English')} | 100% Primary Artist"
+
+        upc_val = re.sub(r"\D", "", str(project.get("upc", "") or "").strip())
+        if upc_val and len(upc_val) not in (12, 13):
+            splits_ok = False
+            sp_detail = f"UPC/EAN '{upc_val}' must be 12 or 13 digits (or leave blank for free store UPC)"
+
         checks.append({
-            "label": "Genre & Royalty Splits (100%)",
+            "label": "Genre, UPC & Royalty Splits (100%)",
             "ok": splits_ok,
             "detail": sp_detail,
         })
@@ -906,8 +942,9 @@ class DistroStagePackager:
                         target_preset="Spotify & YouTube (-14.0 LUFS)",
                         auto_trim=True,
                         de_ai_filter=True,
+                        bit_depth="24-bit",
                     )
-                    dur_sec = float(res.get("duration_sec", dur_sec) or dur_sec)
+                    dur_sec = float(res.get("duration", res.get("duration_sec", dur_sec)) or dur_sec)
                     audio_exported = str(wav_dst)
                 else:
                     shutil.copy2(src_audio, wav_dst)
@@ -1027,6 +1064,8 @@ class DistroStagePackager:
 
         # 6. Structured JSON Manifest & Upload Checklist
         json_path = stage_dir / "Release_Manifest.json"
+        c_year = str(project.get("copyright_year", datetime.date.today().year))
+        c_holder = str(project.get("copyright_holder", "")).strip() or str(project.get("record_label", artist)).strip() or artist
         manifest = {
             "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
             "platform": platform,
@@ -1037,12 +1076,17 @@ class DistroStagePackager:
             "songwriter_first": project.get("songwriter_first", ""),
             "songwriter_middle": project.get("songwriter_middle", ""),
             "songwriter_last": project.get("songwriter_last", ""),
+            "songwriter_role": project.get("songwriter_role", "Music & lyrics"),
             "primary_genre": project.get("primary_genre", "Pop"),
             "secondary_genre": project.get("secondary_genre", ""),
             "language": project.get("language", "English"),
             "release_date": project.get("release_date", datetime.date.today().isoformat()),
+            "previously_released": bool(project.get("previously_released", False)),
+            "original_release_date": str(project.get("original_release_date", "")).strip(),
             "record_label": project.get("record_label", artist),
-            "copyright_year": str(project.get("copyright_year", datetime.date.today().year)),
+            "copyright_year": c_year,
+            "copyright_holder": c_holder,
+            "upc": str(project.get("upc", "")).strip(),
             "explicit": bool(project.get("explicit", False)),
             "stores_options": project.get("stores_options", {}),
             "splits": splits,
@@ -1095,6 +1139,8 @@ class DistroAutoFillBuilder:
     """
     Builds transparent React/DOM native-setter JavaScript to assist filling
     DistroKid and TuneCore Single & Album release upload forms in the embedded QWebEngineView.
+    Supports native selects, React listboxes, radio groups, store checkboxes, split MM/SS
+    preview clips, P/C copyright lines, UPC, and dynamic multi-track album expansion.
     Never interacts with login, password, 2FA, CAPTCHA, or anti-bot elements.
     """
 
@@ -1104,40 +1150,59 @@ class DistroAutoFillBuilder:
         tracks_all = list(project.get("tracks", []))
         tracks = tracks_all[:1] if (mode == "single" and len(tracks_all) >= 1) else tracks_all
 
+        raw_genre = str(project.get("primary_genre", "Pop")).strip()
+        raw_sec_genre = str(project.get("secondary_genre", "")).strip()
+        raw_lang = str(project.get("language", "English")).strip()
+        artist = str(project.get("artist_name", "")).strip()
+        record_label = str(project.get("record_label", "")).strip() or artist
+        c_holder = str(project.get("copyright_holder", "")).strip() or record_label or artist
+
+        track_payload = []
+        for idx, tr in enumerate(tracks, 1):
+            hk = str(tr.get("hook_start", "00:42")).strip() or "00:42"
+            parts = hk.split(":")
+            hk_min = str(int(parts[0])) if len(parts) == 2 and parts[0].isdigit() else "0"
+            hk_sec = str(int(parts[1])) if len(parts) == 2 and parts[1].isdigit() else "42"
+            track_payload.append({
+                "index": idx,
+                "title": str(tr.get("title", "")).strip() or f"Song {idx}",
+                "hookStart": hk,
+                "hookMin": hk_min,
+                "hookSec": hk_sec,
+                "featured": str(tr.get("featured_artist", "")).strip(),
+                "explicit": bool(tr.get("explicit", project.get("explicit", False))),
+                "instrumental": bool(tr.get("instrumental", False)),
+                "isrc": str(tr.get("isrc", "")).strip(),
+                "lyrics": clean_lyrics_for_stores(str(tr.get("lyrics", ""))),
+            })
+
         payload = {
             "platform": platform,
             "releaseMode": mode,
             "trackCount": max(1, len(tracks)),
-            "artistName": str(project.get("artist_name", "")).strip(),
+            "artistName": artist,
             "releaseTitle": str(project.get("release_title", "")).strip(),
             "songwriterFirst": str(project.get("songwriter_first", "")).strip(),
             "songwriterMiddle": str(project.get("songwriter_middle", "")).strip(),
             "songwriterLast": str(project.get("songwriter_last", "")).strip(),
-            "primaryGenre": str(project.get("primary_genre", "Pop")).strip(),
-            "secondaryGenre": str(project.get("secondary_genre", "")).strip(),
-            "language": str(project.get("language", "English")).strip(),
+            "songwriterRole": str(project.get("songwriter_role", "Music & lyrics")).strip(),
+            "primaryGenre": map_genre_for_platform(raw_genre, platform) or raw_genre,
+            "secondaryGenre": map_genre_for_platform(raw_sec_genre, platform),
+            "language": map_language_for_platform(raw_lang, platform),
             "releaseDate": str(project.get("release_date", "")).strip(),
-            "recordLabel": str(project.get("record_label", "")).strip(),
+            "previouslyReleased": bool(project.get("previously_released", False)),
+            "originalReleaseDate": str(project.get("original_release_date", "")).strip(),
+            "recordLabel": record_label,
+            "upc": str(project.get("upc", "")).strip(),
             "spotifyUri": str(project.get("spotify_uri", "")).strip(),
             "appleUrl": str(project.get("apple_url", "")).strip(),
             "copyrightYear": str(project.get("copyright_year", datetime.date.today().year)).strip(),
+            "copyrightHolder": c_holder,
             "explicit": bool(project.get("explicit", False)),
             "storesOptions": project.get("stores_options", {}),
             "splits": list(project.get("splits", [])),
             "stageDir": str(project.get("stage_dir", "")).strip(),
-            "tracks": [
-                {
-                    "index": idx,
-                    "title": str(tr.get("title", "")).strip() or f"Song {idx}",
-                    "hookStart": str(tr.get("hook_start", "00:42")).strip() or "00:42",
-                    "featured": str(tr.get("featured_artist", "")).strip(),
-                    "explicit": bool(tr.get("explicit", project.get("explicit", False))),
-                    "instrumental": bool(tr.get("instrumental", False)),
-                    "isrc": str(tr.get("isrc", "")).strip(),
-                    "lyrics": clean_lyrics_for_stores(str(tr.get("lyrics", ""))),
-                }
-                for idx, tr in enumerate(tracks, 1)
-            ],
+            "tracks": track_payload,
         }
         payload_json = json.dumps(payload, ensure_ascii=False)
 
@@ -1156,6 +1221,19 @@ class DistroAutoFillBuilder:
         const rect = el.getBoundingClientRect();
         const style = window.getComputedStyle(el);
         return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }}
+
+    function getElHintText(el) {{
+        if (!el) return '';
+        const labelEl = el.id ? document.querySelector(`label[for="${{CSS.escape(el.id)}}"]`) : null;
+        const aria = el.getAttribute('aria-label') || '';
+        const ph = el.getAttribute('placeholder') || '';
+        const nm = el.getAttribute('name') || '';
+        const id = el.id || '';
+        const wrapLbl = el.closest('label') ? el.closest('label').innerText : '';
+        const prevTxt = (el.parentElement && el.parentElement.innerText) ? el.parentElement.innerText.slice(0, 120) : '';
+        const lbl = labelEl ? labelEl.innerText : wrapLbl;
+        return `${{id}} ${{nm}} ${{ph}} ${{aria}} ${{lbl}} ${{prevTxt}}`.toLowerCase();
     }}
 
     function setReactValue(el, val) {{
@@ -1201,23 +1279,74 @@ class DistroAutoFillBuilder:
         return matched;
     }}
 
-    function findInputsByHints(hints) {{
+    function findInputsByHints(hints, exactWordHints) {{
         const matches = [];
-        const nodes = document.querySelectorAll('input:not([type="hidden"]):not([type="password"]):not([type="file"]), textarea');
+        const nodes = document.querySelectorAll('input:not([type="hidden"]):not([type="password"]):not([type="file"]):not([type="radio"]):not([type="checkbox"]), textarea');
         for (const el of nodes) {{
             if (!isVisible(el)) continue;
-            const labelEl = el.id ? document.querySelector(`label[for="${{CSS.escape(el.id)}}"]`) : null;
-            const aria = (el.getAttribute('aria-label') || '').toLowerCase();
-            const ph = (el.getAttribute('placeholder') || '').toLowerCase();
-            const nm = (el.getAttribute('name') || '').toLowerCase();
-            const id = (el.id || '').toLowerCase();
-            const lbl = (labelEl ? labelEl.innerText : (el.closest('label') ? el.closest('label').innerText : '')).toLowerCase();
-            const hay = `${{id}} ${{nm}} ${{ph}} ${{aria}} ${{lbl}}`;
+            const hay = getElHintText(el);
             if (hints.some(h => hay.includes(h))) {{
+                matches.push(el);
+            }} else if (exactWordHints && exactWordHints.some(w => new RegExp(`\\\\b${{w}}\\\\b`, 'i').test(hay))) {{
                 matches.push(el);
             }}
         }}
         return matches;
+    }}
+
+    function clickRadioByPrompt(groupKeywords, answerKeywords) {{
+        const radios = Array.from(document.querySelectorAll('input[type="radio"]')).filter(r => !r.disabled);
+        let clicked = 0;
+        for (const r of radios) {{
+            const groupBlock = r.closest('fieldset, .form-group, .row, section, div');
+            const blockTxt = (groupBlock ? groupBlock.innerText : '').toLowerCase();
+            if (!groupKeywords.some(k => blockTxt.includes(k))) continue;
+            const rLbl = (r.closest('label') ? r.closest('label').innerText : getElHintText(r)).toLowerCase();
+            const rVal = String(r.value || '').toLowerCase();
+            if (answerKeywords.some(a => rLbl.includes(a) || rVal === a)) {{
+                if (!r.checked) {{
+                    r.click();
+                    r.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                    clicked++;
+                }}
+            }}
+        }}
+        return clicked;
+    }}
+
+    function setCheckboxByHints(hints, wantChecked) {{
+        const boxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(isVisible);
+        let changed = 0;
+        for (const cb of boxes) {{
+            const hay = getElHintText(cb);
+            if (hints.some(h => hay.includes(h))) {{
+                if (Boolean(cb.checked) !== Boolean(wantChecked)) {{
+                    cb.click();
+                    cb.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                    changed++;
+                }}
+            }}
+        }}
+        return changed;
+    }}
+
+    function selectReactCombobox(labelHints, valueText) {{
+        if (!valueText) return false;
+        const needle = String(valueText).toLowerCase().trim();
+        const triggers = Array.from(document.querySelectorAll('[role="combobox"], button[aria-haspopup="listbox"], [data-testid*="select"]')).filter(isVisible);
+        for (const tr of triggers) {{
+            const hay = getElHintText(tr);
+            if (!labelHints.some(h => hay.includes(h))) continue;
+            tr.click();
+            const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li')).filter(isVisible);
+            const hit = opts.find(o => o.innerText.toLowerCase().includes(needle));
+            if (hit) {{
+                hit.click();
+                tr.style.outline = '2px solid #10b981';
+                return true;
+            }}
+        }}
+        return false;
     }}
 
     let filledCount = 0;
@@ -1242,18 +1371,40 @@ class DistroAutoFillBuilder:
         const artistEls = findInputsByHints(['artist/band', 'artist name', 'primary artist', 'band name', 'artistname']);
         if (artistEls.length && setReactValue(artistEls[0], DATA.artistName)) passFilled++;
 
-        // Album / Release Title
-        if (DATA.releaseMode === 'album' || DATA.platform === 'TuneCore') {{
-            const albumEls = findInputsByHints(['album title', 'release title', 'album name', 'ep title', 'albumtitle']);
-            if (albumEls.length && setReactValue(albumEls[0], DATA.releaseTitle)) passFilled++;
-        }}
+        // Release / Album / Single Title
+        const albumEls = findInputsByHints(['album title', 'release title', 'album name', 'ep title', 'single title', 'albumtitle']);
+        if (albumEls.length && setReactValue(albumEls[0], DATA.releaseTitle)) passFilled++;
 
-        // Record Label & Copyright Holder
+        // Record Label & Mandatory Copyright (C) / (P) Lines (TuneCore + DistroKid)
         if (DATA.recordLabel) {{
-            const labelEls = findInputsByHints(['record label', 'label name', 'custom label', 'recordlabel', 'p line', 'c line']);
+            const labelEls = findInputsByHints(['record label', 'label name', 'custom label', 'recordlabel']);
             for (const el of labelEls.slice(0, 2)) {{
                 if (setReactValue(el, DATA.recordLabel)) passFilled++;
             }}
+        }}
+        if (DATA.copyrightHolder) {{
+            const copyOwnerEls = findInputsByHints(['copyright holder', 'copyright owner', 'p line', 'c line', 'phonogram', 'rights holder', 'c_holder', 'p_holder']);
+            copyOwnerEls.forEach(el => {{ if (setReactValue(el, DATA.copyrightHolder)) passFilled++; }});
+        }}
+        if (DATA.copyrightYear) {{
+            const copyYearEls = findInputsByHints(['copyright year', 'p year', 'c year', 'copyrightyear']);
+            copyYearEls.forEach(el => {{ if (setReactValue(el, DATA.copyrightYear)) passFilled++; }});
+        }}
+
+        // Optional UPC / EAN (leave empty when blank for free store assignment!)
+        if (DATA.upc) {{
+            const upcEls = findInputsByHints(['upc', 'ean', 'barcode']);
+            if (upcEls.length && setReactValue(upcEls[0], DATA.upc)) passFilled++;
+        }}
+
+        // Previously Released? + Original Release Date
+        passFilled += clickRadioByPrompt(
+            ['previously released', 'released before'],
+            DATA.previouslyReleased ? ['yes'] : ['no']
+        );
+        if (DATA.previouslyReleased && DATA.originalReleaseDate) {{
+            const origDtEls = findInputsByHints(['original release', 'original date']);
+            if (origDtEls.length && setReactValue(origDtEls[0], DATA.originalReleaseDate)) passFilled++;
         }}
 
         // Release Date
@@ -1272,13 +1423,14 @@ class DistroAutoFillBuilder:
             if (apEls.length && setReactValue(apEls[0], DATA.appleUrl)) passFilled++;
         }}
 
-        // Genre & Language Selects
+        // Genre, Secondary Genre & Language (Native <select> + TuneCore React Combobox)
         const selectsNow = Array.from(document.querySelectorAll('select')).filter(isVisible);
         let genreFilled = 0;
+        let langFilled = false;
         for (const sel of selectsNow) {{
             const meta = `${{sel.id}} ${{sel.name}} ${{sel.getAttribute('aria-label') || ''}}`.toLowerCase();
             if (meta.includes('language') || meta.includes('lang')) {{
-                if (setSelectByTextOrValue(sel, DATA.language)) passFilled++;
+                if (setSelectByTextOrValue(sel, DATA.language)) {{ passFilled++; langFilled = true; }}
             }} else if (meta.includes('genre')) {{
                 if (genreFilled === 0 && DATA.primaryGenre && setSelectByTextOrValue(sel, DATA.primaryGenre)) {{
                     genreFilled++;
@@ -1289,34 +1441,64 @@ class DistroAutoFillBuilder:
                 }}
             }}
         }}
+        if (genreFilled === 0 && DATA.primaryGenre && selectReactCombobox(['primary genre', 'genre'], DATA.primaryGenre)) passFilled++;
+        if (DATA.secondaryGenre && selectReactCombobox(['secondary genre', 'subgenre'], DATA.secondaryGenre)) passFilled++;
+        if (!langFilled && DATA.language && selectReactCombobox(['language'], DATA.language)) passFilled++;
+
+        // Store Options Checkboxes (Stores / TikTok / YouTube Content ID)
+        if (DATA.storesOptions) {{
+            if (DATA.storesOptions.social_viral_pack !== undefined) {{
+                passFilled += setCheckboxByHints(['tiktok', 'snapchat', 'instagram', 'reels', 'social'], DATA.storesOptions.social_viral_pack);
+            }}
+            if (DATA.storesOptions.youtube_content_id !== undefined) {{
+                passFilled += setCheckboxByHints(['content id', 'youtube money', 'social video'], DATA.storesOptions.youtube_content_id);
+            }}
+        }}
 
         // Track Titles (1..N)
-        const trackTitleEls = findInputsByHints(['track title', 'song title', 'track 1', 'track name', 'title of song', 'songtitle']);
+        const trackTitleEls = findInputsByHints(['track title', 'song title', 'track name', 'title of song', 'songtitle'], ['title']);
         if (trackTitleEls.length) {{
             DATA.tracks.forEach((tr, idx) => {{
                 if (idx < trackTitleEls.length && setReactValue(trackTitleEls[idx], tr.title)) {{
                     passFilled++;
                 }}
             }});
-        }} else if (DATA.releaseMode === 'single') {{
-            const singleTitleEls = findInputsByHints(['title']);
-            if (singleTitleEls.length && setReactValue(singleTitleEls[0], DATA.tracks[0].title || DATA.releaseTitle)) {{
-                passFilled++;
-            }}
         }}
 
-        // TikTok / Apple Music Preview Clip Start Time (MM:SS)
-        const hookEls = findInputsByHints(['preview', 'clip start', 'tiktok', 'start time', 'previewstart']);
+        // Track-level Explicit & Instrumental radio controls
         DATA.tracks.forEach((tr, idx) => {{
-            if (tr.hookStart && idx < hookEls.length && setReactValue(hookEls[idx], tr.hookStart)) {{
-                passFilled++;
+            if (idx === 0) {{
+                passFilled += clickRadioByPrompt(['explicit'], tr.explicit ? ['yes'] : ['no']);
+                passFilled += clickRadioByPrompt(['instrumental', 'contain lyrics'], tr.instrumental ? ['instrumental'] : ['lyrics', 'no']);
             }}
         }});
 
-        // Songwriter Real Legal First / Middle / Last Name
+        // DistroKid Preview Clip Radio + Split MM / SS Dropdowns + Text Fallback
+        passFilled += clickRadioByPrompt(['good part', 'preview clip'], ['specify', 'let me choose', 'yes']);
+        const hookEls = findInputsByHints(['preview', 'clip start', 'tiktok', 'start time', 'previewstart']);
+        const minSelects = selectsNow.filter(s => (`${{s.id}} ${{s.name}} ${{getElHintText(s)}}`).includes('min'));
+        const secSelects = selectsNow.filter(s => (`${{s.id}} ${{s.name}} ${{getElHintText(s)}}`).includes('sec'));
+        DATA.tracks.forEach((tr, idx) => {{
+            if (idx < minSelects.length && setSelectByTextOrValue(minSelects[idx], tr.hookMin)) passFilled++;
+            if (idx < secSelects.length && setSelectByTextOrValue(secSelects[idx], tr.hookSec)) passFilled++;
+            if (tr.hookStart && idx < hookEls.length && setReactValue(hookEls[idx], tr.hookStart)) passFilled++;
+        }});
+
+        // Songwriter Role & Real Legal First / Middle / Last Name (all tracks)
+        passFilled += clickRadioByPrompt(['songwriter', 'wrote this song'], ['music & lyrics', 'music and lyrics', 'both']);
+        selectsNow.forEach(sel => {{
+            const meta = `${{sel.id}} ${{sel.name}} ${{getElHintText(sel)}}`;
+            if (meta.includes('role') || meta.includes('songwriter')) {{
+                if (setSelectByTextOrValue(sel, DATA.songwriterRole || 'Music & lyrics')) passFilled++;
+            }}
+        }});
         if (DATA.songwriterFirst) {{
             const firstEls = findInputsByHints(['first name', 'firstname', 'songwriter_first', 'legal first']);
             firstEls.forEach(el => {{ if (setReactValue(el, DATA.songwriterFirst)) passFilled++; }});
+        }}
+        if (DATA.songwriterMiddle) {{
+            const midEls = findInputsByHints(['middle name', 'middlename', 'songwriter_middle']);
+            midEls.forEach(el => {{ if (setReactValue(el, DATA.songwriterMiddle)) passFilled++; }});
         }}
         if (DATA.songwriterLast) {{
             const lastEls = findInputsByHints(['last name', 'lastname', 'surname', 'songwriter_last', 'legal last']);
@@ -1341,7 +1523,7 @@ class DistroAutoFillBuilder:
             }});
         }}
 
-        // Highlight File Upload Pickers (Cover Art 3000x3000 + Track WAVs)
+        // Highlight File Upload Pickers (Auto-Attach Armed via DistroWebEnginePage!)
         const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
         let audioIdx = 0;
         fileInputs.forEach((fIn) => {{
@@ -1356,12 +1538,12 @@ class DistroAutoFillBuilder:
                 badge.className = 'smg-distro-file-hint';
                 badge.style.cssText = 'margin-top:4px;padding:3px 8px;border-radius:5px;background:#0f172a;color:#38bdf8;font-size:11px;font-weight:700;display:inline-block;border:1px solid #0284c7;';
                 if (fMeta.includes('image') || fMeta.includes('art') || fMeta.includes('cover') || fMeta.includes('jpg')) {{
-                    badge.textContent = '⬅ Select Cover_Art_3000x3000.jpg (Folder copied!)';
+                    badge.textContent = '📎 Click Picker → Auto-Attaches Cover_Art_3000x3000.jpg!';
                 }} else {{
                     audioIdx++;
                     const trObj = DATA.tracks[Math.min(audioIdx - 1, DATA.tracks.length - 1)];
                     const numStr = String(audioIdx).padStart(2, '0');
-                    badge.textContent = `⬅ Select ${{numStr}} - ${{trObj ? trObj.title : 'Track'}}.wav (Hook @ ${{trObj ? trObj.hookStart : '00:42'}})`;
+                    badge.textContent = `📎 Click Picker → Auto-Attaches ${{numStr}} - ${{trObj ? trObj.title : 'Track'}}.wav (Hook @ ${{trObj ? trObj.hookStart : '00:42'}})`;
                 }}
                 container.appendChild(badge);
             }}
@@ -1371,24 +1553,37 @@ class DistroAutoFillBuilder:
     }}
 
     filledCount += populateFieldsPass();
+
+    // Deferred re-fill passes + short-lived DOM observer for multi-track AJAX expansion
     setTimeout(() => {{
-        const extra = populateFieldsPass();
+        const extra1 = populateFieldsPass();
         const banner = document.getElementById('smg-distro-autofill-toast');
-        if (banner && extra > 0) {{
-            banner.textContent = `✅ Auto-Filled ${{DATA.platform}} (${{DATA.trackCount}} Track${{DATA.trackCount > 1 ? 's' : ''}} + Hook Times) • Attach Cover & WAVs!`;
+        if (banner && extra1 > 0) {{
+            banner.textContent = `✅ Auto-Filled ${{DATA.platform}} (${{DATA.trackCount}} Track${{DATA.trackCount > 1 ? 's' : ''}} + Radios + Hook MM:SS) • Click Cover & WAV Pickers!`;
         }}
-    }}, 400);
+    }}, 450);
+    setTimeout(() => {{ populateFieldsPass(); }}, 1200);
+
+    // Detect multi-step stage name for TuneCore / DistroKid toast feedback
+    let stageHint = DATA.platform;
+    if (urlLower.includes('tunecore')) {{
+        if (urlLower.includes('/singles/new') || urlLower.includes('/albums/new')) stageHint = 'TuneCore Upload Step';
+        else if (urlLower.includes('/splits')) stageHint = 'TuneCore Royalty Splits';
+        else if (urlLower.includes('/discography')) stageHint = 'TuneCore Discography / Lyrics';
+    }} else if (urlLower.includes('distrokid.com/new')) {{
+        stageHint = 'DistroKid Release Form';
+    }}
 
     const oldToast = document.getElementById('smg-distro-autofill-toast');
     if (oldToast) oldToast.remove();
     const toast = document.createElement('div');
     toast.id = 'smg-distro-autofill-toast';
     toast.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;background:linear-gradient(90deg,#0284c7,#10b981);color:#fff;padding:10px 16px;border-radius:8px;font-family:Segoe UI,sans-serif;font-size:12px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
-    toast.textContent = `⚡ Auto-Filled ${{filledCount}} field(s) for ${{DATA.releaseTitle || 'Release'}} (${{DATA.trackCount}} Track${{DATA.trackCount > 1 ? 's' : ''}}) • Select highlighted Cover & WAV files!`;
+    toast.textContent = `⚡ [${{stageHint}}] Auto-Filled ${{filledCount}} field(s) for ${{DATA.releaseTitle || 'Release'}} (${{DATA.trackCount}} Track${{DATA.trackCount > 1 ? 's' : ''}}) • File Pickers Armed!`;
     document.body.appendChild(toast);
-    setTimeout(() => {{ if (toast.parentNode) toast.remove(); }}, 8000);
+    setTimeout(() => {{ if (toast.parentNode) toast.remove(); }}, 8500);
 
-    return {{ ok: true, platform: DATA.platform, filled: filledCount, trackCount: DATA.trackCount }};
+    return {{ ok: true, platform: DATA.platform, stage: stageHint, filled: filledCount, trackCount: DATA.trackCount }};
 }})();
 """
 
