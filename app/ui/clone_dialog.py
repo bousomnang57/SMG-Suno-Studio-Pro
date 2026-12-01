@@ -48,25 +48,64 @@ class CloneWorker(QThread):
         self.persona_key = persona_key
 
     def run(self):
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
+
         keys = config_manager.get_api_keys()
+        track_offset = config_manager.next_track_offset(1)
+
+        def _dedup_and_record_clone(title_val: str, style_val: str, lyrics_val: str) -> tuple[str, str, str]:
+            is_dup, _ = BatchMemoryVault.is_duplicate(title_val, lyrics_val)
+            if is_dup:
+                banned_t, _ = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=60, max_hooks=20)
+                mutated = AntiClicheEngine.mutate_single_song_locally(
+                    {
+                        "title": title_val,
+                        "lyrics": lyrics_val,
+                        "genre": self.genre,
+                        "bpm": f"{self.bpm} BPM",
+                        "key": "Am",
+                    },
+                    language=self.lang,
+                    banned_titles=banned_t,
+                    seed_offset=track_offset,
+                )
+                title_val = mutated["title"]
+                lyrics_val = f"[Title: {title_val}]\n[Style: {style_val}]\n\n{mutated['lyrics']}"
+            BatchMemoryVault.record_single_song(
+                title=title_val,
+                lyrics=lyrics_val,
+                genre=self.genre,
+                bpm=f"{self.bpm} BPM",
+                source_tab="Clone",
+            )
+            return title_val, style_val, lyrics_val
 
         # Handle 4-Flavor matrix mode
         if self.mode_key == "FOUR_FLAVORS":
             self.status_update.emit("Generating 4 distinct commercial arrangements...")
             flavors = CloneEngine.generate_4_flavors(self.ref_lyrics, self.lang)
+            for fdata in flavors.values():
+                ft, fs, fl = _dedup_and_record_clone(
+                    fdata.get("title", "Flavor Track"),
+                    fdata.get("style", ""),
+                    fdata.get("lyrics", ""),
+                )
+                fdata["title"] = ft
+                fdata["lyrics"] = fl
             pop = flavors.get("pop", {})
             self.finished_flavors.emit(flavors)
             self.finished_success.emit(pop.get("title", "4-Flavor Matrix"), pop.get("style", ""), pop.get("lyrics", ""))
             return
 
         if not keys:
-            self.status_update.emit("Generating demonstration semantic clone (No API Key detected)...")
+            self.status_update.emit("Generating unique semantic clone (No API Key detected)...")
             import time
-            time.sleep(1.0)
+            time.sleep(0.5)
             res = CloneEngine.generate_offline_clone(
                 self.ref_lyrics, self.mode_key, self.genre, self.lang, self.persona_key
             )
-            self.finished_success.emit(res["title"], res["style"], res["lyrics"])
+            t, s, l = _dedup_and_record_clone(res["title"], res["style"], res["lyrics"])
+            self.finished_success.emit(t, s, l)
             return
 
         self.status_update.emit("Extracting musical DNA & generating semantic clone with Gemini...")
@@ -77,7 +116,7 @@ class CloneWorker(QThread):
         try:
             from app.gemini_client import generate_with_gemini
 
-            model = config_manager.get("gemini_model", "gemini-3.5-flash")
+            model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
             raw = generate_with_gemini(
                 params["user_notes"],
                 model_name=model,
@@ -88,7 +127,8 @@ class CloneWorker(QThread):
                 res = CloneEngine.generate_offline_clone(
                     self.ref_lyrics, self.mode_key, self.genre, self.lang, self.persona_key
                 )
-                self.finished_success.emit(res["title"], res["style"], res["lyrics"])
+                t, s, l = _dedup_and_record_clone(res["title"], res["style"], res["lyrics"])
+                self.finished_success.emit(t, s, l)
                 return
 
             # Extract Title and Style
@@ -98,13 +138,15 @@ class CloneWorker(QThread):
             style_m = re.search(r'\[Style:\s*(.*?)\]', raw, re.IGNORECASE)
             style = style_m.group(1).strip() if style_m else f"{self.genre}, {self.bpm} BPM"
 
-            self.finished_success.emit(title, style, raw)
-        except Exception as e:
-            # Fallback smoothly to high-quality offline clone
+            t, s, l = _dedup_and_record_clone(title, style, raw)
+            self.finished_success.emit(t, s, l)
+        except Exception:
+            # Fallback smoothly to high-quality unique offline clone
             res = CloneEngine.generate_offline_clone(
                 self.ref_lyrics, self.mode_key, self.genre, self.lang, self.persona_key
             )
-            self.finished_success.emit(res["title"], res["style"], res["lyrics"])
+            t, s, l = _dedup_and_record_clone(res["title"], res["style"], res["lyrics"])
+            self.finished_success.emit(t, s, l)
 
 
 class SongDNAClonerView(QWidget):
@@ -941,7 +983,7 @@ class SongDNAClonerView(QWidget):
         if keys:
             try:
                 from app.gemini_client import generate_with_gemini
-                model = config_manager.get("gemini_model", "gemini-3.5-flash")
+                model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
                 prompt = (
                     f"Rewrite ONLY this single song lyric line so it has EXACTLY {target_syllables} syllables "
                     f"and keeps the same emotional meaning and language (do NOT copy words from reference).\n"

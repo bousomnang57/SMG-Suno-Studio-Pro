@@ -166,6 +166,22 @@ CONVOLVER_PRESETS: List[str] = [
 ]
 
 FL_EDITION_PROFILES: Dict[str, Dict[str, object]] = {
+    "Human Studio Vocal & Analog Master (-14 LUFS)": {
+        "target_preset": "All 25 Distributors Universal (-14.0 LUFS)",
+        "eq_gains": (0, 1, -2, -2, 1, 1, 2),
+        "linear_phase_eq": True,
+        "maximus_enabled": True,
+        "maximus_sat": 24,
+        "transient_attack": 10,
+        "transient_sustain": 5,
+        "deharsh": 78,
+        "debox": 80,
+        "width": 118,
+        "reverb": 9,
+        "convolver": "Vintage Console Tape",
+        "tape": 30,
+        "soft_clip": 20,
+    },
     "Suno v6 Pro De-Mud & Crystal Air (Recommended)": {
         "target_preset": "Suno Master (-13.0 LUFS)",
         "eq_gains": (0, 1, -2, -2, 1, 1, 2),
@@ -827,7 +843,19 @@ class AudioMasteringEngine:
         clipped_samples = int(np.count_nonzero(np.abs(signal) >= 0.998))
         clipping = (tp > -0.35) or (clipped_samples > 0)
 
-        # 5. Stereo width & phase smear
+        # 5. Narrowband metallic comb spikes (2.2k - 5.8kHz)
+        b_comb = (freqs >= 2200) & (freqs < 5800)
+        comb_score = 15
+        if np.count_nonzero(b_comb) > 16:
+            comb_mag = np.maximum(1e-9, fft_vals[b_comb])
+            med_lvl = float(np.median(comb_mag))
+            p98_lvl = float(np.percentile(comb_mag, 98))
+            peak_ratio_db = 20.0 * math.log10(max(1e-6, p98_lvl / max(1e-9, med_lvl)))
+            comb_score = int(min(100, max(10, (peak_ratio_db - 6.0) * 8.5)))
+
+        dr_db = AudioMasteringEngine.measure_dynamic_range(signal)
+
+        # 6. Stereo width & phase smear
         width_score = 100
         if signal.ndim == 2 and signal.shape[1] >= 2:
             left = signal[:, 0]
@@ -836,8 +864,12 @@ class AudioMasteringEngine:
             side_ratio = float(np.mean(diff) / max(1e-6, np.mean(np.abs(left) + np.abs(right))))
             width_score = int(min(100, max(15, side_ratio * 280)))
 
-        overall_artifact_idx = int((mud_score * 0.42) + (harsh_score * 0.38) + (air_missing_score * 0.12) + (12 if clipping else 0))
+        overall_artifact_idx = int(
+            (mud_score * 0.36) + (harsh_score * 0.32) + (comb_score * 0.14)
+            + (air_missing_score * 0.10) + (12 if clipping else 0)
+        )
         overall_artifact_idx = min(100, max(8, overall_artifact_idx))
+        human_voice_score = int(min(99, max(35, 100 - (overall_artifact_idx * 0.55) + (3 if dr_db >= 7.0 else -6))))
 
         issues = []
         if clipping:
@@ -853,12 +885,17 @@ class AudioMasteringEngine:
         if harsh_score >= 25:
             issues.append(
                 f"[*] High-Frequency Sibilance & Robotic Hiss 6k-10kHz (Index {harsh_score}/100) "
-                f"--> Smooth De-AI De-Harsh Filter & Multiband Mid control"
+                f"--> Dynamic Vocal De-Esser & De-Harsh Filter"
+            )
+        if comb_score >= 30:
+            issues.append(
+                f"[*] Metallic Comb / Vocal Whistling Resonances 2.2k-5.8kHz (Index {comb_score}/100) "
+                f"--> Adaptive Spectral Comb Suppressor & Tube Mic Warmth"
             )
         if air_missing_score >= 15:
             issues.append(
                 f"[*] Rolled-Off High Air >14kHz (Index {air_missing_score}/100) "
-                f"--> Apply 12kHz High-Shelf Air Boost (+2.0 dB) & Harmonic Exciter"
+                f"--> Apply Studio Air Reconstruction & 12kHz Shelf (+2.0 dB)"
             )
         if width_score < 45:
             issues.append(
@@ -870,7 +907,10 @@ class AudioMasteringEngine:
             "artifact_index": overall_artifact_idx,
             "mud_index": mud_score,
             "harsh_index": harsh_score,
+            "comb_metallic_index": comb_score,
             "air_missing_index": air_missing_score,
+            "human_voice_score": human_voice_score,
+            "dynamic_range_db": dr_db,
             "stereo_width": width_score,
             "clipped_samples": clipped_samples,
             "issues": issues,
@@ -1213,6 +1253,140 @@ class AudioMasteringEngine:
         return out[:, 0] if data.ndim == 1 else out
 
     @staticmethod
+    def apply_dynamic_deesser(data: np.ndarray, sr: int, amount_pct: float = 55.0) -> np.ndarray:
+        """
+        Dynamic envelope-following sibilance reducer (5.2kHz - 9.2kHz).
+        Attenuates harsh vocal 's/sh' spikes dynamically without dulling cymbals or overall air.
+        """
+        if len(data) == 0 or amount_pct <= 5.0:
+            return data
+
+        sib_band = AudioBiquadFilter("high_pass", 5200.0, float(sr), q=0.8).process(data)
+        sib_band = AudioBiquadFilter("low_pass", 9500.0, float(sr), q=0.8).process(sib_band)
+
+        hop = max(1, int(sr * 0.002))
+        n = len(data)
+        n_blk = max(1, (n + hop - 1) // hop)
+        pad_n = n_blk * hop - n
+
+        def _blk_rms(buf: np.ndarray) -> np.ndarray:
+            mono = np.mean(buf ** 2, axis=1) if buf.ndim == 2 else (buf ** 2)
+            if pad_n > 0:
+                mono = np.concatenate([mono, np.zeros(pad_n, dtype=mono.dtype)])
+            return np.sqrt(np.mean(mono.reshape(n_blk, hop), axis=1) + 1e-12)
+
+        sib_env = AudioMasteringEngine._smooth_envelope(_blk_rms(sib_band), hop / float(sr), attack_ms=3.0, release_ms=42.0)
+        full_env = AudioMasteringEngine._smooth_envelope(_blk_rms(data), hop / float(sr), attack_ms=12.0, release_ms=95.0)
+
+        ratio = sib_env / np.maximum(1e-5, full_env * 0.42)
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        excess = np.maximum(0.0, ratio - 1.0)
+        cut_frac = np.clip(excess * amt * 0.58, 0.0, 0.62)
+
+        blk_idx = np.linspace(0.0, n_blk - 1.0, n)
+        cut_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), cut_frac).astype(np.float32)
+        if data.ndim == 2:
+            return (data - sib_band * cut_samp[:, None]).astype(np.float32)
+        return (data - sib_band * cut_samp).astype(np.float32)
+
+    @staticmethod
+    def apply_adaptive_comb_suppressor(data: np.ndarray, sr: int, amount_pct: float = 65.0) -> np.ndarray:
+        """
+        Detects up to 2 narrow metallic comb/whistling spikes between 2.2kHz and 5.8kHz
+        via spectral peak-to-median analysis and tames them with surgical high-Q notches.
+        """
+        if len(data) < 2048 or amount_pct <= 5.0:
+            return data
+
+        mono = np.mean(data, axis=1) if data.ndim == 2 else data
+        chunk = mono[:min(len(mono), sr * 20)]
+        fft_mag = np.abs(np.fft.rfft(chunk))
+        freqs = np.fft.rfftfreq(len(chunk), 1.0 / sr)
+        mask = (freqs >= 2200.0) & (freqs <= 5800.0)
+        if np.count_nonzero(mask) < 24:
+            return data
+
+        sub_f = freqs[mask]
+        sub_m = fft_mag[mask]
+        med = float(np.median(sub_m)) + 1e-9
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+
+        out = data
+        chosen: List[float] = []
+        order = np.argsort(sub_m)[::-1]
+        for idx in order:
+            f0 = float(sub_f[idx])
+            if any(abs(f0 - prev) < 650.0 for prev in chosen):
+                continue
+            ratio_db = 20.0 * math.log10(max(1.0, float(sub_m[idx]) / med))
+            if ratio_db < 5.5:
+                break
+            cut_db = -min(3.4, max(0.8, (ratio_db - 4.5) * 0.42)) * amt
+            out = AudioBiquadFilter("peaking", f0, float(sr), q=5.2, gain_db=cut_db).process(out)
+            chosen.append(f0)
+            if len(chosen) >= 2:
+                break
+        return out
+
+    @staticmethod
+    def apply_studio_air_reconstruction(data: np.ndarray, sr: int, exciter_pct: float = 35.0) -> np.ndarray:
+        """
+        Synthesizes smooth upper-octave air harmonics (12.5kHz - 19kHz) from natural
+        upper-mid program energy to restore condenser-mic openness above typical AI roll-off.
+        """
+        if len(data) == 0 or exciter_pct <= 5.0 or sr < 36000:
+            return data
+
+        src_band = AudioBiquadFilter("high_pass", 6200.0, float(sr), q=0.707).process(data)
+        src_band = AudioBiquadFilter("low_pass", 11200.0, float(sr), q=0.707).process(src_band)
+        # Mild asymmetrical harmonic generation creates clean 2nd & 3rd upper-octave overtones
+        harm = (0.65 * np.tanh(src_band * 2.4)) + (0.35 * ((src_band ** 2) - np.mean(src_band ** 2, axis=0)))
+        air = AudioBiquadFilter("high_pass", 12500.0, float(sr), q=0.707).process(harm.astype(np.float32))
+        blend = (max(0.0, min(100.0, float(exciter_pct))) / 100.0) * 0.22
+        return np.clip(data + air * blend, -1.5, 1.5).astype(np.float32)
+
+    @staticmethod
+    def apply_human_vocal_booth_chain(
+        mid: np.ndarray,
+        sr: int,
+        warmth_pct: float = 65.0,
+        demetal_pct: float = 75.0,
+        tube_pct: float = 40.0,
+    ) -> np.ndarray:
+        """
+        Shapes the center Mid vocal stem with chest warmth, de-harsh smoothing, asymmetrical
+        tube-mic odd/even harmonics, and ultra-short console booth early reflections.
+        """
+        out = mid.astype(np.float32)
+        if warmth_pct > 5.0:
+            chest_g = 2.1 * (float(warmth_pct) / 100.0)
+            out = AudioBiquadFilter("peaking", 185.0, float(sr), q=1.35, gain_db=chest_g).process(out)
+            out = AudioBiquadFilter("peaking", 660.0, float(sr), q=1.5, gain_db=chest_g * 0.45).process(out)
+
+        if demetal_pct > 5.0:
+            cf = float(demetal_pct) / 100.0
+            out = AudioBiquadFilter("peaking", 3850.0, float(sr), q=3.8, gain_db=-1.5 * cf).process(out)
+            out = AudioBiquadFilter("peaking", 6450.0, float(sr), q=3.5, gain_db=-1.9 * cf).process(out)
+
+        if tube_pct > 5.0:
+            sat_amt = (float(tube_pct) / 100.0) * 0.14
+            m64 = out.astype(np.float64)
+            even_h = (m64 ** 2) - np.mean(m64 ** 2)
+            odd_h = np.tanh(m64 * 1.65) - m64
+            out = np.clip(m64 + sat_amt * (0.65 * even_h + 0.35 * odd_h), -1.5, 1.5).astype(np.float32)
+
+        # Short 7ms + 13ms studio vocal-booth early reflections for natural mic proximity
+        if warmth_pct > 25.0 and len(out) > int(sr * 0.02):
+            d1, d2 = int(sr * 0.007), int(sr * 0.013)
+            er = np.zeros_like(out)
+            er[d1:] += out[:-d1] * 0.045
+            er[d2:] += out[:-d2] * 0.028
+            er = AudioBiquadFilter("low_pass", 3600.0, float(sr), q=0.707).process(er)
+            er_scale = min(1.0, float(warmth_pct) / 100.0)
+            out = (out + er * er_scale).astype(np.float32)
+        return out
+
+    @staticmethod
     def apply_lookahead_limiter(
         data: np.ndarray,
         sr: int,
@@ -1429,26 +1603,23 @@ class AudioMasteringEngine:
             else:
                 data = _run_eq_chain(data)
 
-        # Stage 3: Surgical De-AI Resonance Suppressor (with Dynamic Resonance Scaling) & Harmonic Exciter
+        # Stage 3: Surgical De-AI Dynamic De-Esser, Adaptive Comb Suppressor & Air Reconstruction
         if de_ai_filter and not bypass_deai:
-            update_progress(45, "Stage 3/7: Running Suno De-AI dynamic suppressor & harmonic air exciter...")
+            update_progress(45, "Stage 3/7: Dynamic vocal de-esser, comb suppressor & condenser air synthesis...")
             dyn_scale = 1.0
             if dynamic_eq:
                 crest = AudioMasteringEngine.measure_dynamic_range(data)
                 dyn_scale = max(0.7, min(1.25, 1.15 - (crest - 10.0) * 0.03))
-            for freq, q_val, base_db, amt in [
-                (7500.0, 2.6, -3.2 * dyn_scale, de_harsh_amount),
-                (350.0, 2.8, -2.8 * dyn_scale, de_box_amount),
-                (5800.0, 3.2, -2.5 * dyn_scale, de_esser_amount),
-            ]:
-                if amt > 5.0:
-                    cut_db = base_db * (float(amt) / 100.0)
-                    data = AudioBiquadFilter("peaking", freq, float(sr), q=q_val, gain_db=cut_db).process(
-                        data, linear_phase=linear_phase_eq
-                    )
+            if de_box_amount > 5.0:
+                data = AudioBiquadFilter("peaking", 350.0, float(sr), q=2.8, gain_db=-2.6 * dyn_scale * (float(de_box_amount) / 100.0)).process(
+                    data, linear_phase=linear_phase_eq
+                )
+            if de_esser_amount > 5.0:
+                data = AudioMasteringEngine.apply_dynamic_deesser(data, sr, amount_pct=float(de_esser_amount) * dyn_scale)
+            if de_harsh_amount > 5.0:
+                data = AudioMasteringEngine.apply_adaptive_comb_suppressor(data, sr, amount_pct=float(de_harsh_amount) * dyn_scale)
             if harmonic_exciter > 5.0:
-                air_band = AudioBiquadFilter("high_pass", 9500.0, float(sr), q=0.707).process(data)
-                data = data + np.tanh(air_band * 2.5) * (float(harmonic_exciter) / 100.0) * 0.18
+                data = AudioMasteringEngine.apply_studio_air_reconstruction(data, sr, exciter_pct=float(harmonic_exciter))
 
         # Stage 4: FL Studio Maximus 3-Band Crossover Compressor + Saturation
         maximus_gr = {"low_gr": 0.0, "mid_gr": 0.0, "high_gr": 0.0}
@@ -1484,21 +1655,9 @@ class AudioMasteringEngine:
                 mid = (data[:, 0] + data[:, 1]) * 0.70710678
                 side = (data[:, 0] - data[:, 1]) * 0.70710678
 
-                if human_voice_warmth > 5.0:
-                    chest_g = 2.0 * (float(human_voice_warmth) / 100.0)
-                    mid = AudioBiquadFilter("peaking", 185.0, float(sr), q=1.4, gain_db=chest_g).process(mid)
-                    mid = AudioBiquadFilter("peaking", 680.0, float(sr), q=1.5, gain_db=chest_g * 0.45).process(mid)
-
-                if human_voice_de_metallic > 5.0:
-                    cf = float(human_voice_de_metallic) / 100.0
-                    mid = AudioBiquadFilter("peaking", 3850.0, float(sr), q=3.8, gain_db=-1.6 * cf).process(mid)
-                    mid = AudioBiquadFilter("peaking", 6450.0, float(sr), q=3.5, gain_db=-2.2 * cf).process(mid)
-
-                if tube_mic_saturation > 5.0:
-                    sat_amt = (float(tube_mic_saturation) / 100.0) * 0.14
-                    mid_64 = mid.astype(np.float64)
-                    even_harm = sat_amt * (mid_64 ** 2 - np.mean(mid_64 ** 2))
-                    mid = np.clip(mid_64 + even_harm, -1.5, 1.5).astype(np.float32)
+                mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
+                    mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
+                )
 
                 if "Vocal Boost" in vocal_focus_mode:
                     mid = AudioBiquadFilter("peaking", 2200.0, float(sr), q=0.9, gain_db=2.5).process(mid)
@@ -1612,6 +1771,9 @@ class AudioMasteringEngine:
         phase_corr = AudioMasteringEngine.measure_phase_correlation(data)
         head_s, tail_s = AudioMasteringEngine.detect_silence(data, sr)
         dc_offset = float(abs(np.mean(data))) if len(data) > 0 else 0.0
+        scan_res = AudioMasteringEngine.scan_suno_artifacts(data, sr)
+        dr_db = float(scan_res.get("dynamic_range_db", 8.0))
+        human_score = int(scan_res.get("human_voice_score", 85))
 
         tp_ok = tp <= (spec["tp"] + 0.15)
         lufs_ok = abs(lufs - spec["lufs"]) <= 2.5
@@ -1619,10 +1781,14 @@ class AudioMasteringEngine:
         silence_ok = (head_s <= 0.6) and (tail_s <= 1.8)
         dc_ok = dc_offset < 0.01
         sr_ok = sr in (44100, 48000, 88200, 96000)
+        dr_ok = dr_db >= 6.5
+        human_ok = human_score >= 70
 
         checks = [
             {"name": f"True-Peak Headroom (<= {spec['tp']:.1f} dBTP)", "passed": tp_ok, "value": f"{tp:.2f} dBTP"},
             {"name": f"Integrated Loudness (~{spec['lufs']:.1f} LUFS)", "passed": lufs_ok, "value": f"{lufs:.1f} LUFS"},
+            {"name": "Natural Dynamic Range (DR >= 6.5 dB)", "passed": dr_ok, "value": f"{dr_db:.1f} dB DR"},
+            {"name": "Human Vocal Naturalness & Low Metallic Artifacts", "passed": human_ok, "value": f"{human_score}% Natural"},
             {"name": "Stereo Phase Mono-Compatibility (>= +0.15)", "passed": phase_ok, "value": f"{phase_corr:+.2f}"},
             {"name": "Head & Tail Dead-Air Trim (< 0.6s / 1.8s)", "passed": silence_ok, "value": f"{head_s:.2f}s / {tail_s:.2f}s"},
             {"name": "Zero DC Offset & Click Hygiene (< 0.01)", "passed": dc_ok, "value": f"{dc_offset:.5f}"},
@@ -1634,10 +1800,12 @@ class AudioMasteringEngine:
         return {
             "distributor": distributor,
             "spec": spec,
-            "qc_passed": (passed_count >= 5 and tp_ok and phase_ok),
+            "qc_passed": (passed_count >= 6 and tp_ok and phase_ok),
             "qc_score": qc_score,
             "lufs": lufs,
             "true_peak": tp,
+            "dynamic_range_db": dr_db,
+            "human_voice_score": human_score,
             "phase_corr": phase_corr,
             "head_silence": head_s,
             "tail_silence": tail_s,
@@ -1711,6 +1879,8 @@ class AudioMasteringEngine:
             w.writerow(["Genre", meta.get("genre", "Pop / Electronic")])
             w.writerow(["Integrated Loudness (LUFS)", f"{res_main['final_lufs']:.2f} LUFS"])
             w.writerow(["True Peak Ceiling (dBTP)", f"{res_main['final_tp']:.2f} dBTP"])
+            w.writerow(["Dynamic Range (DR)", f"{qc.get('dynamic_range_db', res_main.get('final_dr', 8.0)):.1f} dB"])
+            w.writerow(["Human Vocal Naturalness", f"{qc.get('human_voice_score', 90)}%"])
             w.writerow(["Stereo Phase Correlation", f"{qc['phase_corr']:+.2f}"])
             w.writerow(["Required Cover Art Spec", spec["art_px"]])
 
@@ -1816,7 +1986,7 @@ class AudioMasteringEngine:
         try:
             import imageio_ffmpeg as iff
             exe = iff.get_ffmpeg_exe()
-            cmd = [exe, "-y", "-i", str(tmp_wav), "-b:a", f"{bitrate_kbps}k", "-ar", str(sr), str(path)]
+            cmd = [exe, "-y", "-i", str(tmp_wav), "-map_metadata", "-1", "-b:a", f"{bitrate_kbps}k", "-ar", str(sr), str(path)]
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         except Exception:
             # Fallback if ffmpeg unavailable: copy WAV bytes so file creation succeeds

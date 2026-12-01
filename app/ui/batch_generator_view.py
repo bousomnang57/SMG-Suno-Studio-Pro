@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from PyQt6.QtGui import QFont, QColor, QAction
-from app.config import CONFIG_DIR
+from app.config import CONFIG_DIR, config_manager
 from app.gemini_client import BatchGenerateWorker, DeepenLyricWorker
 from app.ui.styles import get_theme
 from app.ui.batch_song_dialog import StudioSongInspectorDialog
@@ -2624,9 +2624,15 @@ class BatchGeneratorView(QWidget):
 
     def _on_mutate_card(self, song_data: dict):
         """Mutate a single song in-place using the Anti-Cliché Engine."""
-        from app.anti_cliche_engine import AntiClicheEngine
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
         lang = song_data.get("language", self.current_lang)
-        mutated = AntiClicheEngine.mutate_single_song_locally(song_data, lang)
+        seed_off = config_manager.next_track_offset(1)
+        mutated = AntiClicheEngine.mutate_single_song_locally(
+            song_data,
+            lang,
+            banned_titles=list(self.session_memory_titles),
+            seed_offset=seed_off,
+        )
 
         target_id = song_data.get("id")
         for idx, s in enumerate(self.all_songs):
@@ -2642,7 +2648,10 @@ class BatchGeneratorView(QWidget):
         if self.selected_song and self.selected_song.get("id") == target_id:
             self._on_card_selected(mutated, open_dialog=False)
 
-        self.session_memory_titles.add(mutated.get("title", ""))
+        if mutated.get("title"):
+            self.session_memory_titles.add(mutated["title"])
+            BatchMemoryVault.record_songs([mutated], source_tab="Batch")
+        self._autosave_batch_session()
         self._update_memory_ui()
         self._update_novelty_metrics()
 
@@ -2749,7 +2758,9 @@ class BatchGeneratorView(QWidget):
             self.lbl_insp_style_chars.setText(f"{len(self.selected_song.get('style_prompt', ''))} / {self.current_style_limit} chars")
 
     def _load_initial_demo(self):
+        from app.anti_cliche_engine import BatchMemoryVault
         depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else ""
+        start_offset = config_manager.next_track_offset(self.current_count)
         worker = BatchGenerateWorker(
             theme="sad song",
             language=self.current_lang,
@@ -2758,6 +2769,7 @@ class BatchGeneratorView(QWidget):
             diversity_mode=self.current_diversity,
             depth_mode=depth_mode,
             anti_duplication=self.anti_duplication,
+            offset=start_offset,
             existing_titles=list(self.session_memory_titles),
             vocal_persona=getattr(self, "current_persona", ""),
             album_arc=getattr(self, "album_arc_enabled", False),
@@ -2768,12 +2780,16 @@ class BatchGeneratorView(QWidget):
             self.current_lang,
             self.current_count,
             self.current_diversity,
+            offset=start_offset,
             existing_titles=list(self.session_memory_titles),
             depth_mode=depth_mode,
             vocal_persona=getattr(self, "current_persona", ""),
             album_arc=getattr(self, "album_arc_enabled", False)
         )
+        BatchMemoryVault.record_songs(demo_songs, source_tab="Batch")
+        self.session_memory_titles.update(s.get("title", "") for s in demo_songs if s.get("title"))
         self._populate_grid(demo_songs)
+        self._update_memory_ui()
 
     # ── Studio Tracklist Table Helpers ──
     def _configure_table_columns(self):
@@ -3653,13 +3669,16 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
             if not isinstance(songs, list) or len(songs) == 0:
                 return False
             saved_lang = data.get("language", "")
-            has_favorites = any(s.get("is_favorite", False) for s in songs)
-            if saved_lang != self.current_lang and not has_favorites:
-                return False
+            if saved_lang and saved_lang != self.current_lang and saved_lang in getattr(self, "lang_buttons", {}):
+                self._set_language(saved_lang)
             saved_theme = data.get("theme", "")
             if saved_theme and hasattr(self, "txt_theme"):
                 self.txt_theme.setPlainText(saved_theme)
+            from app.anti_cliche_engine import BatchMemoryVault
+            BatchMemoryVault.record_songs(songs, source_tab="Batch")
+            self.session_memory_titles.update(s.get("title", "") for s in songs if s.get("title"))
             self._populate_grid(songs)
+            self._update_memory_ui()
             if hasattr(self, "lbl_autosave_status"):
                 self.lbl_autosave_status.setText(f"🕒 Restored last session ({len(songs)} tracks)")
             return True
@@ -3968,6 +3987,7 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
 
         depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else "Deep Emotional Catharsis"
         story_seed = self.txt_story_seed.toPlainText().strip() if hasattr(self, "txt_story_seed") else ""
+        start_offset = config_manager.next_track_offset(self.current_count)
 
         self.worker = BatchGenerateWorker(
             theme=theme,
@@ -3979,7 +3999,7 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
             anti_duplication=self.anti_duplication,
             depth_mode=depth_mode,
             story_seed=story_seed,
-            offset=0,
+            offset=start_offset,
             existing_titles=list(self.session_memory_titles),
             vocal_persona=getattr(self, "current_persona", ""),
             album_arc=getattr(self, "album_arc_enabled", False),
@@ -4004,7 +4024,7 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
         story_seed = self.txt_story_seed.toPlainText().strip() if hasattr(self, "txt_story_seed") else ""
 
         append_count = min(10, self.current_count) if self.current_count > 0 else 10
-        offset_idx = len(self.all_songs)
+        offset_idx = config_manager.next_track_offset(append_count)
         existing_titles = [s.get("title", "") for s in self.all_songs if s.get("title")]
 
         self.worker = BatchGenerateWorker(
@@ -4038,7 +4058,9 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
         self.progress_bar.setValue(100)
         self.progress_bar.setVisible(False)
         self._set_busy(False)
+        self.session_memory_titles.update(s.get("title", "") for s in songs if s.get("title"))
         self._populate_grid(songs)
+        self._update_memory_ui()
 
     def _on_append_finished(self, new_songs: list):
         self.progress_bar.setValue(100)
@@ -4049,8 +4071,10 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
         for i, s in enumerate(new_songs):
             s["id"] = start_id + i
 
+        self.session_memory_titles.update(s.get("title", "") for s in new_songs if s.get("title"))
         combined = self.all_songs + new_songs
         self._populate_grid(combined)
+        self._update_memory_ui()
 
     def _on_worker_error(self, err_msg: str):
         self.progress_bar.setVisible(False)

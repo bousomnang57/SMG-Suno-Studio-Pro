@@ -179,7 +179,7 @@ class MultiKeyDialog(QDialog):
         self.lbl_counter.setText("⏳ Verifying with Google API (timeout 10s)...")
         self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #38bdf8; background: transparent;")
 
-        model = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         self.test_worker = ConnectionTestWorker(key=text, model=model, parent=self)
         self.test_worker.status_update.connect(lambda msg: self.lbl_counter.setText(f"⏳ {msg}"))
         self.test_worker.finished_success.connect(self._on_pool_test_success)

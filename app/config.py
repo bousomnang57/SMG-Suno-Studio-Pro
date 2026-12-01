@@ -41,11 +41,14 @@ APP_VERSION = "2.4.0"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/bousomnang57/SMG-Suno-Studio-Pro/main/version.json"
 
-# Canonical Hybrid Engine Catalog (Gemini AI + Built-in Local Algorithmic Code Engine)
+# Canonical Hybrid Engine Catalog (Live Verified Gemini API Models + Built-in Local Code Engine)
 GEMINI_MODELS = [
     "gemini-flash-lite-latest",
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-pro-latest",
     "local-code-engine",
 ]
 
@@ -82,8 +85,20 @@ DEFAULT_CONFIG = {
     "suno_account_handle": "",
     "suno_credits_remaining": 2500,
     "suno_create_url": "https://suno.com/create",
+    "suno_more_options": {
+        "preset": "Human Hit Radio (Recommended)",
+        "exclude": "auto-tune, robotic vocals, metallic fizz, harsh sibilance, lo-fi mud, over-compressed, heavy reverb wash, repetitive loop",
+        "vocal_gender": "Auto",
+        "duration": "3:00",
+        "max_mode": "On",
+        "weirdness": 30,
+        "style_influence": 75,
+        "variety": "Normal",
+        "personalize": "Off",
+    },
     "last_lyrics": "",
     "last_title": "Untitled Song",
+    "global_track_offset": 0,
     "history": []
 }
 
@@ -140,8 +155,8 @@ class ConfigManager:
         current_m = self.config.get("gemini_model", "")
         legacy_deprecated = [
             "gemini-1.0-pro", "gemini-1.5-pro", "gemini-1.5-flash",
-            "gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-pro",
-            "gemini-3.8-flash", "gemini-3.1-pro-preview"
+            "gemini-2.0-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
         ]
         if not current_m or current_m in legacy_deprecated or current_m not in GEMINI_MODELS:
             self.config["gemini_model"] = "gemini-flash-lite-latest"
@@ -246,11 +261,39 @@ class ConfigManager:
             return f"✓ Key ត្រឹមត្រូវ - {count} គ្រាប់"
         return "🟡 Demo Mode (Add Key for Unlimited Live Generation)"
 
+    def next_track_offset(self, step: int = 1) -> int:
+        """Atomically returns the current cross-session track offset and advances it on disk."""
+        with self._lock:
+            cur = int(self.config.get("global_track_offset", 0) or 0)
+            self.config["global_track_offset"] = cur + max(1, int(step))
+            self.save()
+            return cur
+
     def add_history(self, item: dict):
+        """Inserts a song into history while deduplicating normalized titles and lyric fingerprints."""
+        import hashlib
         history = self.config.get("history", [])
-        history.insert(0, item)
-        # Keep latest 30 items
-        self.config["history"] = history[:30]
+        title_norm = re.sub(r"\s*\([^)]*\)", "", str(item.get("title", ""))).strip().lower()
+        lyrics_clean = re.sub(r"\[[^\]]*\]|\s+", " ", str(item.get("lyrics", ""))).strip().lower()
+        lyric_hash = hashlib.sha256(lyrics_clean.encode("utf-8", errors="ignore")).hexdigest() if lyrics_clean else ""
+
+        filtered = []
+        for h in history:
+            if not isinstance(h, dict):
+                continue
+            ht_norm = re.sub(r"\s*\([^)]*\)", "", str(h.get("title", ""))).strip().lower()
+            hl_clean = re.sub(r"\[[^\]]*\]|\s+", " ", str(h.get("lyrics", ""))).strip().lower()
+            hl_hash = hashlib.sha256(hl_clean.encode("utf-8", errors="ignore")).hexdigest() if hl_clean else ""
+            if (title_norm and ht_norm == title_norm) or (lyric_hash and hl_hash == lyric_hash):
+                continue
+            filtered.append(h)
+
+        if lyric_hash:
+            item = dict(item)
+            item["lyric_hash"] = lyric_hash[:16]
+        filtered.insert(0, item)
+        # Keep latest 50 unique items
+        self.config["history"] = filtered[:50]
         self.save()
 
     def get_history(self):

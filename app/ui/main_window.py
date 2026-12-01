@@ -673,7 +673,7 @@ class MainWindow(QMainWindow):
         self.header_model_combo.setFixedHeight(28)
         self.header_model_combo.setFixedWidth(134)
         self.header_model_combo.addItems(GEMINI_MODELS)
-        current_model = config_manager.get("gemini_model", "gemini-3.5-flash")
+        current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.header_model_combo.findText(current_model)
         if idx >= 0:
             self.header_model_combo.setCurrentIndex(idx)
@@ -1283,6 +1283,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_mode_distro"):
             self.btn_mode_distro.setChecked(index == 7)
         self.stack.setCurrentIndex(index)
+        if index == 2 and hasattr(self, "batch_view") and hasattr(self.batch_view, "_update_memory_ui"):
+            self.batch_view._update_memory_ui()
 
         mode_titles = ["🗺️ WIZARD", "🎨 VISUAL", "⚡ BATCH", "✍️ EDITOR", "🧬 CLONE", "🌐 SUNO", "🎛️ MASTER", "🚀 DISTRO"]
         ribbon_infos = [
@@ -1667,11 +1669,15 @@ class MainWindow(QMainWindow):
     def _start_generation_from_visual(self, params: dict):
         # Switch to editor to see the generated lyrics
         self._set_studio_mode(3)
-        self._start_generation(params)
+        p = dict(params or {})
+        p.setdefault("source_tab", "Visual")
+        self._start_generation(p)
 
     def _load_demo_from_visual(self, params: dict):
         self._set_studio_mode(3)
-        self._load_demo(params)
+        p = dict(params or {})
+        p.setdefault("source_tab", "Visual")
+        self._load_demo(p)
 
     def _on_skeleton_loaded(self, skeleton_text: str):
         self.editor_panel.set_lyrics(skeleton_text)
@@ -1687,19 +1693,25 @@ class MainWindow(QMainWindow):
         if self.current_worker and self.current_worker.isRunning():
             self.current_worker.wait(1000)
 
+        p = dict(params or {})
+        if "source_tab" not in p:
+            idx = self.stack.currentIndex() if hasattr(self, "stack") else 3
+            p["source_tab"] = "Wizard" if idx == 0 else ("Visual" if idx == 1 else "Editor")
+        self._last_gen_source_tab = p["source_tab"]
+
         # Sync any style_prompt / bpm provided by Wizard or Visual Studio into studio state
-        if params.get("style_prompt") or params.get("bpm"):
+        if p.get("style_prompt") or p.get("bpm"):
             self._sync_style_and_production_state(
-                style_prompt=params.get("style_prompt", ""),
-                bpm=params.get("bpm"),
-                key=params.get("key", ""),
-                genre=params.get("genre", ""),
+                style_prompt=p.get("style_prompt", ""),
+                bpm=p.get("bpm"),
+                key=p.get("key", ""),
+                genre=p.get("genre", ""),
             )
 
         self.generator_panel.set_loading(True)
-        self.status_bar.showMessage(f"Composing {params.get('genre')} lyrics with Gemini...")
+        self.status_bar.showMessage(f"Composing {p.get('genre')} lyrics with Gemini...")
 
-        self.current_worker = GenerateLyricWorker(params)
+        self.current_worker = GenerateLyricWorker(p)
         self.current_worker.finished.connect(self._on_generation_finished)
         self.current_worker.error.connect(self._on_worker_error)
         self.current_worker.status_update.connect(lambda msg: self.status_bar.showMessage(msg))
@@ -1724,14 +1736,34 @@ class MainWindow(QMainWindow):
         self.wizard_view.set_generated_lyrics(title, lyrics)
         self.status_bar.showMessage(f"Lyrics successfully generated: '{title}'", 5000)
 
-        # Save to history
+        # Persist active session + deduplicated history + Global Song Vault across all tabs
         params = self.generator_panel.get_generation_parameters()
+        src_tab = getattr(self, "_last_gen_source_tab", "Studio")
+        config_manager.set("last_title", title)
+        config_manager.set("last_lyrics", lyrics)
+        try:
+            from app.anti_cliche_engine import BatchMemoryVault
+            BatchMemoryVault.record_single_song(
+                title=title,
+                lyrics=lyrics,
+                genre=params.get("genre", "Pop"),
+                bpm=str(params.get("bpm", "")),
+                source_tab=src_tab,
+            )
+            if hasattr(self, "batch_view"):
+                if title:
+                    self.batch_view.session_memory_titles.add(title)
+                self.batch_view._update_memory_ui()
+        except Exception:
+            pass
+
         history_entry = {
             "title": title,
             "lyrics": lyrics,
             "genre": params.get("genre", "Pop"),
             "region": params.get("region", "Global"),
-            "language": params.get("language", "English")
+            "language": params.get("language", "English"),
+            "source_tab": src_tab,
         }
         config_manager.add_history(history_entry)
 
@@ -2403,7 +2435,7 @@ class MainWindow(QMainWindow):
 
     def _update_status_bar(self):
         key_count = config_manager.get_key_count()
-        model = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         lic_info = license_manager.get_license_info()
         lic_badge = "💎 PRO" if lic_info["is_active"] else "🟡 DEMO"
         if key_count > 0 and model != "local-code-engine":
@@ -2418,6 +2450,11 @@ class MainWindow(QMainWindow):
         last_title = config_manager.get("last_title", "")
         last_bpm = config_manager.get("last_bpm", None)
         last_style = config_manager.get("last_style_prompt", "")
+        if not last_lyrics or last_title == "Test Downloaded Song":
+            hist = config_manager.get_history()
+            if hist and isinstance(hist[0], dict) and hist[0].get("lyrics"):
+                last_title = hist[0].get("title", "Untitled Song")
+                last_lyrics = hist[0].get("lyrics", "")
         if not last_lyrics or last_title == "Test Downloaded Song":
             last_title = "Midnight Neon Lights"
             last_lyrics = """[Intro: 120 BPM, Global Radio Pop, Analog Synth & Electric Guitar]

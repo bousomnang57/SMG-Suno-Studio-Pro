@@ -345,14 +345,14 @@ def call_gemini_generate(client, model_name: str, prompt: str, temperature: floa
     """
     Executes content generation configured for Google Gemini models.
     Supports thinking budget for Pro models and provides automatic graceful fallback
-    cascade (selected model -> gemini-3.8-flash -> gemini-3.5-flash -> gemini-3.5-flash-lite) if quota or model limits occur.
-    Disables automatic function calling to ensure zero-latency pure generation without warnings.
+    cascade (selected model -> gemini-flash-lite-latest -> gemini-flash-latest -> gemini-2.5-flash -> gemini-3.1-flash-lite)
+    if quota or model limits occur. Disables automatic function calling for zero-latency pure generation.
     """
     from google.genai import types
 
-    # Ordered candidate fallback chain
+    # Ordered candidate fallback chain (live verified API models)
     candidates = [model_name]
-    for alt in ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash"]:
+    for alt in ["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash", "gemini-3.1-flash-lite"]:
         if alt not in candidates:
             candidates.append(alt)
 
@@ -406,7 +406,7 @@ def generate_with_gemini(prompt: str, model_name: str = None, on_retry=None, tem
         raise ValueError("No Gemini API Key configured.")
 
     if not model_name:
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
     # Start with next round-robin key, then try remaining keys in pool
     start_key = config_manager.get_next_api_key()
@@ -452,10 +452,10 @@ class ConnectionTestWorker(QThread):
     finished_success = pyqtSignal(str, str, float, int)  # response_text, active_model, latency_sec, pool_count
     finished_error = pyqtSignal(str, str)                # error_message, error_category
 
-    def __init__(self, key: str = "", model: str = "gemini-2.5-flash", parent=None):
+    def __init__(self, key: str = "", model: str = "gemini-flash-lite-latest", parent=None):
         super().__init__(parent)
         self.key = key
-        self.model = model or "gemini-2.5-flash"
+        self.model = model or "gemini-flash-lite-latest"
 
     def run(self):
         import time
@@ -481,8 +481,11 @@ class ConnectionTestWorker(QThread):
         http_opts = types.HttpOptions(timeout=15000)
         canonical_fallbacks = [
             "gemini-flash-lite-latest",
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-pro-latest",
         ]
         candidates = []
         if self.model and self.model in canonical_fallbacks:
@@ -531,6 +534,19 @@ class ConnectionTestWorker(QThread):
                         "Google បានបដិសេធ API Key នេះ។ សូមពិនិត្យមើល Key របស់អ្នកឡើងវិញ (ជាទូទៅចាប់ផ្តើមដោយ 'AIzaSy...' ឬ 'AQ.Ab8...')។\n"
                         "💡 ណែនាំ៖ អ្នកអាចបង្កើត Key ឥតគិតថ្លៃថ្មីនៅ Google AI Studio (aistudio.google.com)។",
                         "invalid_key"
+                    )
+                    return
+
+                # Permission / Free-tier / Billing denied (403) - explain clearly and stop cascading
+                if any(x in err_str for x in ["PERMISSION_DENIED", "403", "free tier is not available"]):
+                    self.finished_error.emit(
+                        "គម្រោង Google Cloud នេះមិនអនុញ្ញាតឱ្យប្រើ Gemini API Free Tier ទេ (403 PERMISSION_DENIED):\n\n"
+                        "API Key របស់អ្នកត្រឹមត្រូវ ប៉ុន្តែ Project នេះមិនទាន់បើក Free Tier ឬ Billing សម្រាប់ការបង្កើតអត្ថបទ។\n"
+                        "💡 ដំណោះស្រាយ:\n"
+                        "1) បង្កើត API Key ថ្មីលើ Project ថ្មីនៅ Google AI Studio (aistudio.google.com) ឬ\n"
+                        "2) បើក Billing លើ Google Cloud Project នោះ ឬ\n"
+                        "3) ប្រើម៉ូដែល 'local-code-engine' ក្នុងកម្មវិធី (ដំណើរការ 100% ដោយមិនបាច់ចំណាយ)។",
+                        "permission_denied"
                     )
                     return
 
@@ -647,146 +663,64 @@ class LocalCodeLyricEngine:
 
     @classmethod
     def compose_song(cls, params: dict) -> tuple[str, str]:
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
+
         genre = params.get("genre", "Global Radio Pop")
         region = params.get("region", "North America & Global Pop")
         language = params.get("language", "English")
         mood = params.get("mood", "Uplifting & Inspiring")
-        theme = params.get("theme", "Late night drive through neon city lights")
+        theme = params.get("theme", "Late night drive through city streets")
         structure = params.get("structure", "Commercial Radio Hit")
         rhyme = params.get("rhyme", "AABB")
         bpm = params.get("bpm", "120 BPM")
         user_notes = params.get("user_notes", "").strip()
-        preset = params.get("preset", "")
 
         is_kh = "khmer" in language.lower() or "ខ្មែរ" in language.lower()
         is_bilingual = "both" in language.lower() or "bilingual" in language.lower() or "50/50" in language.lower()
 
-        # Extract a clean, evocative title from theme or user_notes
-        raw_topic = user_notes or theme or "Midnight Neon Lights"
+        seed_offset = int(params.get("_offset") or config_manager.next_track_offset(1))
+        vault_titles, _ = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=200, max_hooks=50)
+        banned_norm = {AntiClicheEngine.normalize_title(t) for t in vault_titles}
+
+        # Derive clean seed topic and guarantee non-duplicate title against Global Song Vault
+        raw_topic = user_notes or theme or ""
         clean_topic = re.sub(r"['\"()\[\]]", "", raw_topic.split("—")[0].split(":")[0]).strip()
         words = [w for w in clean_topic.split() if len(w) > 2 and w.lower() not in {"the", "and", "with", "from", "into", "through", "song", "about"}]
-        if is_kh and any("\u1780" <= c <= "\u17ff" for c in clean_topic):
-            title = clean_topic[:36]
-        elif len(words) >= 2:
-            title = " ".join(w.capitalize() for w in words[:4])
+        if is_kh and not is_bilingual and any("\u1780" <= c <= "\u17ff" for c in clean_topic):
+            candidate_title = clean_topic[:36]
+        elif len(words) >= 2 and not is_bilingual:
+            candidate_title = " ".join(w.capitalize() for w in words[:4])
         else:
-            title = "Midnight Neon Skyline"
+            candidate_title = ""
 
-        if is_kh and not is_bilingual:
-            lyrics = f"""[Style: {genre}, {bpm}, {mood}, Organic Studio Mix]
-
-[អារម្ភកថា: Intro - {bpm}, {genre}]
-[Am] [Dm] [E7] [Am]
-(សំឡេងភ្លេងចាប់ផ្តើមយ៉ាងស្រទន់ រំលេចបរិយាកាស «{title}»)
-
-[វគ្គ១: Verse 1 - សំឡេងច្រៀងទន់ភ្លន់មានមនោសញ្ចេតនា]
-[Am] ក្រោមពន្លឺភ្លើងរាត្រី [Dm] ខ្យល់បក់រំភើយត្រជាក់
-[G] អនុស្សាវរីយ៍ចាស់ [C] នៅដក់ជាប់ក្នុងដួងចិត្ត
-[F] រឿងរ៉ាវ «{clean_topic[:32]}» [Dm] ដែលយើងធ្លាប់សាងរួមគ្នា
-[E7] ទោះពេលវេលាកន្លង [Am] ក៏មិនអាចបំភ្លេចបាន
-
-[តភ្ជាប់: Pre-Chorus - ចង្វាក់ស្គរចាប់ផ្តើមកើនឡើង]
-[Dm] បេះដូងលោតញាប់ [G] ពេលនឹកដល់ពាក្យសន្យា
-[C] តើថ្ងៃណាទៅ [Am] ទើបយើងបានជួបគ្នាវិញ?
-
-[បន្ទរ: Chorus - សំឡេងបន្លឺខ្ពស់ ស្គរពេញលេញ]
-[F] ទោះផ្លូវវែងឆ្ងាយ [G] កាត់ព្យុះភ្លៀងរាប់ពាន់យប់
-[C] ក្តីស្រមៃមួយនេះ [Am] មិនដែលរលត់សាបសូន្យ
-[Dm] សំឡេងចម្រៀង [E7] នាំដួងចិត្តហោះហើរទៅ
-[Am] ចាំជួបគ្រប់វេលា [G] ក្រោមមេឃតែមួយជានិច្ច!
-
-[វគ្គ២: Verse 2 - ចង្វាក់ភ្លេងបន្តរលូន]
-[Am] ស្លឹកឈើជ្រុះលើផ្លូវចាស់ [Dm] រំលឹកស្នាមញញឹមថ្លៃ
-[G] កែវកាហ្វេនៅលើតុ [C] នៅសល់ក្លិនអនុស្សាវរីយ៍
-[F] គ្រប់ជំហានដែលដើរទៅ [E7] មានកម្លាំងចិត្តមិនរាថយ
-
-[តភ្ជាប់ផ្លាស់ប្តូរ: Bridge - សំឡេងទ្រ និងព្យាណូស្រទន់]
-[Dm] បើសិនជាវាសនា [Am] ផ្តល់ឱកាសសាជាថ្មី
-[F] យើងនឹងកាន់ដៃគ្នា [E7] ឆ្លងកាត់គ្រប់ឧបសគ្គ!
-
-[បន្ទរចុងក្រោយ: Final Chorus - ថាមពលពេញទំហឹង]
-[F] ទោះផ្លូវវែងឆ្ងាយ [G] កាត់ព្យុះភ្លៀងរាប់ពាន់យប់
-[C] ក្តីស្រមៃមួយនេះ [Am] មិនដែលរលត់សាបសូន្យ!
-
-[បញ្ចប់: Outro - សំឡេងភ្លេងស្រុតចុះបន្តិចម្តងៗ]
-[Am] (នៅចាំជានិច្ច... «{title}») [Dm] [Am]
-[End]"""
-            return title, lyrics
+        if not candidate_title or AntiClicheEngine.normalize_title(candidate_title) in banned_norm:
+            title = AntiClicheEngine.generate_fresh_title(
+                language=language,
+                banned_titles=vault_titles,
+                seed_offset=seed_offset,
+            )
+        else:
+            title = candidate_title
 
         # Determine chord progression by mood/genre
         if "trap" in genre.lower() or "hip-hop" in genre.lower() or "dark" in mood.lower():
-            c1, c2, c3, c4 = "Cm", "Ab", "Eb", "Bb"
+            key_str = "Cm"
         elif "folk" in genre.lower() or "acoustic" in genre.lower() or "country" in genre.lower():
-            c1, c2, c3, c4 = "G", "D", "Em", "C"
+            key_str = "G"
         elif "sad" in mood.lower() or "melanchol" in mood.lower() or "ballad" in genre.lower():
-            c1, c2, c3, c4 = "Am", "F", "C", "G"
+            key_str = "Am"
         else:
-            c1, c2, c3, c4 = "C", "G", "Am", "F"
+            key_str = "C"
 
-        sensory_anchor = clean_topic if len(clean_topic) < 55 else "neon reflections on the wet windshield glass"
-        bilingual_bridge = (
-            "\n[Bridge: Bilingual Crossover — Khmer Poetic Verse + English Lift]\n"
-            f"[{c3}] ក្រោមមេឃរាត្រី ដួងចិត្តនៅតែនឹកឃើញ\n"
-            f"[{c4}] ទោះផ្លូវវែងឆ្ងាយ ក្តីសង្ឃឹមមិនរលត់ឡើយ\n"
-            f"[{c1}] Even when the highway runs out of road\n"
-            f"[{c2}] We carry the spark that nobody owed!\n"
-        ) if is_bilingual else (
-            "\n[Bridge: Stripped Piano & Vocal Breakdown -> Full Crescendo]\n"
-            "(Quiet intake of breath, single piano chord ringing)\n"
-            f"[{c3}] Even if the highway [{c4}] runs out of road\n"
-            f"[{c1}] We carry the fire that [{c2}] nobody owed\n"
-            "(Drums crash back in — Key Change +1!)\n"
+        lyrics = AntiClicheEngine.compose_unique_song_sections(
+            title=title,
+            language=language,
+            theme=clean_topic or theme,
+            genre=f"{genre} ({region}, {structure}, Rhyme: {rhyme})",
+            bpm=bpm,
+            key=key_str,
+            seed_offset=seed_offset,
         )
-
-        lyrics = f"""[Style: {genre}, {bpm}, {mood}, Rhyme: {rhyme}, Radio Master]
-
-[Intro: {bpm}, {genre}, Atmospheric Instrumental Build]
-[{c1}] [{c2}] [{c3}] [{c4}]
-(Instrumentals open with warm analog texture establishing the groove)
-
-[Verse 1: Intimate Lead Vocal, Conversational Storytelling]
-[{c1}] Streetlights flicker on the [{c2}] wet windshield glass
-[{c3}] Watching every shadow from the [{c4}] old town pass
-[{c1}] Holding onto {sensory_anchor.lower()}
-[{c3}] Searching for a signal only [{c2}] we would know
-
-[Pre-Chorus: Rising Drum Build, Tight Rhythmic Lift]
-[{c4}] Heart beats faster as the [{c2}] static clears
-[{c3}] Trading all the silence for the [{c1}] open years
-[{c4}] Hold your breath and count it down from [{c2}] three—
-
-[Chorus: Anthemic Earworm Hook, Full Layered Harmonies]
-[{c4}] Underneath the [{c1}] {title.lower()}
-[{c2}] We are turning broken [{c3}] yesterdays to flights
-[{c4}] Hands up through the sunroof, [{c1}] racing with the dawn
-[{c2}] Yeah, we keep on burning long after the storm is gone!
-
-[Post-Chorus: Catchy Melodic Vocal Hook]
-[{c1}] (Long after the storm is [{c2}] gone, yeah)
-[{c3}] (We keep burning [{c4}] on and on)
-
-[Verse 2: Bass & Drums Lock In, Vivid Sensory Detail]
-[{c1}] Polaroid snapshot tucked [{c2}] inside the door
-[{c3}] We don't have to wonder what we're [{c4}] waiting for
-[{c1}] Every red stoplight turning [{c2}] into green
-[{c3}] Brightest little chapter that this [{c4}] city's ever seen
-
-[Chorus: Anthemic Earworm Hook, Soaring Vocal Belt]
-[{c4}] Underneath the [{c1}] {title.lower()}
-[{c2}] We are turning broken [{c3}] yesterdays to flights
-[{c4}] Hands up through the sunroof, [{c1}] racing with the dawn
-[{c2}] Yeah, we keep on burning long after the storm is gone!
-{bilingual_bridge}
-[Final Chorus: Maximum Energy, Stadium Ad-Libs & Harmonies]
-[{c4}] Underneath the [{c1}] {title.lower()}! (Neon lights!)
-[{c2}] We are turning broken [{c3}] yesterdays to flights!
-[{c4}] Hands up through the sunroof, [{c1}] racing with the dawn
-[{c2}] Yeah, we keep on burning long after the storm is gone!
-
-[Outro: Fading Synth Arpeggio & Reverb Tail]
-[{c1}] (Long after the storm is [{c4}] gone...)
-[{c3}] ({title}...) [{c1}]
-[End]"""
         return title, lyrics
 
     @classmethod
@@ -971,10 +905,11 @@ class GenerateLyricWorker(QThread):
         self.params = params
 
     def run(self):
-        keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
 
-        preset = self.params.get("preset", "")
+        keys = config_manager.get_api_keys()
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+
         genre = self.params.get("genre", "Pop & Synthpop")
         region = self.params.get("region", "North America & Global Pop")
         language = self.params.get("language", "English")
@@ -985,11 +920,37 @@ class GenerateLyricWorker(QThread):
         bpm = self.params.get("bpm", "120 BPM")
         user_notes = self.params.get("user_notes", "")
 
+        track_offset = config_manager.next_track_offset(1)
+        self.params["_offset"] = track_offset
+        banned_titles, banned_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=40, max_hooks=16)
+
+        def _ensure_unique(title_val: str, lyrics_val: str) -> tuple[str, str]:
+            cur_t, cur_l = title_val, lyrics_val
+            is_dup, _ = BatchMemoryVault.is_duplicate(cur_t, cur_l)
+            if is_dup:
+                mutated = AntiClicheEngine.mutate_single_song_locally(
+                    {"title": cur_t, "lyrics": cur_l, "genre": genre, "bpm": bpm, "key": "Am"},
+                    language=language,
+                    banned_titles=banned_titles,
+                    seed_offset=track_offset,
+                )
+                cur_t = mutated["title"]
+                cur_l = mutated["lyrics"]
+            BatchMemoryVault.record_single_song(
+                title=cur_t,
+                lyrics=cur_l,
+                genre=genre,
+                bpm=bpm,
+                source_tab=str(self.params.get("source_tab", "Studio")),
+            )
+            return cur_t, cur_l
+
         # Check if Local Code Engine is selected or no API Key is configured
         if not keys or model_name == "local-code-engine" or self.params.get("demo_only"):
-            self.status_update.emit("⚡ Composing lyrics with Built-in Local Code Engine...")
-            time.sleep(0.35)
+            self.status_update.emit("⚡ Composing unique lyrics with Built-in Local Anti-Duplication Engine...")
+            time.sleep(0.25)
             title, lyrics = LocalCodeLyricEngine.compose_song(self.params)
+            title, lyrics = _ensure_unique(title, lyrics)
             self.finished.emit(title, lyrics)
             return
 
@@ -1007,10 +968,22 @@ class GenerateLyricWorker(QThread):
                 target_bpm=bpm
             )
 
-            prompt = f"{system_prompt}\n\nSongwriter's specific concept & custom instructions:\n{user_notes if user_notes else 'Write an outstanding signature track with deep emotional resonance.'}"
+            fresh_angle = AntiClicheEngine.roll_fresh_concept(language)
+            anti_dup_block = ""
+            if banned_titles or banned_hooks:
+                t_sample = ", ".join(f'"{t}"' for t in banned_titles[-25:])
+                h_sample = " | ".join(f'"{h}"' for h in banned_hooks[-10:])
+                anti_dup_block = (
+                    "\n\nANTI-DUPLICATION VAULT MANDATE (STRICT):\n"
+                    f"- DO NOT reuse or rephrase these existing titles: [{t_sample}]\n"
+                    f"- DO NOT reuse these chorus hook lines: [{h_sample}]\n"
+                    f"- Take a fresh sensory perspective (#{track_offset + 1}): {fresh_angle.get('theme', '')} | {fresh_angle.get('seed', '')}\n"
+                )
 
-            self.status_update.emit(f"Generating song lyrics with {model_name}...")
-            raw_text = generate_with_gemini(prompt, model_name, on_retry=lambda msg: self.status_update.emit(msg))
+            prompt = f"{system_prompt}{anti_dup_block}\nSongwriter's specific concept & custom instructions:\n{user_notes if user_notes else 'Write an outstanding signature track with deep emotional resonance.'}"
+
+            self.status_update.emit(f"Generating unique song lyrics with {model_name}...")
+            raw_text = generate_with_gemini(prompt, model_name, on_retry=lambda msg: self.status_update.emit(msg), temperature=0.92)
 
             # Parse title
             title = "Untitled Track"
@@ -1021,12 +994,14 @@ class GenerateLyricWorker(QThread):
                 title = lines[0].replace("Title:", "").replace("title:", "").strip()
                 lyrics = "\n".join(lines[1:]).strip()
 
+            title, lyrics = _ensure_unique(title, lyrics)
             self.finished.emit(title, lyrics)
 
-        except Exception as e:
+        except Exception:
             # Seamless Fallback to Built-in Local Algorithmic Code Engine
-            self.status_update.emit("⚡ AI quota/network unavailable — composed via Built-in Local Code Engine")
+            self.status_update.emit("⚡ AI quota/network unavailable — composed unique track via Local Code Engine")
             title, lyrics = LocalCodeLyricEngine.compose_song(self.params)
+            title, lyrics = _ensure_unique(title, lyrics)
             self.finished.emit(title, lyrics)
 
 class RewriteWorker(QThread):
@@ -1041,7 +1016,7 @@ class RewriteWorker(QThread):
 
     def run(self):
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
         if not keys or model_name == "local-code-engine":
             time.sleep(0.25)
@@ -1078,7 +1053,7 @@ class RhymeWorker(QThread):
 
     def run(self):
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
         if not keys or model_name == "local-code-engine":
             self.finished.emit(LocalCodeLyricEngine.find_rhymes(self.word, self.genre))
@@ -1113,7 +1088,7 @@ class SunoPromptWorker(QThread):
 
     def run(self):
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
         if not keys or model_name == "local-code-engine":
             self.finished.emit(LocalCodeLyricEngine.build_suno_prompt(self.genre, self.region, self.mood, self.lyrics_sample))
@@ -1158,7 +1133,7 @@ class DeepenLyricWorker(QThread):
 
     def run(self):
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
         if not keys or model_name == "local-code-engine":
             time.sleep(0.35)
@@ -1252,7 +1227,7 @@ class BatchGenerateWorker(QThread):
         import re
 
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         real_keys = [k for k in keys if k and not any(d in k.lower() for d in ["demo", "sample", "xyz123"]) and len(k) >= 25]
 
         # Load Cross-Session Persistent Memory Vault (last 300 titles & chorus hooks)
@@ -1260,7 +1235,7 @@ class BatchGenerateWorker(QThread):
         from app.humanizer_engine import HumanizerEngine
         from app.hit_analyzer import HitAnalyzer
 
-        vault_titles, vault_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=60, max_hooks=25)
+        vault_titles, vault_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=200, max_hooks=80)
         all_banned_titles = list(dict.fromkeys(list(self.existing_titles) + vault_titles))
         all_banned_hooks = list(vault_hooks)
 
@@ -1284,23 +1259,38 @@ class BatchGenerateWorker(QThread):
                         break
             used_bpm_keys.add(pair)
 
-            # Post-Generation Similarity Guard (vs Vault + same-batch tracks)
+            # Post-Generation Similarity Guard (vs Global Vault + same-batch tracks)
             if self.anti_duplication:
-                is_dup = False
-                for prev in accepted_list:
-                    if AntiClicheEngine.compute_similarity(t_val, l_val, prev.get("title", ""), prev.get("lyrics", "")) >= 0.45:
+                banned_norm_set = {AntiClicheEngine.normalize_title(bt) for bt in all_banned_titles if bt}
+                for retry_pass in range(3):
+                    is_dup = False
+                    for prev in accepted_list:
+                        if AntiClicheEngine.compute_similarity(t_val, l_val, prev.get("title", ""), prev.get("lyrics", "")) >= 0.45:
+                            is_dup = True
+                            break
+                    if not is_dup and AntiClicheEngine.normalize_title(t_val) in banned_norm_set:
                         is_dup = True
+                    if not is_dup:
+                        vault_dup, _ = BatchMemoryVault.is_duplicate(t_val, l_val, threshold=0.45)
+                        if vault_dup:
+                            is_dup = True
+                    if not is_dup:
                         break
-                if not is_dup and any(t_val.lower() == bt.lower() for bt in all_banned_titles):
-                    is_dup = True
-                if is_dup:
-                    song_obj = AntiClicheEngine.mutate_single_song_locally(song_obj, t_lang)
+                    batch_titles = all_banned_titles + [p.get("title", "") for p in accepted_list]
+                    song_obj = AntiClicheEngine.mutate_single_song_locally(
+                        song_obj,
+                        t_lang,
+                        banned_titles=batch_titles,
+                        seed_offset=self.offset + len(accepted_list) + retry_pass * 31,
+                    )
                     t_val = song_obj["title"]
+                    l_val = song_obj["lyrics"]
+                    all_banned_titles.append(t_val)
 
-            # Automatic Humanizer Pass (strips AI stiffness + injects subtle vocal breath realism)
+            # Automatic Humanizer Pass (cleans AI clichés + injects studio vocal chain within style_limit)
             if self.auto_humanize:
                 l_val = HumanizerEngine.humanize_lyrics_locally(l_val, t_lang)
-                sp_val = HumanizerEngine.humanize_style_prompt_locally(sp_val, t_lang)
+                sp_val = HumanizerEngine.humanize_style_prompt_locally(sp_val, t_lang, max_chars=self.style_limit)
                 song_obj["lyrics"] = l_val
                 song_obj["style_prompt"] = sp_val[:self.style_limit]
 
@@ -1316,7 +1306,7 @@ class BatchGenerateWorker(QThread):
 
             try:
                 h_scores = HumanizerEngine.score_human_authenticity(l_val, sp_val, t_lang)
-                song_obj["human_score"] = int(h_scores.get("authenticity_score", 93))
+                song_obj["human_score"] = int(h_scores.get("overall_score", h_scores.get("authenticity_score", 93)))
                 song_obj["human_certified"] = bool(self.auto_humanize and song_obj["human_score"] >= 88)
             except Exception:
                 song_obj["human_score"] = 92
@@ -1553,8 +1543,9 @@ AUTHENTIC HUMAN SONGWRITING CRAFT (ZERO AI-SLOP):
 
 3. SUNO V6 PRO / V5 / V4.5 MICRO-GENRE STYLE PROMPT:
    - Keep `style_prompt` strictly under {self.style_limit} characters.
-   - For Suno v6 Pro (1000 chars limit): Provide a rich, highly expressive and multi-layered style prompt with specific sub-genre, mood, exact BPM, musical key, 3-4 real studio instruments, vocal timbre & delivery nuances, spatial room acoustics, and dynamic sonic progression.
-   - For legacy limits (120/200 chars): Provide compact comma-separated tags.
+   - For Suno v6 Pro (1000 chars limit): Include specific studio vocal mic/chain ("Neumann U47 tube mic, Neve 1073 warmth, natural breath noise, zero auto-tune shimmer"), un-quantized live drummer pocket, 3-4 acoustic/analog instruments, and dry verse-to-live-room chorus progression.
+   - For legacy limits (120/200 chars): Provide compact human studio tags.
+   - Do NOT put spoken instructions inside lyrics brackets that a singer would accidentally read aloud (keep only clean section tags like [Verse 1], [Chorus], [Bridge], [Outro]).
 
 Return ONLY a valid JSON array of {chunk_len} song objects, with no markdown fences or commentary.
 Format:
@@ -1966,9 +1957,17 @@ Format:
             "ក្នុងបេះដូងអូន", "ដង្ហើមចុងក្រោយ", "នឹកដល់ថ្ងៃស្អែក", "រៀបរាប់មិនអស់", "ក្ដីនឹកគិត", "មួយជីវិតនេះ"
         ]
 
-        # Ensure return is exactly count songs with unique non-duplicate IDs and procedural freshness
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
+
+        # Ensure return is exactly count songs with unique non-duplicate IDs, titles, and lyric bodies
         results = []
-        used_titles = set(existing_titles or [])
+        vault_titles, _ = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=400, max_hooks=120)
+        used_titles_norm = {
+            AntiClicheEngine.normalize_title(t)
+            for t in (list(existing_titles or []) + vault_titles)
+            if t
+        }
+        used_lyric_fps = {e.get("fingerprint") for e in BatchMemoryVault.load_entries() if e.get("fingerprint")}
         is_bilingual_mode = is_karaoke or "Bilingual" in depth_mode or "Bilingual" in diversity_mode or "Cross-Culture" in diversity_mode
         shuffled_bi = list(bilingual_templates)
         rng.shuffle(shuffled_bi)
@@ -2006,25 +2005,28 @@ Format:
                 tmpl = shuffled_en[i % len(shuffled_en)]
                 cycle = abs_idx // len(shuffled_en)
 
-            # Generate fresh evocative titles to guarantee every track is 100% unique without repetition
+            track_lang_name = "Bilingual Fusion" if is_track_bi else ("Khmer" if is_track_kh else "English")
+
+            # Generate fresh evocative titles checked against normalized Vault & batch history
             candidate_title = ""
-            for _ in range(30):
-                if rng.random() < 0.20 and cycle == 0 and tmpl["title"] not in used_titles:
+            for _ in range(36):
+                if rng.random() < 0.15 and cycle == 0 and AntiClicheEngine.normalize_title(tmpl["title"]) not in used_titles_norm:
                     candidate_title = tmpl["title"]
+                elif is_track_kh:
+                    candidate_title = f"{rng.choice(adj_kh)} {rng.choice(tail_kh)}"
                 else:
-                    if is_track_kh:
-                        candidate_title = f"{rng.choice(adj_kh)} {rng.choice(tail_kh)}"
-                    else:
-                        candidate_title = f"{rng.choice(adj_en)} {rng.choice(noun_en)}{rng.choice(tail_en)}"
-                if candidate_title not in used_titles:
+                    candidate_title = f"{rng.choice(adj_en)} {rng.choice(noun_en)}{rng.choice(tail_en)}"
+                if candidate_title and AntiClicheEngine.normalize_title(candidate_title) not in used_titles_norm:
                     break
 
-            if not candidate_title or candidate_title in used_titles:
-                suffix_num = abs_idx + 1
-                base_title = candidate_title or (f"បទថ្មីលេខ" if is_track_kh else "New Track")
-                candidate_title = f"{base_title} (Take {suffix_num})"
+            if not candidate_title or AntiClicheEngine.normalize_title(candidate_title) in used_titles_norm:
+                candidate_title = AntiClicheEngine.generate_fresh_title(
+                    language=track_lang_name,
+                    banned_titles=list(used_titles_norm),
+                    seed_offset=abs_idx,
+                )
 
-            used_titles.add(candidate_title)
+            used_titles_norm.add(AntiClicheEngine.normalize_title(candidate_title))
             full_title = candidate_title
 
             # Micro-vary BPM (+/- 2-3 BPM) for natural DAW variance
@@ -2042,7 +2044,7 @@ Format:
                 style_prompt = style_prompt.replace(orig_bpm, bpm_str)
             style_prompt = style_prompt[:self.style_limit]
 
-            # Weave theme into lyrics if custom theme is provided
+            # Check whether static template lyrics were already used across prior runs or earlier in batch
             lyrics = tmpl["lyrics"]
             if self.theme and self.theme.strip() and self.theme.strip().lower() not in ["sad song", "song"]:
                 t_snippet = self.theme.strip()
@@ -2051,7 +2053,21 @@ Format:
                 else:
                     lyrics = lyrics.replace("Walking down the road", f"Chasing the echoes of {t_snippet}")
 
-            track_lang_name = "Bilingual Fusion" if is_track_bi else ("Khmer" if is_track_kh else "English")
+            tmpl_fp = AntiClicheEngine.compute_lyric_fingerprint(lyrics)
+            is_vault_dup, _ = BatchMemoryVault.is_duplicate(full_title, lyrics, threshold=0.55)
+            if (tmpl_fp and tmpl_fp in used_lyric_fps) or is_vault_dup or cycle > 0:
+                lyrics = AntiClicheEngine.compose_unique_song_sections(
+                    title=full_title,
+                    language=track_lang_name,
+                    theme=self.theme or tmpl.get("genre", ""),
+                    genre=tmpl.get("genre", "Modern Pop"),
+                    bpm=bpm_str,
+                    key=tmpl.get("key", "Am"),
+                    seed_offset=abs_idx + 17,
+                )
+            fresh_fp = AntiClicheEngine.compute_lyric_fingerprint(lyrics)
+            if fresh_fp:
+                used_lyric_fps.add(fresh_fp)
             # Assign authentic meter based on Depth Mode or Genre
             if "meter" in tmpl and not is_track_kh and not is_track_bi:
                 meter_val = tmpl["meter"]
@@ -2195,7 +2211,7 @@ class HumanizeApproveWorker(QThread):
         from app.humanizer_engine import HumanizerEngine
 
         keys = config_manager.get_api_keys()
-        model_name = config_manager.get("gemini_model", "gemini-3.5-flash")
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
         # Try Gemini API if key is available
         if keys:

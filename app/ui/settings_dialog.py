@@ -144,7 +144,7 @@ class SettingsDialog(QDialog):
 
         self.model_combo = QComboBox()
         self.model_combo.addItems(GEMINI_MODELS)
-        current_model = config_manager.get("gemini_model", "gemini-2.5-flash")
+        current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.model_combo.findText(current_model)
         if idx >= 0:
             self.model_combo.setCurrentIndex(idx)
@@ -153,8 +153,9 @@ class SettingsDialog(QDialog):
         g_layout.addWidget(self.model_combo)
 
         self.tip_lbl = QLabel(
-            "⚡ 'gemini-flash-lite-latest' & 'gemini-3.5-flash-lite': Ultra-fast (~1s) response, maximum quota, zero lag.\n"
-            "🌟 'gemini-3.5-flash': Studio-grade lyrical nuance, vivid sensory metaphors, and complex rhythm matching."
+            "⚡ 'gemini-flash-lite-latest' & 'gemini-3.1-flash-lite': Ultra-fast (~1s) response, high quota.\n"
+            "🌟 'gemini-flash-latest' / 'gemini-3-flash-preview' / 'gemini-pro-latest': Studio-grade lyrical nuance.\n"
+            "💻 'local-code-engine': Built-in offline engine (100% working even without an API key or on 403)."
         )
         self.tip_lbl.setWordWrap(True)
         g_layout.addWidget(self.tip_lbl)

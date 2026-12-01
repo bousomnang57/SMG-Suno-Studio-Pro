@@ -770,12 +770,25 @@ class CloneEngine:
                 f"Every corresponding line of the cloned song MUST strictly adhere to the syllable cadence of the reference song!\n"
             )
 
+        from app.anti_cliche_engine import BatchMemoryVault
+        vault_titles, vault_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=30, max_hooks=12)
+        ban_clause = ""
+        if vault_titles or vault_hooks:
+            t_list = ", ".join(f'"{t}"' for t in vault_titles[-20:])
+            h_list = " | ".join(f'"{h}"' for h in vault_hooks[-8:])
+            ban_clause = (
+                f"\n--- ANTI-DUPLICATION VAULT (NEVER REUSE THESE TITLES OR CHORUS HOOKS) ---\n"
+                f"Banned Titles: [{t_list}]\n"
+                f"Banned Hooks: [{h_list}]\n"
+            )
+
         prompt_instructions = (
             f"=== MASTER SEMANTIC SONG CLONING MISSION ===\n"
             f"Mode: {mode_info['title']}\n"
             f"Mode Instruction: {mode_info['prompt_instruction']}\n"
             f"{persona_block}"
-            f"{meter_block}\n"
+            f"{meter_block}"
+            f"{ban_clause}\n"
             f"--- REFERENCE SONG DNA ---\n"
             f"Core Emotional Thesis: {dna['thesis']}\n"
             f"Original Vibe / Mood: {dna['mood']}\n"

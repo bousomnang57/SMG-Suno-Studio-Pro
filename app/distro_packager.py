@@ -939,9 +939,17 @@ class DistroStagePackager:
                     res = AudioMasteringEngine.process_master(
                         input_path=src_audio,
                         output_path=str(wav_dst),
-                        target_preset="Spotify & YouTube (-14.0 LUFS)",
+                        target_preset="All 25 Distributors Universal (-14.0 LUFS)",
                         auto_trim=True,
                         de_ai_filter=True,
+                        de_harsh_amount=78.0,
+                        de_box_amount=80.0,
+                        de_esser_amount=62.0,
+                        harmonic_exciter=40.0,
+                        human_voice_warmth=72.0,
+                        human_voice_de_metallic=82.0,
+                        tube_mic_saturation=42.0,
+                        linear_phase_eq=True,
                         bit_depth="24-bit",
                     )
                     dur_sec = float(res.get("duration", res.get("duration_sec", dur_sec)) or dur_sec)

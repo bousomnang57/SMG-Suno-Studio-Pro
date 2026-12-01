@@ -22,7 +22,52 @@ from PyQt6.QtCore import Qt, QUrl, QTimer, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 
 from app.config import config_manager, SUNO_PLANS
+from app.distro_packager import _CHORD_TAG_RE
 from app.ui.styles import get_theme
+
+
+SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
+    "Human Hit Radio (Recommended)": {
+        "exclude": "auto-tune, robotic vocals, metallic fizz, harsh sibilance, lo-fi mud, over-compressed, heavy reverb wash, repetitive loop",
+        "vocal_gender": "Auto",
+        "duration": "3:00",
+        "max_mode": "On",
+        "weirdness": 30,
+        "style_influence": 75,
+        "variety": "Normal",
+        "personalize": "Off",
+    },
+    "Acoustic / Khmer Soul Ballad": {
+        "exclude": "harsh distortion, trap hi-hats, EDM drop, auto-tune, robotic vocals, metallic fizz, club kick",
+        "vocal_gender": "Auto",
+        "duration": "3:30",
+        "max_mode": "On",
+        "weirdness": 20,
+        "style_influence": 75,
+        "variety": "Tight",
+        "personalize": "Off",
+    },
+    "Modern Pop / Trap Anthem": {
+        "exclude": "muffled bass, clipping, off-beat drums, metallic screech, flat vocals, harsh static",
+        "vocal_gender": "Auto",
+        "duration": "3:00",
+        "max_mode": "On",
+        "weirdness": 35,
+        "style_influence": 70,
+        "variety": "Normal",
+        "personalize": "Off",
+    },
+    "Creative Experimental Blend": {
+        "exclude": "clipping, harsh static, muddy sub",
+        "vocal_gender": "Auto",
+        "duration": "3:30",
+        "max_mode": "On",
+        "weirdness": 60,
+        "style_influence": 50,
+        "variety": "High",
+        "personalize": "Off",
+    },
+}
 
 
 class SunoBrowserView(QWidget):
@@ -299,6 +344,10 @@ class SunoBrowserView(QWidget):
         self.lbl_lyrics_tag.setStyleSheet("font-size: 10px; font-weight: 700;")
         ly_hdr.addWidget(self.lbl_lyrics_tag)
         ly_hdr.addStretch(1)
+        self.chk_clean_suno_lyrics = QCheckBox("🧹 Strip Chords")
+        self.chk_clean_suno_lyrics.setChecked(True)
+        self.chk_clean_suno_lyrics.setToolTip("Automatically strip [Style: ...], [Title: ...] headers and inline [Am]/[F] chord tags before sending to Suno")
+        ly_hdr.addWidget(self.chk_clean_suno_lyrics)
         self.lbl_lyrics_meta = QLabel("0 lines")
         self.lbl_lyrics_meta.setStyleSheet("font-size: 10px; font-weight: 700;")
         ly_hdr.addWidget(self.lbl_lyrics_meta)
@@ -311,8 +360,82 @@ class SunoBrowserView(QWidget):
 
         # Negative / Exclude Styles
         self.txt_negative = QLineEdit()
-        self.txt_negative.setPlaceholderText("Exclude styles (optional, e.g. noisy, harsh screaming)...")
+        self.txt_negative.setPlaceholderText("Exclude styles (e.g. auto-tune, robotic vocals, metallic fizz)...")
+        self.txt_negative.editingFinished.connect(self._save_more_options_state)
         d_layout.addWidget(self.txt_negative)
+
+        # Collapsible Suno "More Options" Preset & Auto-Fill Panel
+        self.more_opts_frame = QFrame()
+        self.more_opts_frame.setObjectName("sunoMoreOptionsFrame")
+        mo_layout = QVBoxLayout(self.more_opts_frame)
+        mo_layout.setContentsMargins(6, 4, 6, 4)
+        mo_layout.setSpacing(4)
+
+        mo_hdr = QHBoxLayout()
+        mo_hdr.setSpacing(4)
+        self.btn_toggle_more_opts = QPushButton("▸ 🎛️ More Options")
+        self.btn_toggle_more_opts.setFixedHeight(22)
+        self.btn_toggle_more_opts.setCheckable(True)
+        self.btn_toggle_more_opts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_more_opts.setToolTip("Expand Suno More Options (Vocal Gender, Duration, Max Mode, Weirdness, Style Influence, Variety, Personalize)")
+        self.btn_toggle_more_opts.toggled.connect(self._toggle_more_options_body)
+        mo_hdr.addWidget(self.btn_toggle_more_opts)
+
+        self.combo_more_preset = QComboBox()
+        self.combo_more_preset.addItems(list(SUNO_MORE_OPTION_PRESETS.keys()) + ["Custom"])
+        self.combo_more_preset.setFixedHeight(22)
+        self.combo_more_preset.currentTextChanged.connect(self._on_more_preset_changed)
+        mo_hdr.addWidget(self.combo_more_preset, stretch=1)
+        mo_layout.addLayout(mo_hdr)
+
+        self.more_opts_body = QWidget()
+        self.more_opts_body.setVisible(False)
+        mob_grid = QGridLayout(self.more_opts_body)
+        mob_grid.setContentsMargins(0, 2, 0, 2)
+        mob_grid.setSpacing(4)
+
+        self.combo_vocal_gender = QComboBox()
+        self.combo_vocal_gender.addItems(["Auto", "Male", "Female"])
+        self.combo_duration = QComboBox()
+        self.combo_duration.addItems(["2:00", "2:30", "3:00", "3:30", "4:00"])
+        self.combo_max_mode = QComboBox()
+        self.combo_max_mode.addItems(["Off", "On"])
+        self.combo_weirdness = QComboBox()
+        self.combo_weirdness.addItems(["10%", "20%", "25%", "30%", "35%", "40%", "50%", "60%", "75%"])
+        self.combo_style_inf = QComboBox()
+        self.combo_style_inf.addItems(["40%", "50%", "60%", "70%", "75%", "80%", "90%"])
+        self.combo_variety = QComboBox()
+        self.combo_variety.addItems(["Tight", "Normal", "Balanced", "High"])
+        self.combo_personalize = QComboBox()
+        self.combo_personalize.addItems(["Off", "On"])
+
+        more_pairs = [
+            ("Vocal:", self.combo_vocal_gender, 0, 0),
+            ("Duration:", self.combo_duration, 0, 2),
+            ("Max Mode:", self.combo_max_mode, 1, 0),
+            ("Weird:", self.combo_weirdness, 1, 2),
+            ("Style Inf:", self.combo_style_inf, 2, 0),
+            ("Variety:", self.combo_variety, 2, 2),
+            ("My Taste:", self.combo_personalize, 3, 0),
+        ]
+        for lbl_txt, cb, r, c in more_pairs:
+            lbl = QLabel(lbl_txt)
+            lbl.setStyleSheet("font-size: 9.5px; font-weight: 700;")
+            cb.setFixedHeight(22)
+            cb.currentTextChanged.connect(self._on_more_option_edited)
+            mob_grid.addWidget(lbl, r, c)
+            mob_grid.addWidget(cb, r, c + 1)
+
+        self.btn_fill_options = QPushButton("5. ⚙️ Inject Options")
+        self.btn_fill_options.setFixedHeight(22)
+        self.btn_fill_options.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fill_options.setToolTip("Expand Suno More Options and inject Vocal Gender, Duration, Max Mode, Weirdness, Style Influence, Variety & Personalize")
+        self.btn_fill_options.clicked.connect(lambda: self._inject_single_field("options"))
+        mob_grid.addWidget(self.btn_fill_options, 3, 2, 1, 2)
+
+        mo_layout.addWidget(self.more_opts_body)
+        d_layout.addWidget(self.more_opts_frame)
+        self._load_more_options_state()
 
         # 2x2 Individual Field Fill & Copy Grid
         grid = QGridLayout()
@@ -347,6 +470,24 @@ class SunoBrowserView(QWidget):
         grid.addWidget(self.btn_fill_neg, 1, 1)
 
         d_layout.addLayout(grid)
+
+        # Suno Lyricist Generate (↑) & 1-Click Auto-Create Actions
+        gen_row = QHBoxLayout()
+        gen_row.setSpacing(4)
+        self.btn_lyricist_gen = QPushButton("✨ Lyricist ↑ Generate")
+        self.btn_lyricist_gen.setFixedHeight(26)
+        self.btn_lyricist_gen.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lyricist_gen.setToolTip("Send a clean song prompt to Suno's '+ Lyricist' box and click its orange ↑ Generate button")
+        self.btn_lyricist_gen.clicked.connect(self.trigger_suno_lyricist_generate)
+        gen_row.addWidget(self.btn_lyricist_gen)
+
+        self.btn_suno_create = QPushButton("🚀 Auto-Fill & Create")
+        self.btn_suno_create.setFixedHeight(26)
+        self.btn_suno_create.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_suno_create.setToolTip("Inject clean Title, Style, Lyrics & More Options into Suno's main form and click Create")
+        self.btn_suno_create.clicked.connect(lambda: self.autofill_all_to_suno(auto_create=True))
+        gen_row.addWidget(self.btn_suno_create)
+        d_layout.addLayout(gen_row)
 
         # Universal Focused Field Fallback
         self.btn_fill_focused = QPushButton("🎯 Paste Lyrics into Clicked Suno Box")
@@ -810,13 +951,94 @@ class SunoBrowserView(QWidget):
         lines = len([l for l in lyrics.splitlines() if l.strip()])
         self.lbl_lyrics_meta.setText(f"{lines} lines")
 
+    def _toggle_more_options_body(self, expanded: bool):
+        self.more_opts_body.setVisible(expanded)
+        self.btn_toggle_more_opts.setText("▾ 🎛️ More Options" if expanded else "▸ 🎛️ More Options")
+
+    def _load_more_options_state(self):
+        saved = config_manager.get("suno_more_options", {}) or {}
+        defaults = SUNO_MORE_OPTION_PRESETS["Human Hit Radio (Recommended)"]
+        opts = {**defaults, **saved}
+        self._suppress_more_opts_save = True
+        try:
+            preset_name = str(opts.get("preset", "Human Hit Radio (Recommended)"))
+            if self.combo_more_preset.findText(preset_name) >= 0:
+                self.combo_more_preset.setCurrentText(preset_name)
+            for cb, key, suffix in [
+                (self.combo_vocal_gender, "vocal_gender", ""),
+                (self.combo_duration, "duration", ""),
+                (self.combo_max_mode, "max_mode", ""),
+                (self.combo_weirdness, "weirdness", "%"),
+                (self.combo_style_inf, "style_influence", "%"),
+                (self.combo_variety, "variety", ""),
+                (self.combo_personalize, "personalize", ""),
+            ]:
+                val_str = f"{opts.get(key, '')}{suffix}" if suffix and not str(opts.get(key, "")).endswith(suffix) else str(opts.get(key, ""))
+                if cb.findText(val_str) >= 0:
+                    cb.setCurrentText(val_str)
+            if not self.txt_negative.text().strip():
+                self.txt_negative.setText(str(opts.get("exclude", defaults["exclude"])))
+        finally:
+            self._suppress_more_opts_save = False
+
+    def _get_more_options_payload(self) -> Dict[str, object]:
+        weird_val = int("".join(filter(str.isdigit, self.combo_weirdness.currentText())) or "30")
+        inf_val = int("".join(filter(str.isdigit, self.combo_style_inf.currentText())) or "75")
+        return {
+            "preset": self.combo_more_preset.currentText(),
+            "exclude": self.txt_negative.text().strip(),
+            "vocal_gender": self.combo_vocal_gender.currentText(),
+            "duration": self.combo_duration.currentText(),
+            "max_mode": self.combo_max_mode.currentText(),
+            "weirdness": weird_val,
+            "style_influence": inf_val,
+            "variety": self.combo_variety.currentText(),
+            "personalize": self.combo_personalize.currentText(),
+        }
+
+    def _save_more_options_state(self):
+        if getattr(self, "_suppress_more_opts_save", False):
+            return
+        config_manager.set("suno_more_options", self._get_more_options_payload())
+
+    def _on_more_option_edited(self, _text: str = ""):
+        if getattr(self, "_suppress_more_opts_save", False):
+            return
+        if self.combo_more_preset.currentText() != "Custom":
+            self._suppress_more_opts_save = True
+            self.combo_more_preset.setCurrentText("Custom")
+            self._suppress_more_opts_save = False
+        self._save_more_options_state()
+
+    def _on_more_preset_changed(self, preset_name: str):
+        if getattr(self, "_suppress_more_opts_save", False) or preset_name not in SUNO_MORE_OPTION_PRESETS:
+            self._save_more_options_state()
+            return
+        p = SUNO_MORE_OPTION_PRESETS[preset_name]
+        self._suppress_more_opts_save = True
+        try:
+            self.txt_negative.setText(str(p["exclude"]))
+            self.combo_vocal_gender.setCurrentText(str(p["vocal_gender"]))
+            self.combo_duration.setCurrentText(str(p["duration"]))
+            self.combo_max_mode.setCurrentText(str(p["max_mode"]))
+            self.combo_weirdness.setCurrentText(f"{p['weirdness']}%")
+            self.combo_style_inf.setCurrentText(f"{p['style_influence']}%")
+            self.combo_variety.setCurrentText(str(p["variety"]))
+            self.combo_personalize.setCurrentText(str(p["personalize"]))
+        finally:
+            self._suppress_more_opts_save = False
+        self._save_more_options_state()
+        if hasattr(self, "lbl_download_status"):
+            self.lbl_download_status.setText(f"🎛️ Applied Suno Preset: {preset_name}")
+
     def _load_current_track(self):
         self.refresh_account_badge()
         track = self.tracks[self.current_index]
         title = str(track.get("title") or "Untitled Song").strip()
         style = str(track.get("style_prompt") or "").strip()
         lyrics = str(track.get("lyrics") or "").strip()
-        neg = str(track.get("negative_prompt") or "").strip()
+        default_neg = str((config_manager.get("suno_more_options", {}) or {}).get("exclude") or SUNO_MORE_OPTION_PRESETS["Human Hit Radio (Recommended)"]["exclude"])
+        neg = str(track.get("negative_prompt") or default_neg).strip()
 
         self.txt_title.setText(title)
         self.txt_style.setPlainText(style)
@@ -877,6 +1099,64 @@ class SunoBrowserView(QWidget):
         self._load_current_track()
         self.lbl_download_status.setText(f"✅ Marked Created! Est. Suno credits left: ~{rem:,}")
 
+    def _clean_lyrics_for_suno(self, raw_lyrics: str) -> tuple[str, str]:
+        """
+        Prepares studio lyrics for Suno Custom Lyrics box:
+        - Extracts any leading [Style: ...] tag for the Style box and removes [Style:] / [Title:] / [End] headers
+        - Strips inline [Am] / [F#m7] chord brackets using shared _CHORD_TAG_RE when Strip Chords is enabled
+        - Preserves real Suno vocal/section structure cues ([Intro], [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Outro])
+        """
+        extracted_style = ""
+        if not raw_lyrics:
+            return "", extracted_style
+
+        strip_chords = hasattr(self, "chk_clean_suno_lyrics") and self.chk_clean_suno_lyrics.isChecked()
+        out_lines: List[str] = []
+        for raw_line in raw_lyrics.splitlines():
+            line = raw_line.rstrip()
+            st_match = re.match(r"^\s*\[Style:\s*(.*?)\]\s*$", line, re.IGNORECASE)
+            if st_match:
+                if not extracted_style:
+                    extracted_style = st_match.group(1).strip()
+                continue
+            if re.match(r"^\s*\[(?:Title|End)\b[^\]]*\]\s*$", line, re.IGNORECASE):
+                continue
+
+            if strip_chords:
+                line = _CHORD_TAG_RE.sub("", line)
+                line = re.sub(r" {2,}", " ", line).strip()
+                # Skip lines that were purely instrumental chords e.g. "[Am] [F] [C] [G]"
+                if raw_line.strip() and not line:
+                    continue
+
+            out_lines.append(line)
+
+        cleaned = "\n".join(out_lines).strip()
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+        return cleaned, extracted_style
+
+    def _build_lyricist_prompt(
+        self,
+        title: Optional[str] = None,
+        style: Optional[str] = None,
+        raw_lyrics: Optional[str] = None,
+    ) -> str:
+        """Builds a clean song concept brief (no [Am] chord tags) for Suno's '+ Lyricist' ↑ Generate box."""
+        eff_title = (title if title is not None else self.txt_title.text()).strip() or "Untitled Song"
+        raw_lyr_txt = raw_lyrics if raw_lyrics is not None else self.txt_lyrics.toPlainText()
+        clean_lyr, extracted_style = self._clean_lyrics_for_suno(raw_lyr_txt.strip())
+        eff_style = (style if style is not None else self._prepared_style_text()).strip() or extracted_style or "modern emotive pop"
+        # Grab up to 2 clean vocal lines (skipping section headers) as seed inspiration
+        seed_lines = [
+            l.strip() for l in clean_lyr.splitlines()
+            if l.strip() and not l.strip().startswith("[") and not l.strip().startswith("(")
+        ][:2]
+        seed_txt = " / ".join(seed_lines)
+        prompt = f"Write natural, human hit song lyrics titled \"{eff_title}\" in style ({eff_style[:140]})"
+        if seed_txt:
+            prompt += f" inspired by: {seed_txt[:140]}"
+        return prompt[:320]
+
     # ── React-Compatible JavaScript Auto-Fill Engine ──
     def _build_autofill_js(
         self,
@@ -885,22 +1165,35 @@ class SunoBrowserView(QWidget):
         lyrics: Optional[str] = None,
         negative: Optional[str] = None,
         mode: str = "all",
+        auto_create: bool = False,
+        lyricist_prompt: str = "",
     ) -> str:
         if title is None:
             title = self.txt_title.text().strip()
-        if style is None:
-            style = self._prepared_style_text()
         if lyrics is None:
             lyrics = self.txt_lyrics.toPlainText().strip()
+        cleaned_lyrics, extracted_style = self._clean_lyrics_for_suno(lyrics)
+        lyrics_to_inject = cleaned_lyrics if (hasattr(self, "chk_clean_suno_lyrics") and self.chk_clean_suno_lyrics.isChecked()) else lyrics
+
+        if style is None:
+            style = self._prepared_style_text()
+        if not style and extracted_style:
+            style = extracted_style
         if negative is None:
             negative = self.txt_negative.text().strip()
+        if not lyricist_prompt:
+            lyricist_prompt = self._build_lyricist_prompt(title=title, style=style, raw_lyrics=lyrics)
 
+        more_opts = self._get_more_options_payload() if hasattr(self, "combo_weirdness") else {}
         payload = json.dumps({
             "title": title,
             "style": style,
-            "lyrics": lyrics,
+            "lyrics": lyrics_to_inject,
             "negative": negative,
             "mode": mode,
+            "auto_create": bool(auto_create),
+            "lyricist_prompt": lyricist_prompt,
+            "more_options": more_opts,
         }, ensure_ascii=False)
 
         return f"""
@@ -923,12 +1216,160 @@ class SunoBrowserView(QWidget):
                 return true;
             }}
 
+            function isLyricistBox(el) {{
+                if (!el || el.tagName !== 'TEXTAREA') return false;
+                const h = ((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.name || '')).toLowerCase();
+                if (/write a .*song|song about|lyricist|describe your song idea|prompt for lyrics/i.test(h)) return true;
+                let p = el.parentElement;
+                for (let d = 0; d < 4 && p; d++) {{
+                    const pt = (p.innerText || '').slice(0, 120).toLowerCase();
+                    if (/\\+?\\s*lyricist|write a blues song|write a .*song about/i.test(pt)) return true;
+                    p = p.parentElement;
+                }}
+                return false;
+            }}
+
+            function findLyricistContainer() {{
+                const tas = Array.from(document.querySelectorAll('textarea')).filter(e => e.offsetParent !== null);
+                for (const ta of tas) {{
+                    if (isLyricistBox(ta)) {{
+                        let p = ta.parentElement;
+                        for (let d = 0; d < 4 && p; d++) {{
+                            if (p.querySelector('button')) return {{ container: p, textarea: ta }};
+                            p = p.parentElement;
+                        }}
+                        return {{ container: ta.parentElement, textarea: ta }};
+                    }}
+                }}
+                return null;
+            }}
+
+            function closeLyricistPopover() {{
+                const found = findLyricistContainer();
+                if (!found || !found.container) return false;
+                const btns = Array.from(found.container.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                for (const b of btns) {{
+                    const t = (b.innerText || '').trim();
+                    const ar = (b.getAttribute('aria-label') || b.getAttribute('title') || '').toLowerCase();
+                    if (t === '×' || t === '✕' || t.toLowerCase() === 'x' || /close|dismiss/i.test(ar)) {{
+                        b.click();
+                        return true;
+                    }}
+                }}
+                return false;
+            }}
+
+            function clickGenerateInLyricist(container) {{
+                if (!container) return false;
+                const btns = Array.from(container.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                for (const b of btns) {{
+                    const ar = (b.getAttribute('aria-label') || b.getAttribute('title') || '').toLowerCase();
+                    const txt = (b.innerText || '').trim().toLowerCase();
+                    if (/generate|submit|send/i.test(ar) || txt === 'generate' || txt === '↑') {{
+                        if (!b.disabled && typeof b.click === 'function') {{
+                            b.click();
+                            return true;
+                        }}
+                    }}
+                }}
+                // Fallback: last primary non-close icon button inside popover
+                const cand = btns.filter(b => {{
+                    const t = (b.innerText || '').trim();
+                    const ar = (b.getAttribute('aria-label') || '').toLowerCase();
+                    return t !== '×' && t !== '✕' && !/lyricist|close/i.test(ar + ' ' + t);
+                }});
+                if (cand.length > 0) {{
+                    cand[cand.length - 1].click();
+                    return true;
+                }}
+                return false;
+            }}
+
+            function findRowByLabel(labelRegex) {{
+                const nodes = Array.from(document.querySelectorAll('span, label, div, p'))
+                    .filter(el => el.offsetParent !== null && el.children.length <= 2);
+                for (const n of nodes) {{
+                    const txt = (n.innerText || '').trim();
+                    if (txt && txt.length < 40 && labelRegex.test(txt)) {{
+                        let row = n.parentElement;
+                        for (let depth = 0; depth < 4 && row; depth++) {{
+                            if (row.querySelector('button, input[type="range"], [role="slider"]')) {{
+                                return row;
+                            }}
+                            row = row.parentElement;
+                        }}
+                    }}
+                }}
+                return null;
+            }}
+
+            function clickOptionButton(row, targetText) {{
+                if (!row || !targetText || targetText === 'Auto') return false;
+                const btns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]'))
+                    .filter(b => b.offsetParent !== null);
+                for (const b of btns) {{
+                    if ((b.innerText || '').trim().toLowerCase() === targetText.toLowerCase()) {{
+                        if (typeof b.click === 'function') b.click();
+                        return true;
+                    }}
+                }}
+                return false;
+            }}
+
+            function setSliderRatio(row, ratio) {{
+                if (!row) return false;
+                const clamped = Math.max(0.0, Math.min(1.0, ratio));
+                const rangeEl = row.querySelector('input[type="range"]');
+                if (rangeEl) {{
+                    const mn = parseFloat(rangeEl.min || '0');
+                    const mx = parseFloat(rangeEl.max || '100');
+                    const val = Math.round(mn + clamped * (mx - mn));
+                    return setReactValue(rangeEl, String(val));
+                }}
+                const ariaSlider = row.querySelector('[role="slider"]');
+                const track = (ariaSlider && ariaSlider.parentElement) || ariaSlider;
+                if (track && track.getBoundingClientRect) {{
+                    const rect = track.getBoundingClientRect();
+                    if (rect.width > 10) {{
+                        const x = rect.left + clamped * rect.width;
+                        const y = rect.top + rect.height / 2;
+                        for (const evType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {{
+                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, clientX: x, clientY: y }}));
+                        }}
+                        return true;
+                    }}
+                }}
+                return false;
+            }}
+
             if (data.mode === 'focused') {{
                 const active = document.activeElement;
                 if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {{
-                    return setReactValue(active, data.lyrics || data.style || data.title) ? 'focused_ok' : 'no_focus';
+                    const val = isLyricistBox(active) ? data.lyricist_prompt : (data.lyrics || data.style || data.title);
+                    return setReactValue(active, val) ? 'focused_ok' : 'no_focus';
                 }}
                 return 'no_focus';
+            }}
+
+            // Special Mode: Populate Suno "+ Lyricist" prompt box and click its orange ↑ Generate button
+            if (data.mode === 'lyricist_generate') {{
+                let found = findLyricistContainer();
+                if (!found) {{
+                    const allBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                    for (const b of allBtns) {{
+                        if (/lyricist|by line|auto/i.test((b.innerText || '').trim())) {{
+                            b.click();
+                            break;
+                        }}
+                    }}
+                    found = findLyricistContainer();
+                }}
+                if (found && found.textarea) {{
+                    setReactValue(found.textarea, data.lyricist_prompt);
+                    const clicked = clickGenerateInLyricist(found.container);
+                    return clicked ? 'lyricist_prompt,lyricist_generate' : 'lyricist_prompt';
+                }}
+                return 'lyricist_not_found';
             }}
 
             // 1. Ensure Custom Mode toggle is active if present
@@ -944,11 +1385,31 @@ class SunoBrowserView(QWidget):
                 }}
             }}
 
+            // Dismiss + Lyricist overlay so main Custom Lyrics box is unobstructed
+            if (data.mode === 'all' || data.mode === 'lyrics') {{
+                closeLyricistPopover();
+            }}
+
+            // 2. Expand "More Options" accordion if collapsed when filling all/negative/options
+            if (data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') {{
+                const moBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+                for (const b of moBtns) {{
+                    if (/more options/i.test((b.innerText || '').trim())) {{
+                        const expanded = b.getAttribute('aria-expanded');
+                        if (expanded === 'false' || !findRowByLabel(/weirdness/i)) {{
+                            b.click();
+                        }}
+                        break;
+                    }}
+                }}
+            }}
+
             const fields = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type])'))
                 .filter(el => el.offsetParent !== null);
 
             let lyricsEl = null, styleEl = null, titleEl = null, negEl = null;
             for (const el of fields) {{
+                if (isLyricistBox(el)) continue;
                 const hint = (
                     (el.placeholder || '') + ' ' +
                     (el.getAttribute('aria-label') || '') + ' ' +
@@ -956,7 +1417,7 @@ class SunoBrowserView(QWidget):
                     (el.id || '')
                 ).toLowerCase();
 
-                if (!lyricsEl && el.tagName === 'TEXTAREA' && /lyric|write your own|enter your own|verse|song words/i.test(hint)) {{
+                if (!lyricsEl && el.tagName === 'TEXTAREA' && /lyric|write your lyrics|write your own|enter your own|verse|song words/i.test(hint)) {{
                     lyricsEl = el;
                 }} else if (!styleEl && /style|genre|vibe|describe the style|sound/i.test(hint)) {{
                     styleEl = el;
@@ -967,22 +1428,52 @@ class SunoBrowserView(QWidget):
                 }}
             }}
 
-            // Fallback heuristic by textarea order on suno.com/create (Lyrics = largest/first textarea, Style = second)
-            const textareas = fields.filter(el => el.tagName === 'TEXTAREA');
-            if (!lyricsEl && textareas.length >= 1) lyricsEl = textareas[0];
-            if (!styleEl && textareas.length >= 2) styleEl = textareas[1];
+            // Fallback heuristic excluding + Lyricist popup textareas
+            const mainTextareas = fields.filter(el => el.tagName === 'TEXTAREA' && !isLyricistBox(el));
+            if (!lyricsEl && mainTextareas.length >= 1) lyricsEl = mainTextareas[0];
+            if (!styleEl && mainTextareas.length >= 2) styleEl = mainTextareas[1];
 
             let filled = [];
             if ((data.mode === 'all' || data.mode === 'title') && data.title && setReactValue(titleEl, data.title)) filled.push('title');
             if ((data.mode === 'all' || data.mode === 'style') && data.style && setReactValue(styleEl, data.style)) filled.push('style');
             if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics && setReactValue(lyricsEl, data.lyrics)) filled.push('lyrics');
-            if ((data.mode === 'all' || data.mode === 'negative') && data.negative && setReactValue(negEl, data.negative)) filled.push('negative');
+            if ((data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') && data.negative && setReactValue(negEl, data.negative)) filled.push('negative');
+
+            if ((data.mode === 'all' || data.mode === 'options') && data.more_options) {{
+                const mo = data.more_options;
+                if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender/i), mo.vocal_gender)) filled.push('gender');
+                if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode)) filled.push('max_mode');
+                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize/i), mo.personalize)) filled.push('personalize');
+
+                const durMap = {{ '2:00': 0.25, '2:30': 0.38, '3:00': 0.50, '3:30': 0.65, '4:00': 0.80 }};
+                if (mo.duration && durMap[mo.duration] !== undefined && setSliderRatio(findRowByLabel(/duration/i), durMap[mo.duration])) filled.push('duration');
+                if (typeof mo.weirdness === 'number' && setSliderRatio(findRowByLabel(/weirdness/i), mo.weirdness / 100.0)) filled.push('weirdness');
+                if (typeof mo.style_influence === 'number' && setSliderRatio(findRowByLabel(/style influence/i), mo.style_influence / 100.0)) filled.push('style_inf');
+
+                const varMap = {{ 'Tight': 0.20, 'Normal': 0.32, 'Balanced': 0.52, 'High': 0.82 }};
+                if (mo.variety && varMap[mo.variety] !== undefined && setSliderRatio(findRowByLabel(/variety/i), varMap[mo.variety])) filled.push('variety');
+            }}
+
+            if (data.auto_create && data.mode === 'all') {{
+                const btns = Array.from(document.querySelectorAll('button')).filter(b => b.offsetParent !== null);
+                for (const b of btns) {{
+                    const txt = (b.innerText || '').trim().toLowerCase();
+                    if ((txt === 'create' || txt.startsWith('create ')) && !b.disabled) {{
+                        b.click();
+                        filled.push('create_clicked');
+                        break;
+                    }}
+                }}
+            }}
             return filled.join(',') || 'copied_fallback';
         }})();
         """
 
     def _prepared_style_text(self) -> str:
         raw_style = self.txt_style.toPlainText().strip()
+        if not raw_style:
+            _, extracted_style = self._clean_lyrics_for_suno(self.txt_lyrics.toPlainText().strip())
+            raw_style = extracted_style
         if self.chk_auto_fit_style.isChecked() and raw_style:
             limit = self._get_engine_char_limit()
             if len(raw_style) > limit:
@@ -991,49 +1482,68 @@ class SunoBrowserView(QWidget):
                 return fitted
         return raw_style
 
-    def autofill_all_to_suno(self):
-        """Inject Title, Style, Lyrics, and Exclude tags into the embedded Suno page in 1 click."""
+    def autofill_all_to_suno(self, auto_create: bool = False):
+        """Inject clean Title, Style, Lyrics, Exclude & More Options into Suno (and optionally click Create)."""
         self.ensure_browser_initialized()
         title = self.txt_title.text().strip()
         style = self._prepared_style_text()
-        lyrics = self.txt_lyrics.toPlainText().strip()
+        raw_lyrics = self.txt_lyrics.toPlainText().strip()
+        cleaned_lyrics, _ = self._clean_lyrics_for_suno(raw_lyrics)
+        lyrics_clip = cleaned_lyrics if (hasattr(self, "chk_clean_suno_lyrics") and self.chk_clean_suno_lyrics.isChecked()) else raw_lyrics
         negative = self.txt_negative.text().strip()
 
-        # Always copy lyrics to clipboard as immediate paste ready backup
-        if lyrics:
-            QApplication.clipboard().setText(lyrics)
+        # Always copy clean lyrics to clipboard as immediate paste-ready backup
+        if lyrics_clip:
+            QApplication.clipboard().setText(lyrics_clip)
 
-        js = self._build_autofill_js(title, style, lyrics, negative, mode="all")
+        js = self._build_autofill_js(
+            title, style, raw_lyrics, negative, mode="all", auto_create=auto_create
+        )
         self._last_js_executed = js
 
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
         else:
-            self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & Lyrics copied to clipboard!")
+            self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
         orig = self.btn_autofill_all.text()
-        self.btn_autofill_all.setText("✓ Injected into Suno & Copied!")
+        self.btn_autofill_all.setText("🚀 Creating Song..." if auto_create else "✓ Injected Cleanly & Copied!")
         QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(orig))
+
+    def trigger_suno_lyricist_generate(self):
+        """Inject a clean song idea into Suno's '+ Lyricist' box and click its orange ↑ Generate button."""
+        self.ensure_browser_initialized()
+        prompt_txt = self._build_lyricist_prompt()
+        QApplication.clipboard().setText(prompt_txt)
+        js = self._build_autofill_js(mode="lyricist_generate", lyricist_prompt=prompt_txt)
+        self._last_js_executed = js
+        if self.web_page is not None:
+            self.web_page.runJavaScript(js, self._on_js_autofill_result)
+        else:
+            self.lbl_download_status.setText("✨ Copied clean Lyricist prompt for Suno ↑ Generate!")
 
     def _inject_single_field(self, field_mode: str):
         self.ensure_browser_initialized()
         title = self.txt_title.text().strip()
         style = self._prepared_style_text()
-        lyrics = self.txt_lyrics.toPlainText().strip()
+        raw_lyrics = self.txt_lyrics.toPlainText().strip()
+        cleaned_lyrics, _ = self._clean_lyrics_for_suno(raw_lyrics)
+        lyrics_clip = cleaned_lyrics if (hasattr(self, "chk_clean_suno_lyrics") and self.chk_clean_suno_lyrics.isChecked()) else raw_lyrics
         negative = self.txt_negative.text().strip()
 
         clip_map = {
             "title": title,
             "style": style,
-            "lyrics": lyrics,
+            "lyrics": lyrics_clip,
             "negative": negative,
-            "focused": lyrics or style or title,
+            "options": negative,
+            "focused": lyrics_clip or style or title,
         }
         clip_val = clip_map.get(field_mode, "")
         if clip_val:
             QApplication.clipboard().setText(clip_val)
 
-        js = self._build_autofill_js(title, style, lyrics, negative, mode=field_mode)
+        js = self._build_autofill_js(title, style, raw_lyrics, negative, mode=field_mode)
         self._last_js_executed = js
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
@@ -1069,7 +1579,7 @@ class SunoBrowserView(QWidget):
                 border: 1px solid {border};
                 border-radius: 8px;
             }}
-            QFrame#sunoQueueNavFrame, QFrame#sunoDownloadFrame {{
+            QFrame#sunoQueueNavFrame, QFrame#sunoDownloadFrame, QFrame#sunoMoreOptionsFrame {{
                 background-color: {inp};
                 border: 1px solid {border};
                 border-radius: 6px;
@@ -1103,7 +1613,8 @@ class SunoBrowserView(QWidget):
             self.btn_download_link, self.btn_float_hud, self.btn_fullscreen,
             self.btn_sync_from_studio, self.btn_prev, self.btn_next,
             self.btn_fill_title, self.btn_fill_style, self.btn_fill_lyrics, self.btn_fill_neg,
-            self.btn_fill_focused, self.btn_open_dl_folder, self.btn_load_dl_to_editor,
+            self.btn_toggle_more_opts, self.btn_fill_options,
+            self.btn_lyricist_gen, self.btn_fill_focused, self.btn_open_dl_folder, self.btn_load_dl_to_editor,
             self.btn_paste_quick_dl, self.btn_quick_dl, self.btn_open_full_dl,
         ]:
             if hasattr(self, b.__repr__() if False else "") or b is not None:
@@ -1143,6 +1654,9 @@ class SunoBrowserView(QWidget):
 
         self.btn_autofill_all.setStyleSheet(
             f"background: {acc_grad}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 6px; font-weight: 800; font-size: 11px;"
+        )
+        self.btn_suno_create.setStyleSheet(
+            "background: #ea580c; color: #ffffff; border: 1px solid #f97316; border-radius: 5px; font-weight: 800; font-size: 10px; padding: 2px 7px;"
         )
         self.btn_mark_done.setStyleSheet(
             "background: #065f46; color: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; font-weight: 800; font-size: 10.5px;"

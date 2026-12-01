@@ -10,11 +10,14 @@ Features:
 - Album Concept Arc Narratives (5-Track EP & 10-Track LP)
 """
 
+import hashlib
 import json
 import random
 import re
+import threading
+import time
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from app.config import CONFIG_DIR
 
 # ── 1. UNEXPECTED SETTINGS & ATMOSPHERES ──
@@ -307,20 +310,280 @@ class AntiClicheEngine:
         }
 
     @classmethod
-    def mutate_single_song_locally(cls, song_obj: dict, language: str = "Both") -> dict:
+    def normalize_title(cls, title: str) -> str:
+        """Strips remix/take parenthetical tags and normalizes whitespace/case for collision checks."""
+        clean = re.sub(r"\s*\([^)]*\)", "", str(title or "")).strip().lower()
+        return re.sub(r"\s+", " ", clean)
+
+    @classmethod
+    def compute_lyric_fingerprint(cls, lyrics: str) -> str:
+        """Computes a stable SHA-256 hash over non-tag lyric text for exact duplicate detection."""
+        body = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", str(lyrics or "").lower())
+        body = re.sub(r"[^\w\u1780-\u17ff]+", " ", body).strip()
+        if not body:
+            return ""
+        return hashlib.sha256(body.encode("utf-8", errors="ignore")).hexdigest()[:24]
+
+    @classmethod
+    def generate_fresh_title(
+        cls,
+        language: str = "English",
+        banned_titles: Optional[List[str]] = None,
+        seed_offset: int = 0,
+    ) -> str:
+        """Synthesizes a brand-new song title guaranteed not to match normalized banned titles."""
+        rng = random.Random(time.time_ns() ^ ((seed_offset + 1) * 2654435761))
+        norm_banned = {cls.normalize_title(t) for t in (banned_titles or []) if t}
+        norm_banned.update({cls.normalize_title(e.get("title", "")) for e in BatchMemoryVault.load_entries()})
+
+        lang_l = str(language or "").lower()
+        is_kh = ("khmer" in lang_l or "ខ្មែរ" in lang_l) and "both" not in lang_l and "bilingual" not in lang_l
+        is_bi = "both" in lang_l or "bilingual" in lang_l or "fusion" in lang_l
+
+        en_adj = [
+            "Amber", "Quiet", "Copper", "Paper", "Velvet", "Static", "Harbor", "Cedar",
+            "Coastal", "Evening", "Silver", "Window", "Broken", "Subway", "Sunday", "Porch",
+            "Midnight", "Distant", "Open", "Warm", "Dusty", "Faded", "Last", "Glass",
+        ]
+        en_noun = [
+            "Windshield", "Receipt", "Platform", "Coffee Cup", "Porchlight", "Turnpike",
+            "Headlights", "Postcard", "Dashboard", "Stairwell", "Coastline", "Pocket Watch",
+            "Train Car", "Voicemail", "Crosswalk", "Keyring", "Radio", "Horizon", "Footsteps",
+        ]
+        en_tail = [
+            "", " on 4th Street", " Before Dawn", " in November", " After Rain",
+            " by the Harbor", " Without You", " Until Morning", " Down Highway 9",
+        ]
+        kh_lead = [
+            "កាហ្វេត្រជាក់", "ស្ពានជ្រោយចង្វារ", "សំបុត្រមិនទាន់ផ្ញើ", "ផ្លូវលំក្រហម",
+            "ម៉ោងពីរទៀបភ្លឺ", "កូនសោចាស់", "បង្អួចមាត់ទន្លេ", "រថភ្លើងចុងក្រោយ",
+            "អាវរងារចាស់", "ផ្កាម្លិះក្រៀម", "រដូវភ្លៀងធ្លាក់", "ពន្លឺចន្ទស្ទឹងសង្កែ",
+            "តុឈើហាងចាស់", "កំណត់ត្រាស្ងាត់", "ថ្ងៃលិចខេត្តកំពត", "ភ្លើងស្តុបកណ្ដាលយប់",
+        ]
+        kh_tail = [
+            "ក្រោយភ្លៀងរលឹម", "ក្នុងសារសំឡេង", "កណ្ដាលក្រុងស្ងាត់", "មិនទាន់រលុប",
+            "ក្បែរមាត់ព្រែក", "នៅខ្នងភ្នំបូកគោ", "ថ្ងៃជិតបែកគ្នា", "ក្នុងកាបូបចាស់",
+            "ក្រោមដំបូលស័ង្កសី", "មុនថ្ងៃរះថ្មី", "លើស្ពានមេគង្គ", "សល់ត្រឹមការចងចាំ",
+        ]
+
+        for _ in range(48):
+            if is_bi:
+                cand = f"{rng.choice(kh_lead)} ({rng.choice(en_adj)} {rng.choice(en_noun)})"
+            elif is_kh:
+                cand = f"{rng.choice(kh_lead)} {rng.choice(kh_tail)}"
+            else:
+                cand = f"{rng.choice(en_adj)} {rng.choice(en_noun)}{rng.choice(en_tail)}"
+            if cls.normalize_title(cand) not in norm_banned:
+                return cand
+
+        serial = (time.time_ns() % 9000) + 1000
+        return f"បទនិពន្ធថ្មី #{serial}" if is_kh else f"{rng.choice(en_adj)} {rng.choice(en_noun)} #{serial}"
+
+    @classmethod
+    def compose_unique_song_sections(
+        cls,
+        title: str,
+        language: str = "English",
+        theme: str = "",
+        genre: str = "Modern Pop",
+        bpm: str = "120 BPM",
+        key: str = "Am",
+        seed_offset: int = 0,
+    ) -> str:
+        """Composes varied, non-repeating verse/chorus/bridge sections anchored in everyday imagery."""
+        rng = random.Random(time.time_ns() ^ ((hash(title) & 0xFFFFFFFF) + seed_offset * 977))
+        lang_l = str(language or "").lower()
+        is_kh = ("khmer" in lang_l or "ខ្មែរ" in lang_l) and "both" not in lang_l and "bilingual" not in lang_l
+        is_bi = "both" in lang_l or "bilingual" in lang_l or "fusion" in lang_l
+
+        chords_map = {
+            "Am": ("Am", "F", "C", "G"),
+            "Dm": ("Dm", "Bb", "F", "C"),
+            "Em": ("Em", "C", "G", "D"),
+            "F#m": ("F#m", "D", "A", "E"),
+            "Cm": ("Cm", "Ab", "Eb", "Bb"),
+            "C": ("C", "G", "Am", "F"),
+            "G": ("G", "D", "Em", "C"),
+        }
+        c1, c2, c3, c4 = chords_map.get(key, ("Am", "F", "C", "G"))
+        clean_theme = re.sub(r"[\r\n\[\]]+", " ", str(theme or "")).strip()[:48]
+
+        if is_kh or is_bi:
+            obj_a = rng.choice(EVERYDAY_REAL_OBJECTS_KH)
+            obj_b = rng.choice([o for o in EVERYDAY_REAL_OBJECTS_KH if o != obj_a] or EVERYDAY_REAL_OBJECTS_KH)
+            setting_kh = rng.choice(KHMER_UNEXPECTED_SETTINGS)
+            conflict_kh = rng.choice(KHMER_EMOTIONAL_CONFLICTS)
+            v1_lines = [
+                f"[{c1}] នៅ{setting_kh.split('ដែល')[0].strip()}",
+                f"[{c2}] ដៃកាន់{obj_a} ទាំងចិត្តនៅនឹក",
+                f"[{c3}] {clean_theme or 'រឿងរ៉ាវពិតយើង'} ហាក់ដូចទើបកើតម្សិលមិញ",
+                f"[{c4}] សំឡេងនាឡិកាដើរស្ងាត់ៗ កាត់យប់ជ្រៅ",
+            ]
+            v2_lines = [
+                f"[{c1}] ភ្លេចខ្លួនម្តងៗ ងាកមើល{obj_b}",
+                f"[{c2}] {conflict_kh[:58]}",
+                f"[{c3}] ទុកពាក្យសម្ដីមិនហ៊ាននិយាយ ក្នុងសារសំឡេងចាស់",
+                f"[{c4}] បើកបង្អួចទទួលខ្យល់ព្រឹក ឱ្យធូរស្រាលចិត្ត",
+            ]
+            if is_bi:
+                en_hook_pairs = [
+                    ("Keep the porchlight off tonight, I finally found my pace", "Every mile past yesterday leaves a calmer, clearer space"),
+                    ("Fold the map and lock the door, I don't need yesterday", "Turning quiet ordinary nights into songs we meant to play"),
+                    ("Two warm cups become just one on a sunlit kitchen floor", "Learning how to breathe again without waiting by the door"),
+                ]
+                h1, h2 = rng.choice(en_hook_pairs)
+                chorus_lines = [
+                    "[Chorus: Bilingual Hook — Khmer Emotion + English Anthem]",
+                    f"[{c2}] {title} — {h1}",
+                    f"[{c3}] {h2}",
+                    f"[{c1}] សំឡេងបេះដូងខ្មែរ បន្លឺឆ្លងកាត់ពេលវេលា",
+                    f"[{c4}] Moving forward stronger now, no shadow left behind!",
+                ]
+            else:
+                kh_hook_pairs = [
+                    ("បើទោះជាថ្ងៃនេះផ្លូវបែកជាពីរ ក៏អរគុណគ្រប់អនុស្សាវរីយ៍", "ទុកឱ្យពេលវេលាជួយព្យាបាល ដួងចិត្តរឹងមាំជាងមុនទៀត"),
+                    ("ឈរមើលមេឃភ្លឺក្រោយភ្លៀងរលឹម ដង្ហើមថ្មីចាប់ផ្ដើមឡើង", "ក្ដីស្រឡាញ់មិនមែនជាការឃុំឃាំង តែជាការជូនពរឱ្យគេសុខ"),
+                    ("សំឡេងចម្រៀងនេះផ្ញើជូនមេឃា ជំនួសពាក្យលាដ៏ស្មោះត្រង់", "បោះជំហានថ្មីលើដីសុវណ្ណ ដោយស្នាមញញឹមពិតប្រាកដ"),
+                ]
+                kh1, kh2 = rng.choice(kh_hook_pairs)
+                chorus_lines = [
+                    "[បន្ទរ: Chorus - ចង្វាក់ច្បាស់ មនោសញ្ចេតនាជ្រាលជ្រៅ]",
+                    f"[{c2}] ឱ! «{title}» អើយ — {kh1}",
+                    f"[{c3}] {kh2}",
+                    f"[{c1}] {obj_a} នៅតែរំលឹក តែចិត្តលែងឈឺដូចគ្រាមុន",
+                    f"[{c4}] ថ្ងៃស្អែកនៅរង់ចាំ ដំណើរថ្មីរបស់យើង!",
+                ]
+            return "\n".join([
+                f"[Style: {genre}, {bpm}, Key: {key}, Organic Human Storytelling]",
+                "",
+                f"[Intro: {bpm}, Key: {key}, Intimate Studio Acoustic & Tape Warmth]",
+                f"[{c1}] [{c2}] [{c3}] [{c4}]",
+                "",
+                "[វគ្គ១: Verse 1 - ការរៀបរាប់តាមវត្ថុពិត]",
+                *v1_lines,
+                "",
+                *chorus_lines,
+                "",
+                "[វគ្គ២: Verse 2 - មុំមើលថ្មី]",
+                *v2_lines,
+                "",
+                "[Bridge: ការផ្លាស់ប្តូរអារម្មណ៍]",
+                f"[{c3}] គ្មាននរណាខុស គ្មាននរណាត្រូវ គ្រាន់តែពេលវេលាផ្លាស់ប្តូរ",
+                f"[{c4}] ដោះលែងអតីត ដើម្បីឱ្យបេះដូងស្គាល់ពន្លឺព្រឹកថ្មី!",
+                "",
+                "[Outro]",
+                f"[{c1}] ({title}...) [{c4}] [{c1}]",
+                "[End]",
+            ])
+
+        # English unique composer
+        setting_en = rng.choice(ENGLISH_UNEXPECTED_SETTINGS)
+        obj_a = rng.choice(EVERYDAY_REAL_OBJECTS_EN)
+        obj_b = rng.choice([o for o in EVERYDAY_REAL_OBJECTS_EN if o != obj_a] or EVERYDAY_REAL_OBJECTS_EN)
+        pov_en = rng.choice(HUMAN_POV_ANGLES_EN)
+        conflict_en = rng.choice(ENGLISH_EMOTIONAL_CONFLICTS)
+
+        verse_rhyme_sets = [
+            (
+                f"Sitting by {setting_en.lower()} watching evening traffic glide",
+                f"With {obj_a} sitting quiet on the passenger side",
+                f"{clean_theme or pov_en.capitalize()} still lingers in the cedar-scented air",
+                f"Tracing every detail like you were standing there",
+            ),
+            (
+                f"Rain taps soft outside {setting_en.lower()} while the heaters hum",
+                f"Found {obj_a} wrapped in foil, wondering what we've become",
+                f"{pov_en.capitalize()}, weighing every word I left unsaid",
+                f"Counting slow green streetlights down the avenue ahead",
+            ),
+            (
+                f"Morning spills across the sill above {setting_en.lower()}",
+                f"Left {obj_a} beside the kettle as the quiet settles in",
+                f"{clean_theme or pov_en.capitalize()} hits different in the sober light of day",
+                f"Packing up the little things we never threw away",
+            ),
+        ]
+        chorus_sets = [
+            (
+                f"[{c2}] Calling out \"{title}\" across an open midnight lane",
+                f"[{c3}] Washing off the static in the cold November rain",
+                f"[{c1}] {conflict_en}",
+                f"[{c4}] Hands steady on the wheel until the morning breaks again!",
+            ),
+            (
+                f"[{c2}] Here inside \"{title}\", I finally see it clear",
+                f"[{c3}] All the noise we carried never had to keep us here",
+                f"[{c1}] {conflict_en}",
+                f"[{c4}] Letting go the weight of every half-remembered year!",
+            ),
+            (
+                f"[{c2}] Turning up \"{title}\" on an old dashboard radio",
+                f"[{c3}] Funny how the miles heal the places you outgrow",
+                f"[{c1}] {conflict_en}",
+                f"[{c4}] Stepping through the doorway where the open breezes blow!",
+            ),
+        ]
+        v_lines = rng.choice(verse_rhyme_sets)
+        c_lines = rng.choice(chorus_sets)
+
+        return "\n".join([
+            f"[Style: {genre}, {bpm}, Key: {key}, Warm Analog Vocal Realism]",
+            "",
+            f"[Intro: {bpm}, Key: {key}, {genre}]",
+            f"[{c1}] [{c2}] [{c3}] [{c4}]",
+            "",
+            "[Verse 1: Concrete Sensory Scene]",
+            f"[{c1}] {v_lines[0]}",
+            f"[{c2}] {v_lines[1]}",
+            f"[{c3}] {v_lines[2]}",
+            f"[{c4}] {v_lines[3]}",
+            "",
+            "[Pre-Chorus: Rising Groove]",
+            f"[{c3}] One deep breath beside {obj_b}",
+            f"[{c4}] Turning every closed-off room into a place to breathe",
+            "",
+            "[Chorus: Anthemic Original Hook]",
+            *c_lines,
+            "",
+            "[Verse 2: Perspective Shift]",
+            f"[{c1}] Found {obj_b} near the coat rack by the door",
+            f"[{c2}] Funny how it doesn't hurt the way it did before",
+            f"[{c3}] Sun breaks clean across the counter while the coffee cools",
+            f"[{c4}] Writing down a brand-new chorus by a different set of rules",
+            "",
+            "[Bridge: Emotional Turning Point]",
+            f"[{c3}] Maybe losing the script was the cleanest start we made",
+            f"[{c4}] Watching yesterday's shadows gently start to fade!",
+            "",
+            "[Final Chorus]",
+            *c_lines,
+            "",
+            "[Outro]",
+            f"[{c1}] ({title}...) [{c4}] [{c1}]",
+            "[End]",
+        ])
+
+    @classmethod
+    def mutate_single_song_locally(
+        cls,
+        song_obj: dict,
+        language: str = "Both",
+        banned_titles: Optional[List[str]] = None,
+        seed_offset: int = 0,
+    ) -> dict:
         """
-        Mutates a single song in-place:
-        Injects a fresh angle, modulates the key/BPM, rewrites hooks,
-        and ensures zero repetition from previous version.
+        Rebuilds a colliding or stale track with a genuinely new title, modulated BPM/key,
+        and freshly composed sensory verses & chorus hook so zero duplicate text remains.
         """
         mutated = song_obj.copy()
         cur_title = song_obj.get("title", "Untitled")
-        cur_genre = song_obj.get("genre", "Pop")
+        cur_genre = song_obj.get("genre", "Modern Pop")
+        rng = random.Random(time.time_ns() ^ ((seed_offset + 1) * 1315423911))
 
         # Modulation of BPM by +/- 4-8 BPM
         try:
-            bpm_val = int("".join(filter(str.isdigit, song_obj.get("bpm", "120")[:4])))
-            shift = random.choice([-6, -4, 4, 6])
+            bpm_val = int("".join(filter(str.isdigit, str(song_obj.get("bpm", "120"))[:4])) or "120")
+            shift = rng.choice([-7, -5, -4, 4, 5, 7])
             new_bpm = max(68, min(165, bpm_val + shift))
             mutated["bpm"] = f"{new_bpm} BPM"
         except Exception:
@@ -330,12 +593,25 @@ class AntiClicheEngine:
         keys = ["Am", "C", "Em", "G", "Dm", "F", "Bm", "D", "F#m", "A", "C#m", "E"]
         cur_key = song_obj.get("key", "C")
         avail_keys = [k for k in keys if k != cur_key]
-        mutated["key"] = random.choice(avail_keys)
+        new_key = rng.choice(avail_keys)
+        mutated["key"] = new_key
 
-        # Suffix / Mutation Title
-        mutation_tags = ["(Reimagined)", "(Midnight Mix)", "(Acoustic Cut)", "(After Hours)", "(Cinematic VIP)"]
-        base_title = re.sub(r"\s*\([^)]*\)", "", cur_title).strip()
-        mutated["title"] = f"{base_title} {random.choice(mutation_tags)}"
+        # Synthesize a truly unused new title instead of adding suffix tags to an already-used base title
+        combined_banned = list(banned_titles or []) + ([cur_title] if cur_title else [])
+        new_title = cls.generate_fresh_title(language=language, banned_titles=combined_banned, seed_offset=seed_offset)
+        mutated["title"] = new_title
+
+        # Rebuild fresh unique lyrics if existing lyrics look similar or came from a duplicate collision
+        new_lyrics = cls.compose_unique_song_sections(
+            title=new_title,
+            language=language,
+            theme=str(song_obj.get("album_role") or cur_genre),
+            genre=cur_genre,
+            bpm=mutated["bpm"],
+            key=new_key,
+            seed_offset=seed_offset + rng.randint(1, 9999),
+        )
+        mutated["lyrics"] = new_lyrics
 
         # Recalculate freshness
         novelty = cls.calculate_novelty_score(mutated["title"], mutated.get("lyrics", ""), language)
@@ -464,11 +740,12 @@ class AntiClicheEngine:
 
 class BatchMemoryVault:
     """
-    Persistent Cross-Session Lyric Fingerprint Vault (~/.lyric_ai_writer/batch_memory_vault.json).
-    Stores the last 300 generated song titles, chorus hooks, and themes across restarts
-    so newly generated batch tracks never duplicate old songs.
+    Persistent Cross-Session Global Song Vault (~/.lyric_ai_writer/batch_memory_vault.json).
+    Tracks normalized song titles, lyric SHA-256 fingerprints, chorus hooks, and condensed
+    lyric samples across ALL creation tabs (Batch, Wizard, Visual, Editor, Clone) and across restarts.
     """
-    MAX_ENTRIES = 300
+    MAX_ENTRIES = 2000
+    _lock = threading.Lock()
 
     @classmethod
     def _vault_path(cls) -> Path:
@@ -481,8 +758,9 @@ class BatchMemoryVault:
         if not p.exists():
             return []
         try:
-            with open(p, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            with cls._lock:
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
             if isinstance(data, list):
                 return [e for e in data if isinstance(e, dict) and e.get("title")]
         except Exception:
@@ -493,37 +771,113 @@ class BatchMemoryVault:
     def save_entries(cls, entries: List[Dict[str, str]]) -> None:
         try:
             trimmed = entries[-cls.MAX_ENTRIES:]
-            with open(cls._vault_path(), "w", encoding="utf-8") as f:
-                json.dump(trimmed, f, ensure_ascii=False, indent=2)
+            with cls._lock:
+                with open(cls._vault_path(), "w", encoding="utf-8") as f:
+                    json.dump(trimmed, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
 
     @classmethod
-    def record_songs(cls, songs: List[Dict]) -> int:
-        """Adds newly generated songs to persistent vault, deduplicating by title."""
+    def is_duplicate(cls, title: str, lyrics: str, threshold: float = 0.45) -> Tuple[bool, str]:
+        """Checks normalized title, SHA-256 lyric fingerprint, chorus hook, and cross-session similarity."""
         entries = cls.load_entries()
-        existing_lower = {e.get("title", "").strip().lower() for e in entries}
+        if not entries:
+            return False, ""
+
+        title_norm = AntiClicheEngine.normalize_title(title)
+        fp = AntiClicheEngine.compute_lyric_fingerprint(lyrics)
+        hook = AntiClicheEngine.extract_chorus_hook(lyrics)
+        hook_norm = re.sub(r"[^\w\u1780-\u17ff]+", " ", hook.lower()).strip()
+
+        for e in entries:
+            e_base = e.get("base_title") or AntiClicheEngine.normalize_title(e.get("title", ""))
+            if title_norm and e_base and title_norm == e_base:
+                return True, f"Duplicate normalized title: '{e.get('title', '')}'"
+            if fp and e.get("fingerprint") and fp == e.get("fingerprint"):
+                return True, f"Identical lyrics fingerprint matching '{e.get('title', '')}'"
+            e_hook_norm = e.get("hook_norm") or re.sub(r"[^\w\u1780-\u17ff]+", " ", str(e.get("hook", "")).lower()).strip()
+            if len(hook_norm) >= 12 and e_hook_norm and hook_norm == e_hook_norm:
+                return True, f"Repeated chorus hook from '{e.get('title', '')}'"
+
+        # Cross-session vocabulary similarity check against stored vault snippets/hooks
+        for e in entries[-180:]:
+            compare_text = f"{e.get('hook', '')}\n{e.get('lyrics_sample', '')}".strip()
+            if not compare_text:
+                continue
+            sim = AntiClicheEngine.compute_similarity(title, lyrics, e.get("title", ""), compare_text)
+            if sim >= threshold:
+                return True, f"High similarity ({int(sim * 100)}%) to '{e.get('title', '')}'"
+
+        return False, ""
+
+    @classmethod
+    def record_songs(cls, songs: List[Dict], source_tab: str = "Batch") -> int:
+        """Adds newly generated songs to persistent global vault, deduplicating by base title and lyric hash."""
+        entries = cls.load_entries()
+        existing_base = {
+            e.get("base_title") or AntiClicheEngine.normalize_title(e.get("title", ""))
+            for e in entries
+        }
+        existing_fp = {e.get("fingerprint") for e in entries if e.get("fingerprint")}
+
         for s in songs:
             t = str(s.get("title", "")).strip()
+            lyr = str(s.get("lyrics", "")).strip()
             if not t:
                 continue
-            tl = t.lower()
-            if tl in existing_lower:
+            base_t = AntiClicheEngine.normalize_title(t)
+            fp = AntiClicheEngine.compute_lyric_fingerprint(lyr)
+            if (base_t and base_t in existing_base) or (fp and fp in existing_fp):
                 continue
-            hook = AntiClicheEngine.extract_chorus_hook(str(s.get("lyrics", "")))
+
+            hook = AntiClicheEngine.extract_chorus_hook(lyr)
+            hook_norm = re.sub(r"[^\w\u1780-\u17ff]+", " ", hook.lower()).strip()
+            condensed = re.sub(r"\[[^\]]*\]|\([^)]*\)|\s+", " ", lyr).strip()[:280]
             entries.append({
                 "title": t,
+                "base_title": base_t,
                 "hook": hook,
+                "hook_norm": hook_norm,
+                "fingerprint": fp,
+                "lyrics_sample": condensed,
+                "source_tab": str(s.get("source_tab", source_tab)),
                 "genre": str(s.get("genre", "")),
                 "bpm": str(s.get("bpm", "")),
                 "key": str(s.get("key", "")),
+                "ts": int(time.time()),
             })
-            existing_lower.add(tl)
+            if base_t:
+                existing_base.add(base_t)
+            if fp:
+                existing_fp.add(fp)
         cls.save_entries(entries)
         return len(entries)
 
     @classmethod
-    def get_banned_titles_and_hooks(cls, max_titles: int = 60, max_hooks: int = 25) -> Tuple[List[str], List[str]]:
+    def record_single_song(
+        cls,
+        title: str,
+        lyrics: str,
+        genre: str = "",
+        bpm: str = "",
+        key: str = "",
+        source_tab: str = "Studio",
+    ) -> int:
+        """Records a single song generated from Wizard, Visual, Editor, or Clone into the Global Vault."""
+        return cls.record_songs(
+            [{
+                "title": title,
+                "lyrics": lyrics,
+                "genre": genre,
+                "bpm": bpm,
+                "key": key,
+                "source_tab": source_tab,
+            }],
+            source_tab=source_tab,
+        )
+
+    @classmethod
+    def get_banned_titles_and_hooks(cls, max_titles: int = 120, max_hooks: int = 40) -> Tuple[List[str], List[str]]:
         entries = cls.load_entries()
         recent = entries[-max_titles:]
         titles = [e["title"] for e in recent if e.get("title")]
@@ -537,4 +891,7 @@ class BatchMemoryVault:
     @classmethod
     def clear(cls) -> None:
         cls.save_entries([])
+
+
+GlobalSongVault = BatchMemoryVault
 

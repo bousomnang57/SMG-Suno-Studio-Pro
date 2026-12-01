@@ -94,26 +94,32 @@ class HumanizerEngine:
         raw_sensory = 70 + (sensory_hits * 5) - (len(cliches_found) * 12)
         sensory_score = max(45, min(99, raw_sensory))
 
-        # 2. Vocal Breathability & Phrasing Score (0-100)
-        breath_indicators = ["[breath]", "[inhale]", "[sigh]", "[pause]", "[voice crack]", "[spoken]", "[hesitation]", "[falsetto]", "[whisper]", "(អើយ", "(ហឹម", "(ចាំ", "[ដកដង្ហើម]", "[ខ្សឹប]", "..."]
+        # 2. Vocal Breathability & Natural Cadence Score (0-100)
+        # Reward natural punctuation, pauses, contractions & concise vocal cues without verbose bracket clutter
+        breath_indicators = ["[breath]", "[whisper]", "[spoken]", "...", "—", "(oh", "(yeah", "(អើយ", "(ហឹម"]
         breath_hits = sum(1 for b in breath_indicators if b in lyrics_lower)
-        has_natural_pauses = "\n\n" in lyrics or "..." in lyrics or any(b in lyrics_lower for b in breath_indicators)
-        raw_breath = 65 + (breath_hits * 8) + (8 if has_natural_pauses else 0)
+        contractions = len(re.findall(r"\b(?:i'm|you're|we're|don't|can't|won't|it's|that's|i've|we've|ain't|wanna|gonna)\b", lyrics_lower))
+        verbose_tags = len(re.findall(r"\[[^\]]{34,}\]", lyrics))
+        has_natural_pauses = "\n\n" in lyrics or "..." in lyrics or breath_hits > 0
+        raw_breath = 68 + min(18, breath_hits * 5) + min(12, contractions * 2) + (6 if has_natural_pauses else 0) - (verbose_tags * 4)
         breath_score = max(50, min(99, raw_breath))
 
         # 3. Dynamic Emotional Arc & Vulnerability Score (0-100)
-        has_bridge = any(tag in lyrics_lower for tag in ["[bridge]", "[ស្ពាន]", "[emotional epiphany]", "[vocal breakdown]"])
-        has_intro_outro = any(tag in lyrics_lower for tag in ["[intro]", "[outro]", "[fade]"])
+        has_bridge = any(tag in lyrics_lower for tag in ["[bridge", "[ស្ពាន", "[តភ្ជាប់ផ្លាស់ប្តូរ"])
+        has_intro_outro = any(tag in lyrics_lower for tag in ["[intro", "[outro", "[អារម្ភកថា", "[បញ្ចប់"])
         raw_vuln = 70 + (18 if has_bridge else 0) + (10 if has_intro_outro else 0)
-        # Check if bridge has more than 2 lines
         if has_bridge:
             raw_vuln += 5
         vulnerability_score = max(55, min(99, raw_vuln))
 
         # 4. Organic Acoustic Warmth Score (0-100)
-        warmth_keywords = ["live pocket", "behind-the-beat", "tape", "warm", "saturation", "room mic", "un-quantized", "fret", "analog", "groove", "vibrato", "tro u", "chapei", "acoustic", "intimate", "natural"]
+        warmth_keywords = [
+            "live pocket", "behind-the-beat", "tape", "warm", "saturation", "room mic",
+            "un-quantized", "fret", "analog", "groove", "vibrato", "tro u", "chapei",
+            "acoustic", "intimate", "natural", "u47", "u87", "neve", "condenser", "breath",
+        ]
         warmth_hits = sum(1 for w in warmth_keywords if w in style_lower)
-        raw_warmth = 68 + (warmth_hits * 8)
+        raw_warmth = 68 + (warmth_hits * 7)
         groove_score = max(50, min(99, raw_warmth))
 
         # Weighted Overall Authenticity Score
@@ -158,10 +164,11 @@ class HumanizerEngine:
     @staticmethod
     def humanize_lyrics_locally(lyrics: str, language: str = "English") -> str:
         """
-        Fast local transformation that converts lyrics into natural human singing cadences:
-        - Injects natural breath marks and emotional pauses
-        - Replaces common AI cliché words with sensory objects
-        - Enhances Bridge with emotional revelation
+        Converts stiff AI-looking lyrics into clean, singable human-songwriter cadences:
+        - Strips repetitive verbose performance brackets that AI vocalists sing aloud
+        - Replaces robotic AI clichés with concrete everyday sensory objects
+        - Applies natural spoken contractions for conversational billboard prosody
+        - Adds subtle bridge revelation if missing, keeping tags Suno/Udio-clean
         """
         if not lyrics:
             return lyrics
@@ -169,160 +176,147 @@ class HumanizerEngine:
         is_kh = "khmer" in language.lower() or "ខ្មែរ" in language.lower() or any('\u1780' <= c <= '\u17ff' for c in lyrics)
         lines = lyrics.split("\n")
         new_lines = []
-
-        in_verse = False
-        in_chorus = False
-        in_bridge = False
         has_bridge_seen = False
 
-        for i, line in enumerate(lines):
+        verbose_noise = {
+            "[intimate close-mic • quiet inhale]",
+            "[deep inhale before belt • raw emotion]",
+            "[music drops out • vulnerable confession]",
+            "[soft breath fade • acoustic room decay]",
+            "[ដកដង្ហើមវែង • ច្រៀងយ៉ាងស្រទន់]",
+            "[ផ្ទុះសំនៀងពេញទំហឹង • (អើយ...)]",
+            "[ភ្លេងថយស្ងាត់ • បង្ហាញការពិតក្នុងបេះដូង]",
+            "[ដកដង្ហើមធំ • សំឡេងរសាត់បាត់ទៅ...]",
+        }
+        en_contractions = [
+            (r"\bI am\b", "I'm"),
+            (r"\byou are\b", lambda m: ("You're" if m.group(0)[0].isupper() else "you're")),
+            (r"\bwe are\b", lambda m: ("We're" if m.group(0)[0].isupper() else "we're")),
+            (r"\bthey are\b", lambda m: ("They're" if m.group(0)[0].isupper() else "they're")),
+            (r"\bit is\b", lambda m: ("It's" if m.group(0)[0].isupper() else "it's")),
+            (r"\bthat is\b", lambda m: ("That's" if m.group(0)[0].isupper() else "that's")),
+            (r"\bcannot\b", lambda m: ("Can't" if m.group(0)[0].isupper() else "can't")),
+            (r"\bdo not\b", lambda m: ("Don't" if m.group(0)[0].isupper() else "don't")),
+            (r"\bdoes not\b", lambda m: ("Doesn't" if m.group(0)[0].isupper() else "doesn't")),
+            (r"\bdid not\b", lambda m: ("Didn't" if m.group(0)[0].isupper() else "didn't")),
+            (r"\bwill not\b", lambda m: ("Won't" if m.group(0)[0].isupper() else "won't")),
+            (r"\bwould not\b", lambda m: ("Wouldn't" if m.group(0)[0].isupper() else "wouldn't")),
+            (r"\bI will\b", "I'll"),
+            (r"\bI have\b", "I've"),
+        ]
+        cliche_seq = 0
+
+        for line in lines:
             stripped = line.strip()
+            low_s = stripped.lower()
 
-            # Handle Section Tags
+            if low_s in verbose_noise:
+                continue
+
             if stripped.startswith("[") and stripped.endswith("]"):
-                tag_lower = stripped.lower()
-                if "verse" in tag_lower or "វគ្គ" in tag_lower:
-                    in_verse = True
-                    in_chorus = False
-                    in_bridge = False
-                    new_lines.append(stripped)
-                    if is_kh:
-                        new_lines.append("  [ដកដង្ហើមវែង • ច្រៀងយ៉ាងស្រទន់]")
-                    else:
-                        new_lines.append("  [Intimate Close-Mic • Quiet Inhale]")
-                    continue
-                elif "chorus" in tag_lower or "បន្ទរ" in tag_lower:
-                    in_verse = False
-                    in_chorus = True
-                    in_bridge = False
-                    new_lines.append(stripped)
-                    if is_kh:
-                        new_lines.append("  [ផ្ទុះសំនៀងពេញទំហឹង • (អើយ...)]")
-                    else:
-                        new_lines.append("  [Deep Inhale Before Belt • Raw Emotion]")
-                    continue
-                elif "bridge" in tag_lower or "ស្ពាន" in tag_lower:
-                    in_verse = False
-                    in_chorus = False
-                    in_bridge = True
+                if "bridge" in low_s or "ស្ពាន" in low_s or "តភ្ជាប់ផ្លាស់ប្តូរ" in low_s:
                     has_bridge_seen = True
-                    new_lines.append(stripped)
-                    if is_kh:
-                        new_lines.append("  [ភ្លេងថយស្ងាត់ • បង្ហាញការពិតក្នុងបេះដូង]")
-                    else:
-                        new_lines.append("  [Music Drops Out • Vulnerable Confession]")
-                    continue
-                elif "outro" in tag_lower:
-                    new_lines.append(stripped)
-                    if is_kh:
-                        new_lines.append("  [ដកដង្ហើមធំ • សំឡេងរសាត់បាត់ទៅ...]")
-                    else:
-                        new_lines.append("  [Soft Breath Fade • Acoustic Room Decay]")
-                    continue
-                else:
-                    new_lines.append(stripped)
-                    continue
+                new_lines.append(stripped)
+                continue
 
-            # Skip empty lines
             if not stripped:
                 new_lines.append(line)
                 continue
 
-            # Replace Clichés in text
-            mod_line = stripped
-            if is_kh:
-                for idx, c in enumerate(AI_CLICHES_KH):
-                    if c in mod_line:
-                        repl = SENSORY_OBJECTS_KH[idx % len(SENSORY_OBJECTS_KH)]
-                        mod_line = mod_line.replace(c, repl)
-            else:
-                for idx, c in enumerate(AI_CLICHES_EN):
-                    if c in mod_line.lower():
-                        repl = SENSORY_OBJECTS_EN[idx % len(SENSORY_OBJECTS_EN)]
-                        # Case insensitive replace
-                        pattern = re.compile(re.escape(c), re.IGNORECASE)
-                        mod_line = pattern.sub(repl, mod_line)
+            # Clean legacy inline breath noise if previously stamped
+            mod_line = stripped.replace(" ... [gentle breath]", "").strip()
 
-            # Occasionally inject natural breath / conversational ad-lib on key lines
-            if in_verse and (i % 4 == 0) and not stripped.startswith("("):
-                if is_kh:
-                    mod_line = f"{mod_line} (ហឹម...)"
-                else:
-                    mod_line = f"{mod_line} ... [gentle breath]"
+            if is_kh:
+                for c in AI_CLICHES_KH:
+                    if c in mod_line:
+                        mod_line = mod_line.replace(c, SENSORY_OBJECTS_KH[cliche_seq % len(SENSORY_OBJECTS_KH)])
+                        cliche_seq += 1
+            else:
+                for c in AI_CLICHES_EN:
+                    if c in mod_line.lower():
+                        repl = SENSORY_OBJECTS_EN[cliche_seq % len(SENSORY_OBJECTS_EN)]
+                        cliche_seq += 1
+                        mod_line = re.sub(re.escape(c), repl, mod_line, flags=re.IGNORECASE)
+                for pat, rep in en_contractions:
+                    mod_line = re.sub(pat, rep, mod_line, flags=re.IGNORECASE if pat != r"\bI am\b" and pat != r"\bI will\b" and pat != r"\bI have\b" else 0)
 
             new_lines.append(mod_line)
 
-        # If no bridge was in the song, inject an authentic human revelation bridge
         if not has_bridge_seen and len(lines) > 8:
             if is_kh:
                 bridge_insert = [
                     "",
-                    "[Bridge - ការពិតលាក់កំបាំង]",
-                    "  [ភ្លេងថយស្ងាត់ • សំឡេងច្រៀងទោល]",
-                    "ទើបតែដឹងថា ការស្រឡាញ់ពិតមិនមែនការទាមទារ (អើយ...)",
-                    "គឺការព្រមឈរមើលសុភមង្គលអូន ទោះបេះដូងបងឈឺចាប់",
-                    "រាត្រីនេះភ្លៀងធ្លាក់លើផ្លូវដដែល តែគ្មានរូបអូនទៀតទេ...",
-                    ""
+                    "[Bridge]",
+                    "ទើបតែដឹងថា ការស្រឡាញ់ពិតមិនមែនការទាមទារ",
+                    "គឺការព្រមឈរមើលសុភមង្គលគេ ទោះចិត្តនៅអាល័យ",
+                    "ភ្លៀងធ្លាក់លើផ្លូវដដែល តែថ្ងៃស្អែកចាប់ផ្តើមថ្មី...",
+                    "",
                 ]
             else:
                 bridge_insert = [
                     "",
-                    "[Bridge - Emotional Epiphany]",
-                    "  [Instruments Cut Out • Raw Solo Voice]",
-                    "And I finally see what I was too terrified to say out loud ...",
-                    "I was trying to keep the fire alive while the whole house burned down,",
-                    "Now I'm leaving the key under the mat, and I'm not looking back [voice crack]",
-                    ""
+                    "[Bridge]",
+                    "[Breath]",
+                    "Took a quiet Sunday morning just to see it plain,",
+                    "Holding onto empty rooms only feeds the rain,",
+                    "Leaving your spare key on the counter, walking out into the sun...",
+                    "",
                 ]
-            # Insert before last chorus or outro
             insert_pos = max(len(new_lines) - 4, 0)
             new_lines = new_lines[:insert_pos] + bridge_insert + new_lines[insert_pos:]
 
         return "\n".join(new_lines)
 
     @staticmethod
-    def humanize_style_prompt_locally(style_prompt: str, language: str = "English", engine: str = "Suno") -> str:
+    def humanize_style_prompt_locally(
+        style_prompt: str,
+        language: str = "English",
+        engine: str = "Suno",
+        max_chars: int = 1000,
+    ) -> str:
         """
-        Enhances a Suno / Udio style prompt with un-quantized human live performance cues
-        while strictly obeying character limits (200 chars for Suno v3.5/v4/v6).
+        Enriches a Suno / Udio style prompt with real analog recording chain, human vocal
+        imperfection, and live room cues up to the active character ceiling (200 or 1000 chars).
         """
         if not style_prompt:
-            style_prompt = "pop, emotional melodic mix"
+            style_prompt = "organic studio pop, emotive live vocal"
 
         is_kh = "khmer" in language.lower() or "ខ្មែរ" in language.lower()
+        limit = max(120, int(max_chars or 1000))
 
-        # Human live production tags to weave in
         if is_kh:
             human_tags = [
-                "human live pocket",
-                "warm analog tape",
+                "warm tube condenser vocal",
+                "analog console tape warmth",
+                "natural breath phrasing",
                 "emotive khmer vocal ornament",
-                "intimate room mic",
-                "subtle tempo sway"
+                "human live drum pocket",
+                "intimate studio room mic",
+                "zero auto-tune shimmer",
             ]
         else:
             human_tags = [
-                "human live pocket",
-                "loose behind-the-beat",
-                "warm tape saturation",
-                "room mic bleed",
-                "raw emotive vocals",
-                "subtle un-quantized groove"
+                "Neumann U47 tube vocal",
+                "Neve 1073 analog warmth",
+                "natural breath noise",
+                "subtle pitch drift & human vibrato",
+                "zero auto-tune shimmer",
+                "un-quantized live pocket",
+                "dry intimate verse to wide live room chorus",
             ]
 
-        # Filter out existing tags
         prompt_lower = style_prompt.lower()
-        tags_to_add = [t for t in human_tags if t not in prompt_lower]
+        tags_to_add = [t for t in human_tags if t.lower() not in prompt_lower]
 
         combined = style_prompt.strip().rstrip(",")
         for t in tags_to_add:
             candidate = f"{combined}, {t}"
-            if len(candidate) <= 195:
+            if len(candidate) <= limit:
                 combined = candidate
             else:
                 break
 
-        return combined
+        return combined[:limit]
 
     @staticmethod
     def build_gemini_humanizer_prompt(title: str, genre: str, lyrics: str, style_prompt: str, language: str = "English") -> str:
