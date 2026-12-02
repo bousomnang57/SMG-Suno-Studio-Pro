@@ -130,6 +130,9 @@ class MasterWorker(QThread):
                 bypass_transient=self.params.get("bypass_transient", False),
                 bypass_stereo=self.params.get("bypass_stereo", False),
                 bypass_limiter=self.params.get("bypass_limiter", False),
+                bypass_human_vocal=self.params.get("bypass_human_vocal", False),
+                vocal_pocket_duck=self.params.get("vocal_pocket_duck", 55.0),
+                analog_bass_weight=self.params.get("analog_bass_weight", 30.0),
                 dither_tpdf=self.params.get("dither_tpdf", True),
                 bit_depth=self.params.get("bit_depth", "24-bit"),
                 metadata=self.params.get("metadata"),
@@ -617,15 +620,16 @@ class AudioMasteringView(QWidget):
             return chk
 
         self.chk_mod_eq = _make_chain_chk("PEQ2", "7-Band FL Parametric EQ 2", 1)
-        self.chk_mod_deai = _make_chain_chk("De-AI", "Surgical Suno Resonance & Human Voice", 2)
+        self.chk_mod_deai = _make_chain_chk("De-AI", "Surgical Suno Resonance & Comb Suppressor", 2)
+        self.chk_mod_human_vocal = _make_chain_chk("Human Vox", "Deep U47/LA-2A Human Vocal Chain + Side Pocket Duck", 2)
         self.chk_mod_maximus = _make_chain_chk("Maximus 3B", "FL Maximus 3-Band Multiband Dynamics", 2)
         self.chk_mod_trans = _make_chain_chk("Transient", "All-Plugins Transient Attack/Sustain", 4)
         self.chk_mod_stereo = _make_chain_chk("Stereo/IR", "Mid-Side Shaper & Fruity Convolver", 3)
         self.chk_mod_limiter = _make_chain_chk("Limiter 4x", "Fruity 4x Lookahead Brickwall Limiter", 4)
 
         for idx_m, m_chk in enumerate([
-            self.chk_mod_eq, self.chk_mod_deai, self.chk_mod_maximus,
-            self.chk_mod_trans, self.chk_mod_stereo, self.chk_mod_limiter
+            self.chk_mod_eq, self.chk_mod_deai, self.chk_mod_human_vocal,
+            self.chk_mod_maximus, self.chk_mod_trans, self.chk_mod_stereo, self.chk_mod_limiter
         ]):
             if idx_m > 0:
                 arr = QLabel("›")
@@ -1395,6 +1399,31 @@ class AudioMasteringView(QWidget):
         l_st.addWidget(self.slider_tape, 3, 1)
         l_st.addWidget(self.lbl_tape_val, 3, 2)
 
+        l_st.addWidget(QLabel("Vocal Pocket / Bass Wt:"), 4, 0)
+        vb_row = QHBoxLayout()
+        vb_row.setSpacing(6)
+        self.slider_vocal_pocket = QSlider(Qt.Orientation.Horizontal)
+        self.slider_vocal_pocket.setRange(0, 100)
+        self.slider_vocal_pocket.setValue(55)
+        self.slider_vocal_pocket.setToolTip("Center-to-Side dynamic vocal pocket ducking: keeps lead voice clearly in front of dense chorus instruments")
+        self.lbl_vocal_pocket_val = QLabel("55%")
+        self.slider_vocal_pocket.valueChanged.connect(lambda v: self.lbl_vocal_pocket_val.setText(f"{v}%"))
+
+        self.slider_bass_weight = QSlider(Qt.Orientation.Horizontal)
+        self.slider_bass_weight.setRange(0, 100)
+        self.slider_bass_weight.setValue(30)
+        self.slider_bass_weight.setToolTip("Analog 45-115Hz even-harmonic console bass weight for small speakers without clouding vocals")
+        self.lbl_bass_weight_val = QLabel("30%")
+        self.slider_bass_weight.valueChanged.connect(lambda v: self.lbl_bass_weight_val.setText(f"{v}%"))
+
+        vb_row.addWidget(QLabel("Pocket"))
+        vb_row.addWidget(self.slider_vocal_pocket)
+        vb_row.addWidget(self.lbl_vocal_pocket_val)
+        vb_row.addWidget(QLabel("Bass"))
+        vb_row.addWidget(self.slider_bass_weight)
+        vb_row.addWidget(self.lbl_bass_weight_val)
+        l_st.addLayout(vb_row, 4, 1, 1, 2)
+
         meter_col = QVBoxLayout()
         meter_col.addWidget(QLabel("Phase & Wave Candy:"))
         self.phase_meter = StereoPhaseCorrelationMeter(self)
@@ -1403,7 +1432,7 @@ class AudioMasteringView(QWidget):
         meter_wrap.addLayout(meter_col, stretch=1)
         self.vectorscope = WaveCandyVectorscopeWidget(self)
         meter_wrap.addWidget(self.vectorscope)
-        l_st.addLayout(meter_wrap, 4, 0, 1, 3)
+        l_st.addLayout(meter_wrap, 5, 0, 1, 3)
 
         layout.addWidget(g_st, stretch=1)
 
@@ -2256,6 +2285,9 @@ class AudioMasteringView(QWidget):
             "bypass_transient": not self.chk_mod_trans.isChecked() if hasattr(self, "chk_mod_trans") else False,
             "bypass_stereo": not self.chk_mod_stereo.isChecked() if hasattr(self, "chk_mod_stereo") else False,
             "bypass_limiter": not self.chk_mod_limiter.isChecked() if hasattr(self, "chk_mod_limiter") else False,
+            "bypass_human_vocal": not self.chk_mod_human_vocal.isChecked() if hasattr(self, "chk_mod_human_vocal") else False,
+            "vocal_pocket_duck": float(self.slider_vocal_pocket.value()) if hasattr(self, "slider_vocal_pocket") else 55.0,
+            "analog_bass_weight": float(self.slider_bass_weight.value()) if hasattr(self, "slider_bass_weight") else 30.0,
             "dither_tpdf": self.chk_dither_tpdf.isChecked(),
             "bit_depth": bit_depth,
             "metadata": {
@@ -2412,10 +2444,29 @@ class AudioMasteringView(QWidget):
 
     def _apply_loudness_match_volume(self):
         base_vol = self.slider_vol.value() / 100.0
-        if getattr(self, "chk_loudness_match_ab", None) and self.chk_loudness_match_ab.isChecked() and self.is_ab_mastered:
-            self.audio_output.setVolume(base_vol * 0.78)
-        else:
+        if not (getattr(self, "chk_loudness_match_ab", None) and self.chk_loudness_match_ab.isChecked()):
             self.audio_output.setVolume(base_vol)
+            return
+
+        orig_lufs = -16.2
+        master_lufs = -14.0
+        if 0 <= self.current_track_idx < len(self.tracks):
+            tr = self.tracks[self.current_track_idx]
+            orig_lufs = float(tr.get("lufs", orig_lufs))
+            master_lufs = float(tr.get("final_lufs") or tr.get("target_lufs", master_lufs))
+        else:
+            tgt = MASTERING_TARGETS.get(self.combo_target_preset.currentText()) if hasattr(self, "combo_target_preset") else None
+            if tgt:
+                master_lufs = float(tgt["lufs"])
+
+        diff_db = master_lufs - orig_lufs
+        if diff_db > 0.2 and self.is_ab_mastered:
+            scale = max(0.35, min(1.0, 10.0 ** (-diff_db / 20.0)))
+        elif diff_db < -0.2 and not self.is_ab_mastered:
+            scale = max(0.35, min(1.0, 10.0 ** (diff_db / 20.0)))
+        else:
+            scale = 1.0
+        self.audio_output.setVolume(base_vol * scale)
 
     def _toggle_playback(self):
         if not self.current_input_path:
@@ -2667,6 +2718,10 @@ class AudioMasteringView(QWidget):
             if hasattr(self, "combo_convolver_preset"):
                 self.combo_convolver_preset.setCurrentText(str(prof.get("convolver", "Off (Early Reflections)")))
             self.slider_tape.setValue(int(prof.get("tape", 25)))
+            if hasattr(self, "slider_vocal_pocket"):
+                self.slider_vocal_pocket.setValue(int(prof.get("vocal_pocket_duck", 55)))
+            if hasattr(self, "slider_bass_weight"):
+                self.slider_bass_weight.setValue(int(prof.get("analog_bass_weight", 30)))
             self.slider_soft_clip.setValue(int(prof.get("soft_clip", 25)))
             tgt = str(prof.get("target_preset", ""))
             if tgt and tgt in MASTERING_TARGETS:
@@ -2684,7 +2739,7 @@ class AudioMasteringView(QWidget):
         self._on_daw_chain_preset_changed(0)
         self.slider_dephase.setValue(50)
         self.slider_exciter.setValue(35)
-        for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
+        for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_human_vocal", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
             if hasattr(self, chk_name):
                 getattr(self, chk_name).setChecked(True)
         self.lbl_status.setText("✓ Reset all FL Studio DSP modules to factory Suno Pro defaults.")

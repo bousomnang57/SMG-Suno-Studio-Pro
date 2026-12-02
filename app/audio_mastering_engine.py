@@ -182,6 +182,8 @@ FL_EDITION_PROFILES: Dict[str, Dict[str, object]] = {
         "human_warmth": 78,
         "human_demetal": 84,
         "tube_mic": 48,
+        "vocal_pocket_duck": 60,
+        "analog_bass_weight": 32,
         "human_voice_preset": "Deep Studio U47 + LA-2A Human Voice",
         "width": 116,
         "reverb": 9,
@@ -1517,6 +1519,99 @@ class AudioMasteringEngine:
         return out
 
     @staticmethod
+    def apply_vocal_side_pocket_duck(
+        mid: np.ndarray,
+        side: np.ndarray,
+        sr: int,
+        amount_pct: float = 55.0,
+    ) -> np.ndarray:
+        """
+        Center-to-Side Dynamic Vocal Pocket Ducking: tracks the center Mid vocal core (300Hz-4.5kHz)
+        and gently ducks competing 1.2kHz-4.2kHz energy in the Side channel so lead vocals sit forward cleanly.
+        """
+        if len(mid) < 512 or len(side) != len(mid) or amount_pct <= 5.0:
+            return side
+
+        v_mid = AudioBiquadFilter("high_pass", 300.0, float(sr), q=0.707).process(mid.astype(np.float32))
+        v_mid = AudioBiquadFilter("low_pass", 4500.0, float(sr), q=0.707).process(v_mid)
+
+        s_band = AudioBiquadFilter("high_pass", 1200.0, float(sr), q=0.8).process(side.astype(np.float32))
+        s_band = AudioBiquadFilter("low_pass", 4200.0, float(sr), q=0.8).process(s_band)
+
+        hop = max(1, int(sr * 0.003))
+        n = len(mid)
+        n_blk = max(1, (n + hop - 1) // hop)
+        pad_n = n_blk * hop - n
+
+        def _blk_rms(buf: np.ndarray) -> np.ndarray:
+            sq = buf.astype(np.float64) ** 2
+            if pad_n > 0:
+                sq = np.concatenate([sq, np.zeros(pad_n, dtype=np.float64)])
+            return np.sqrt(np.mean(sq.reshape(n_blk, hop), axis=1) + 1e-12)
+
+        v_env = AudioMasteringEngine._smooth_envelope(_blk_rms(v_mid), hop / float(sr), attack_ms=6.0, release_ms=85.0)
+        s_env = AudioMasteringEngine._smooth_envelope(_blk_rms(s_band), hop / float(sr), attack_ms=10.0, release_ms=95.0)
+        ratio = v_env / np.maximum(1e-4, s_env * 1.15)
+        active = np.clip((v_env - 0.015) / 0.04, 0.0, 1.0)
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        duck_frac = np.clip(np.maximum(0.0, ratio - 0.85) * 0.28 * amt * active, 0.0, 0.30)
+
+        blk_idx = np.linspace(0.0, n_blk - 1.0, n)
+        duck_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), duck_frac).astype(np.float32)
+        return (side - s_band * duck_samp).astype(np.float32)
+
+    @staticmethod
+    def apply_analog_bass_weight(data: np.ndarray, sr: int, amount_pct: float = 30.0) -> np.ndarray:
+        """
+        Adds subtle 2nd-order even harmonics on the 45Hz-115Hz low-end (filtered 72Hz-240Hz)
+        for console bass weight audible on small speakers without clouding the vocal midrange.
+        """
+        if len(data) < 256 or amount_pct <= 5.0:
+            return data
+
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        sub = AudioBiquadFilter("high_pass", 42.0, float(sr), q=0.707).process(data.astype(np.float32))
+        sub = AudioBiquadFilter("low_pass", 115.0, float(sr), q=0.707).process(sub)
+        s64 = sub.astype(np.float64)
+        rms_ref = max(0.03, float(np.sqrt(np.mean(s64 ** 2) + 1e-12)))
+        norm_scale = rms_ref * 3.0
+        s_norm = np.clip(s64 / norm_scale, -2.5, 2.5)
+        even_sub = ((s_norm ** 2) - np.mean(s_norm ** 2, axis=0, keepdims=True)) * norm_scale
+        harm = AudioBiquadFilter("high_pass", 72.0, float(sr), q=0.707).process(even_sub.astype(np.float32))
+        harm = AudioBiquadFilter("low_pass", 240.0, float(sr), q=0.707).process(harm)
+        return np.clip(data + harm * (amt * 0.16), -1.5, 1.5).astype(np.float32)
+
+    @staticmethod
+    def apply_soft_vocal_noise_gate(
+        vox_mono: np.ndarray,
+        sr: int,
+        threshold_db: float = -46.0,
+        floor_gain: float = 0.18,
+    ) -> np.ndarray:
+        """
+        Soft-knee downward expander/gate for home-recorded vocal stems: cleanly lowers quiet room
+        fan/hiss noise between phrases while preserving soft breath entrances.
+        """
+        if len(vox_mono) < 256:
+            return vox_mono
+        hop = max(1, int(sr * 0.004))
+        n = len(vox_mono)
+        n_blk = max(1, (n + hop - 1) // hop)
+        pad_n = n_blk * hop - n
+        sq = vox_mono.astype(np.float64) ** 2
+        if pad_n > 0:
+            sq = np.concatenate([sq, np.zeros(pad_n, dtype=np.float64)])
+        rms = np.sqrt(np.mean(sq.reshape(n_blk, hop), axis=1) + 1e-12)
+        env = AudioMasteringEngine._smooth_envelope(rms, hop / float(sr), attack_ms=4.0, release_ms=120.0)
+        thresh_lin = 10.0 ** (float(threshold_db) / 20.0)
+        ratio = np.clip(env / max(1e-6, thresh_lin), 0.0, 1.0)
+        # Smooth quadratic knee from floor_gain up to 1.0
+        gain_blk = float(floor_gain) + (1.0 - float(floor_gain)) * (ratio ** 1.5)
+        blk_idx = np.linspace(0.0, n_blk - 1.0, n)
+        g_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), gain_blk).astype(np.float32)
+        return (vox_mono * g_samp).astype(np.float32)
+
+    @staticmethod
     def apply_lookahead_limiter(
         data: np.ndarray,
         sr: int,
@@ -1661,6 +1756,9 @@ class AudioMasteringEngine:
         bypass_transient: bool = False,
         bypass_stereo: bool = False,
         bypass_limiter: bool = False,
+        bypass_human_vocal: bool = False,
+        vocal_pocket_duck: float = 55.0,
+        analog_bass_weight: float = 30.0,
         dither_tpdf: bool = True,
         bit_depth: str = "24-bit",
         metadata: Optional[Dict] = None,
@@ -1785,12 +1883,17 @@ class AudioMasteringEngine:
                 mid = (data[:, 0] + data[:, 1]) * 0.70710678
                 side = (data[:, 0] - data[:, 1]) * 0.70710678
 
-                mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
-                    mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
-                )
-                side = AudioMasteringEngine.apply_side_vocal_booth_air(
-                    mid, side, sr, warmth_pct=human_voice_warmth
-                )
+                if not bypass_human_vocal:
+                    mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
+                        mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
+                    )
+                    side = AudioMasteringEngine.apply_side_vocal_booth_air(
+                        mid, side, sr, warmth_pct=human_voice_warmth
+                    )
+                    if vocal_pocket_duck > 5.0:
+                        side = AudioMasteringEngine.apply_vocal_side_pocket_duck(
+                            mid, side, sr, amount_pct=float(vocal_pocket_duck)
+                        )
 
                 if "Vocal Boost" in vocal_focus_mode:
                     mid = AudioBiquadFilter("peaking", 2200.0, float(sr), q=0.9, gain_db=2.5).process(mid)
@@ -1802,6 +1905,9 @@ class AudioMasteringEngine:
 
                 side = side * float(stereo_width)
                 data = np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678])
+
+            if analog_bass_weight > 5.0:
+                data = AudioMasteringEngine.apply_analog_bass_weight(data, sr, amount_pct=float(analog_bass_weight))
 
             if add_room_depth and reverb_mix > 0.005 and len(data) > int(sr * 0.05):
                 if convolver_preset and "Off" not in convolver_preset:
@@ -2145,6 +2251,7 @@ class AudioMasteringEngine:
         # Studio Human Vocal Chain on recorded lead vocal stem
         if len(vox_mono) > 128:
             vox_mono = AudioBiquadFilter("high_pass", 85.0, float(sr), q=0.707).process(vox_mono)
+            vox_mono = AudioMasteringEngine.apply_soft_vocal_noise_gate(vox_mono, sr, threshold_db=-46.0)
             vox_mono = AudioMasteringEngine.apply_dynamic_deesser(vox_mono, sr, amount_pct=55.0)
             vox_mono = AudioMasteringEngine.apply_human_vocal_booth_chain(
                 vox_mono, sr, warmth_pct=75.0, demetal_pct=45.0, tube_pct=42.0
