@@ -1603,6 +1603,23 @@ class AudioMasteringEngine:
         return np.clip(data + harm * (amt * 0.16), -1.5, 1.5).astype(np.float32)
 
     @staticmethod
+    def apply_stereo_phase_stabilizer(data: np.ndarray, sr: int, amount_pct: float = 50.0) -> np.ndarray:
+        """
+        Cleans stereo phase smear by tightening low-end Side energy (<95Hz) and taming
+        excessive antiphase high-frequency Side shimmer (>8.5kHz) proportional to amount_pct.
+        """
+        if data.ndim != 2 or data.shape[1] < 2 or len(data) < 256 or amount_pct <= 5.0:
+            return data
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        mid = (data[:, 0] + data[:, 1]) * 0.70710678
+        side = (data[:, 0] - data[:, 1]) * 0.70710678
+        hp_hz = 45.0 + 55.0 * amt
+        side = AudioBiquadFilter("high_pass", hp_hz, float(sr), q=0.707).process(side)
+        if sr >= 24000:
+            side = AudioBiquadFilter("high_shelf", 8500.0, float(sr), q=0.707, gain_db=-2.2 * amt).process(side)
+        return np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
+
+    @staticmethod
     def apply_soft_vocal_noise_gate(
         vox_mono: np.ndarray,
         sr: int,
@@ -1881,6 +1898,8 @@ class AudioMasteringEngine:
         output_path: str | Path,
         target_preset: str = "Suno Master (-13.0 LUFS)",
         auto_trim: bool = True,
+        trim_head: bool = True,
+        trim_tail: bool = True,
         trim_threshold_db: float = -50.0,
         manual_in_sec: Optional[float] = None,
         manual_out_sec: Optional[float] = None,
@@ -1956,6 +1975,10 @@ class AudioMasteringEngine:
 
         update_progress(5, "Loading audio stream into 64-bit mastering buffer...")
         data, sr = AudioMasteringEngine.load_audio(input_path)
+        if data.ndim == 1:
+            data = np.column_stack([data, data]).astype(np.float32)
+        elif data.ndim == 2 and data.shape[1] > 2:
+            data = data[:, :2].astype(np.float32)
         orig_lufs = AudioMasteringEngine.measure_lufs(data, sr)
         orig_tp = AudioMasteringEngine.measure_true_peak(data)
 
@@ -1966,10 +1989,10 @@ class AudioMasteringEngine:
             e_idx = min(len(data), int(manual_out_sec * sr))
             if e_idx - s_idx > sr:
                 data = data[s_idx:e_idx].copy()
-        elif auto_trim:
+        elif auto_trim and (trim_head or trim_tail):
             head_s, tail_s = AudioMasteringEngine.detect_silence(data, sr, threshold_db=trim_threshold_db)
-            start_idx = max(0, int(head_s * sr) - int(sr * 0.04))
-            end_idx = min(len(data), len(data) - max(0, int(tail_s * sr) - int(sr * 0.08)))
+            start_idx = max(0, int(head_s * sr) - int(sr * 0.04)) if trim_head else 0
+            end_idx = (min(len(data), len(data) - max(0, int(tail_s * sr) - int(sr * 0.08))) if trim_tail else len(data))
             if start_idx < end_idx and (end_idx - start_idx) > sr * 1.5:
                 data = data[start_idx:end_idx].copy()
 
@@ -2028,6 +2051,8 @@ class AudioMasteringEngine:
                 data = AudioMasteringEngine.apply_dynamic_deesser(data, sr, amount_pct=float(de_esser_amount) * dyn_scale)
             if de_harsh_amount > 5.0:
                 data = AudioMasteringEngine.apply_adaptive_comb_suppressor(data, sr, amount_pct=float(de_harsh_amount) * dyn_scale)
+            if de_phase_amount > 5.0:
+                data = AudioMasteringEngine.apply_stereo_phase_stabilizer(data, sr, amount_pct=float(de_phase_amount))
             if harmonic_exciter > 5.0:
                 data = AudioMasteringEngine.apply_studio_air_reconstruction(data, sr, exciter_pct=float(harmonic_exciter))
 
@@ -2058,35 +2083,42 @@ class AudioMasteringEngine:
                 data, sr, attack_pct=transient_attack, sustain_pct=transient_sustain
             )
 
-        # Stage 6: Mid-Side Stereo Shaper, Human Voice Naturalizer, Convolver / Glue & Tape Warmth
+        # Stage 6a: Deep Human Voice Studio Chain & Vocal Focus Matrix (independent of Stereo/IR bypass)
+        need_vocal_focus = ("Vocal Boost" in vocal_focus_mode) or ("Instrumental" in vocal_focus_mode) or ("Karaoke" in vocal_focus_mode)
+        if (not bypass_human_vocal or need_vocal_focus) and data.ndim == 2 and data.shape[1] >= 2:
+            update_progress(75, "Stage 6a/7: Deep Human Voice studio chain & vocal pocket...")
+            mid = (data[:, 0] + data[:, 1]) * 0.70710678
+            side = (data[:, 0] - data[:, 1]) * 0.70710678
+
+            if not bypass_human_vocal:
+                mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
+                    mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
+                )
+                side = AudioMasteringEngine.apply_side_vocal_booth_air(
+                    mid, side, sr, warmth_pct=human_voice_warmth
+                )
+                if vocal_pocket_duck > 5.0:
+                    side = AudioMasteringEngine.apply_vocal_side_pocket_duck(
+                        mid, side, sr, amount_pct=float(vocal_pocket_duck)
+                    )
+
+            if "Vocal Boost" in vocal_focus_mode:
+                mid = AudioBiquadFilter("peaking", 2200.0, float(sr), q=0.9, gain_db=2.5).process(mid)
+            elif "Instrumental" in vocal_focus_mode or "Karaoke" in vocal_focus_mode:
+                mid = AudioBiquadFilter("peaking", 1800.0, float(sr), q=0.65, gain_db=-9.5).process(mid)
+
+            data = np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
+
+        # Stage 6b: Mid-Side Stereo Shaper, Bass Weight, Fruity Convolver IR & Analog Tape Silk
         if not bypass_stereo:
-            update_progress(78, "Stage 6/7: Human Voice naturalizer, Mid-Side imaging & Convolver space...")
+            update_progress(82, "Stage 6b/7: Mid-Side stereo imaging, Convolver IR & 15 IPS Tape Silk...")
             if data.ndim == 2 and data.shape[1] >= 2:
                 mid = (data[:, 0] + data[:, 1]) * 0.70710678
                 side = (data[:, 0] - data[:, 1]) * 0.70710678
-
-                if not bypass_human_vocal:
-                    mid = AudioMasteringEngine.apply_human_vocal_booth_chain(
-                        mid, sr, warmth_pct=human_voice_warmth, demetal_pct=human_voice_de_metallic, tube_pct=tube_mic_saturation
-                    )
-                    side = AudioMasteringEngine.apply_side_vocal_booth_air(
-                        mid, side, sr, warmth_pct=human_voice_warmth
-                    )
-                    if vocal_pocket_duck > 5.0:
-                        side = AudioMasteringEngine.apply_vocal_side_pocket_duck(
-                            mid, side, sr, amount_pct=float(vocal_pocket_duck)
-                        )
-
-                if "Vocal Boost" in vocal_focus_mode:
-                    mid = AudioBiquadFilter("peaking", 2200.0, float(sr), q=0.9, gain_db=2.5).process(mid)
-                elif "Instrumental" in vocal_focus_mode or "Karaoke" in vocal_focus_mode:
-                    mid = AudioBiquadFilter("peaking", 1800.0, float(sr), q=0.65, gain_db=-9.5).process(mid)
-
                 if mono_bass_hz > 20.0:
                     side = AudioBiquadFilter("high_pass", float(mono_bass_hz), float(sr), q=0.707).process(side)
-
                 side = side * float(stereo_width)
-                data = np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678])
+                data = np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
 
             if analog_bass_weight > 5.0:
                 data = AudioMasteringEngine.apply_analog_bass_weight(data, sr, amount_pct=float(analog_bass_weight))
@@ -2113,19 +2145,18 @@ class AudioMasteringEngine:
         target_lufs = float(custom_target_lufs) if custom_target_lufs is not None else tgt["lufs"]
         target_tp = float(custom_ceiling_dbtp) if custom_ceiling_dbtp is not None else tgt["tp"]
 
-        pre_lufs = AudioMasteringEngine.measure_lufs(data, sr)
-        gain_needed_db = max(-14.0, min(10.5, target_lufs - pre_lufs))
-        data = data * (10.0 ** (gain_needed_db / 20.0))
-
         if not bypass_limiter:
+            pre_lufs = AudioMasteringEngine.measure_lufs(data, sr)
+            gain_needed_db = max(-14.0, min(10.5, target_lufs - pre_lufs))
+            data = data * (10.0 ** (gain_needed_db / 20.0))
             data, limiter_telemetry = AudioMasteringEngine.apply_lookahead_limiter(
                 data, sr, ceiling_dbtp=target_tp,
                 lookahead_ms=limiter_lookahead_ms, release_ms=limiter_release_ms,
                 soft_clip_punch=soft_clip_punch,
             )
         else:
-            ceiling_lin = 10.0 ** ((target_tp - 0.15) / 20.0)
-            data = np.clip(data, -ceiling_lin, ceiling_lin)
+            # True DAW Limiter Bypass: preserve natural pre-limiter headroom without LUFS maximizer push or hard-clipping
+            data = np.clip(data, -0.994, 0.994).astype(np.float32)
             limiter_telemetry = {"in_env": [], "out_env": [], "gr_curve": [], "max_gr_db": 0.0, "ceiling_db": target_tp}
 
         if dither_tpdf:

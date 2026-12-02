@@ -73,6 +73,8 @@ class MasterWorker(QThread):
                 output_path=self.output_path,
                 target_preset=self.params.get("target_preset", "Suno Master (-13.0 LUFS)"),
                 auto_trim=self.params.get("auto_trim", True),
+                trim_head=self.params.get("trim_head", True),
+                trim_tail=self.params.get("trim_tail", True),
                 trim_threshold_db=self.params.get("trim_threshold_db", -50.0),
                 manual_in_sec=self.params.get("manual_in_sec"),
                 manual_out_sec=self.params.get("manual_out_sec"),
@@ -257,6 +259,7 @@ class AudioMasteringView(QWidget):
         self.vocal_mix_worker: Optional[VocalMixWorker] = None
         self.human_vocal_stem_path: str = ""
         self._live_vocal_recorder = None
+        self._manual_trim_edited: bool = False
         self.batch_running: bool = False
         self.batch_queue_indices: List[int] = []
 
@@ -629,7 +632,17 @@ class AudioMasteringView(QWidget):
             chk.setCursor(Qt.CursorShape.PointingHandCursor)
             chk.setToolTip(f"{tip} (Uncheck to bypass in DSP render)")
             chk.setStyleSheet("font-size: 9px; font-weight: 800;")
-            chk.clicked.connect(lambda: self.tabs.setCurrentIndex(tab_idx))
+
+            def _on_chk_clicked(checked: bool, t_i=tab_idx):
+                self.tabs.setCurrentIndex(t_i)
+
+            def _on_chk_toggled(checked: bool, name=text):
+                if hasattr(self, "lbl_status"):
+                    state = f"🔊 Enabled {name} module" if checked else f"🔇 Bypassed {name} module (click Render B to audition)"
+                    self.lbl_status.setText(state)
+
+            chk.clicked.connect(_on_chk_clicked)
+            chk.toggled.connect(_on_chk_toggled)
             return chk
 
         self.chk_mod_eq = _make_chain_chk("PEQ2", "7-Band FL Parametric EQ 2", 1)
@@ -829,6 +842,16 @@ class AudioMasteringView(QWidget):
 
         self.chk_album_consistency = QCheckBox("Lock Album Loudness Consistency")
         self.chk_album_consistency.setChecked(True)
+        self.chk_album_consistency.setToolTip(
+            "Checked: Locks every track to the uniform album LUFS target.\n"
+            "Unchecked: Adapts loudness dynamically per track (+4 dB gentle lift capped at target LUFS) to preserve quiet ballad dynamics."
+        )
+        self.chk_album_consistency.toggled.connect(
+            lambda on: self.lbl_status.setText(
+                "🔒 Album Loudness Consistency Locked (uniform target LUFS)"
+                if on else "🔓 Dynamic Per-Track Loudness Adaptation enabled"
+            )
+        )
         lay.addWidget(self.chk_album_consistency)
 
         btn_export_report = QPushButton("📊 Export Mastering Quality Report (.csv)")
@@ -1468,6 +1491,7 @@ class AudioMasteringView(QWidget):
         self.spin_trim_in.setRange(0.0, 3600.0)
         self.spin_trim_in.setDecimals(2)
         self.spin_trim_in.setValue(0.12)
+        self.spin_trim_in.valueChanged.connect(lambda _: setattr(self, "_manual_trim_edited", True))
         l_tr.addWidget(self.spin_trim_in, 1, 1)
 
         l_tr.addWidget(QLabel("Manual Trim OUT (sec):"), 2, 0)
@@ -1475,6 +1499,7 @@ class AudioMasteringView(QWidget):
         self.spin_trim_out.setRange(0.0, 3600.0)
         self.spin_trim_out.setDecimals(2)
         self.spin_trim_out.setValue(362.60)
+        self.spin_trim_out.valueChanged.connect(lambda _: setattr(self, "_manual_trim_edited", True))
         l_tr.addWidget(self.spin_trim_out, 2, 1)
 
         l_tr.addWidget(QLabel("Fade-In / Fade-Out (ms):"), 3, 0)
@@ -2088,7 +2113,13 @@ class AudioMasteringView(QWidget):
             if hasattr(self, "vectorscope"):
                 self.vectorscope.set_telemetry(AudioMasteringEngine.compute_wave_candy_telemetry(samples, sr))
             dur = len(samples) / float(sr)
+            self._manual_trim_edited = False
+            self.spin_trim_in.blockSignals(True)
+            self.spin_trim_out.blockSignals(True)
+            self.spin_trim_in.setValue(0.0)
             self.spin_trim_out.setValue(round(dur, 2))
+            self.spin_trim_in.blockSignals(False)
+            self.spin_trim_out.blockSignals(False)
         except Exception as e:
             self.lbl_status.setText(f"Waveform preview notice: {e}")
 
@@ -2133,9 +2164,13 @@ class AudioMasteringView(QWidget):
             self.card_artifact.findChild(QLabel, "valLabel").setText(f"{res['artifacts']['artifact_index']} / 100")
             self.card_silence.findChild(QLabel, "valLabel").setText(f"{res['head_silence']:.2f}s / {res['tail_silence']:.2f}s")
 
-            # Sync Trim SpinBoxes & Canvas Markers
+            # Sync Trim SpinBoxes & Canvas Markers (without marking manual override)
+            self.spin_trim_in.blockSignals(True)
+            self.spin_trim_out.blockSignals(True)
             self.spin_trim_in.setValue(round(res["head_silence"], 2))
             self.spin_trim_out.setValue(round(max(0.5, res["duration"] - res["tail_silence"]), 2))
+            self.spin_trim_in.blockSignals(False)
+            self.spin_trim_out.blockSignals(False)
             self.waveform_pane.canvas.set_trim_points(res["head_silence"], max(0.5, res["duration"] - res["tail_silence"]))
 
             # Update Detected Suno Artifacts & Mix Issues
@@ -2265,6 +2300,10 @@ class AudioMasteringView(QWidget):
         return {
             "target_preset": self.combo_target_preset.currentText(),
             "auto_trim": self.chk_trim_head.isChecked() or self.chk_trim_tail.isChecked(),
+            "trim_head": self.chk_trim_head.isChecked(),
+            "trim_tail": self.chk_trim_tail.isChecked(),
+            "manual_in_sec": float(self.spin_trim_in.value()) if getattr(self, "_manual_trim_edited", False) else None,
+            "manual_out_sec": float(self.spin_trim_out.value()) if getattr(self, "_manual_trim_edited", False) else None,
             "fade_in_ms": float(self.spin_fade_in.value()),
             "fade_out_ms": float(self.spin_fade_out.value()),
             "de_ai_filter": True,
@@ -2276,7 +2315,7 @@ class AudioMasteringView(QWidget):
             "human_voice_warmth": float(self.slider_human_warmth.value()) if hasattr(self, "slider_human_warmth") else 65.0,
             "human_voice_de_metallic": float(self.slider_human_demetal.value()) if hasattr(self, "slider_human_demetal") else 75.0,
             "tube_mic_saturation": float(self.slider_tube_mic.value()) if hasattr(self, "slider_tube_mic") else 40.0,
-            "eq_sub_cut_hz": 30.0,
+            "eq_sub_cut_hz": max(18.0, min(80.0, 30.0 + float(self.slider_sub.slider_widget.value()) * 3.5)),
             "eq_low_gain": float(self.slider_low.slider_widget.value()),
             "eq_mud_cut_gain": float(self.slider_mud.slider_widget.value()),
             "eq_box_cut_gain": float(self.slider_box.slider_widget.value()),
@@ -2359,10 +2398,26 @@ class AudioMasteringView(QWidget):
 
         tr = self.tracks[self.current_track_idx] if (0 <= self.current_track_idx < len(self.tracks)) else {}
         raw_title = tr.get("title") or Path(self.current_input_path).stem
-        safe_stem = "".join(c if (c.isalnum() or c in " _-") else "_" for c in raw_title).strip().replace(" ", "_") or "Master_Track"
-        out_file = out_dir / f"{safe_stem}_Mastered_Pro{ext}"
+        safe_title = "".join(c if (c.isalnum() or c in " _-") else "_" for c in raw_title).strip().replace(" ", "_") or "Master_Track"
+        pattern = self.combo_naming_pattern.currentText() if hasattr(self, "combo_naming_pattern") else "{Title}_Mastered_Pro"
+        bpm_str = str(tr.get("bpm", 120))
+        key_str = "".join(c if (c.isalnum() or c in "#-") else "_" for c in str(tr.get("key", "C"))).strip("_")
+        idx_str = f"{max(1, self.current_track_idx + 1):02d}"
+        formatted_stem = (
+            pattern.replace("{Title}", safe_title)
+            .replace("{BPM}", bpm_str)
+            .replace("{Key}", key_str)
+            .replace("{Index}", idx_str)
+        )
+        safe_stem = "".join(c if (c.isalnum() or c in " _-[]#") else "_" for c in formatted_stem).strip() or f"{safe_title}_Mastered_Pro"
+        out_file = out_dir / f"{safe_stem}{ext}"
 
         params = self._collect_dsp_params()
+        if hasattr(self, "chk_album_consistency") and not self.chk_album_consistency.isChecked():
+            tgt_info = MASTERING_TARGETS.get(params.get("target_preset", ""), {"lufs": -14.0})
+            album_lufs = float(tgt_info.get("lufs", -14.0))
+            orig_lufs = float(tr.get("lufs", -16.2))
+            params["custom_target_lufs"] = round(max(-18.0, min(album_lufs, orig_lufs + 4.0)), 2)
 
         self.btn_ribbon_auto_all.setEnabled(False)
         self.btn_1click_big.setEnabled(False)
@@ -2389,6 +2444,7 @@ class AudioMasteringView(QWidget):
             tr = self.tracks[self.current_track_idx]
             tr["master_path"] = out_path
             tr["status"] = "Mastered"
+            tr["final_lufs"] = res["final_lufs"]
             tr["target_lufs"] = res["final_lufs"]
             tr["score"] = min(98, max(91, tr["score"] + 23))
             self._refresh_table()
@@ -2796,6 +2852,15 @@ class AudioMasteringView(QWidget):
         for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_human_vocal", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
             if hasattr(self, chk_name):
                 getattr(self, chk_name).setChecked(True)
+        if hasattr(self, "combo_monitor_mode"):
+            self.combo_monitor_mode.setCurrentText("Stereo")
+        if hasattr(self, "chk_trim_head"):
+            self.chk_trim_head.setChecked(True)
+        if hasattr(self, "chk_trim_tail"):
+            self.chk_trim_tail.setChecked(True)
+        if hasattr(self, "chk_album_consistency"):
+            self.chk_album_consistency.setChecked(True)
+        self._manual_trim_edited = False
         self.lbl_status.setText("✓ Reset all FL Studio DSP modules to factory Suno Pro defaults.")
 
     def _on_target_preset_changed(self, preset_name: str):
@@ -2870,6 +2935,7 @@ class AudioMasteringView(QWidget):
             self.waveform_pane.canvas.set_trim_points(head_s, max(0.5, dur - tail_s))
             self.spin_trim_in.setValue(round(head_s, 2))
             self.spin_trim_out.setValue(round(max(0.5, dur - tail_s), 2))
+            self._manual_trim_edited = True
             self.card_silence.findChild(QLabel, "valLabel").setText(f"{head_s:.2f}s / {tail_s:.2f}s")
             self.lbl_status.setText(f"✓ Auto-Trim configured: IN={head_s:.2f}s, Tail Cut={tail_s:.2f}s")
         except Exception as e:
