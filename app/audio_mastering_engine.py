@@ -1757,6 +1757,27 @@ class AudioMasteringEngine:
         return int(round(best_pos_i * hop_ms))
 
     @staticmethod
+    def resample_audio(data: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+        """High-quality anti-aliased sample-rate converter (polyphase FIR with linear fallback)."""
+        if int(src_sr) == int(dst_sr) or len(data) < 4:
+            return data.astype(np.float32)
+        is_1d = data.ndim == 1
+        buf = data[:, None] if is_1d else data
+        try:
+            from scipy.signal import resample_poly
+            g = math.gcd(int(src_sr), int(dst_sr))
+            up = max(1, int(dst_sr) // g)
+            down = max(1, int(src_sr) // g)
+            out = resample_poly(buf.astype(np.float64), up, down, axis=0).astype(np.float32)
+        except Exception:
+            new_len = max(1, int(round(len(buf) * (float(dst_sr) / float(src_sr)))))
+            xi = np.linspace(0.0, len(buf) - 1.0, new_len)
+            ox = np.arange(len(buf), dtype=np.float64)
+            cols = [np.interp(xi, ox, buf[:, c]) for c in range(buf.shape[1])]
+            out = np.column_stack(cols).astype(np.float32)
+        return out[:, 0] if is_1d else out
+
+    @staticmethod
     def render_monitor_preview(
         input_path: str | Path,
         master_path: str | Path,
@@ -1897,6 +1918,7 @@ class AudioMasteringEngine:
         input_path: str | Path,
         output_path: str | Path,
         target_preset: str = "Suno Master (-13.0 LUFS)",
+        target_sample_rate: Optional[int] = None,
         auto_trim: bool = True,
         trim_head: bool = True,
         trim_tail: bool = True,
@@ -1979,6 +2001,9 @@ class AudioMasteringEngine:
             data = np.column_stack([data, data]).astype(np.float32)
         elif data.ndim == 2 and data.shape[1] > 2:
             data = data[:, :2].astype(np.float32)
+        if target_sample_rate and int(target_sample_rate) in (44100, 48000, 88200, 96000) and int(target_sample_rate) != int(sr):
+            data = AudioMasteringEngine.resample_audio(data, int(sr), int(target_sample_rate))
+            sr = int(target_sample_rate)
         orig_lufs = AudioMasteringEngine.measure_lufs(data, sr)
         orig_tp = AudioMasteringEngine.measure_true_peak(data)
 
@@ -2155,8 +2180,9 @@ class AudioMasteringEngine:
                 soft_clip_punch=soft_clip_punch,
             )
         else:
-            # True DAW Limiter Bypass: preserve natural pre-limiter headroom without LUFS maximizer push or hard-clipping
-            data = np.clip(data, -0.994, 0.994).astype(np.float32)
+            # True DAW Limiter Bypass: preserve natural pre-limiter headroom without LUFS maximizer push
+            if "32" not in str(bit_depth):
+                data = np.clip(data, -0.994, 0.994).astype(np.float32)
             limiter_telemetry = {"in_env": [], "out_env": [], "gr_curve": [], "max_gr_db": 0.0, "ceiling_db": target_tp}
 
         if dither_tpdf:

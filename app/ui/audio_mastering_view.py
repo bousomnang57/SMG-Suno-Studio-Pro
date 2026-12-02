@@ -72,6 +72,7 @@ class MasterWorker(QThread):
                 input_path=self.input_path,
                 output_path=self.output_path,
                 target_preset=self.params.get("target_preset", "Suno Master (-13.0 LUFS)"),
+                target_sample_rate=self.params.get("target_sample_rate"),
                 auto_trim=self.params.get("auto_trim", True),
                 trim_head=self.params.get("trim_head", True),
                 trim_tail=self.params.get("trim_tail", True),
@@ -260,11 +261,20 @@ class AudioMasteringView(QWidget):
         self.human_vocal_stem_path: str = ""
         self._live_vocal_recorder = None
         self._manual_trim_edited: bool = False
+        self._suppress_auto_render: bool = False
+        self._pre_bypass_all_states: Optional[List[bool]] = None
+        self._resume_play_after_render: bool = False
+        self._resume_pos_after_render: int = 0
+        self._bypass_render_timer = QTimer(self)
+        self._bypass_render_timer.setSingleShot(True)
+        self._bypass_render_timer.timeout.connect(self._on_bypass_auto_render_timeout)
         self.batch_running: bool = False
         self.batch_queue_indices: List[int] = []
 
         self._init_ui()
+        self._suppress_auto_render = True
         self._on_daw_chain_preset_changed(0)
+        self._suppress_auto_render = False
         self.apply_theme(config_manager.get("theme", "obsidian"))
 
     # ── UI Construction ──
@@ -637,9 +647,21 @@ class AudioMasteringView(QWidget):
                 self.tabs.setCurrentIndex(t_i)
 
             def _on_chk_toggled(checked: bool, name=text):
+                if getattr(self, "_suppress_auto_render", False):
+                    return
+                if hasattr(self, "btn_bypass_all") and checked and self.btn_bypass_all.isChecked():
+                    self.btn_bypass_all.blockSignals(True)
+                    self.btn_bypass_all.setChecked(False)
+                    self.btn_bypass_all.setText("🔇 Bypass All")
+                    self.btn_bypass_all.blockSignals(False)
+                    self._pre_bypass_all_states = None
                 if hasattr(self, "lbl_status"):
-                    state = f"🔊 Enabled {name} module" if checked else f"🔇 Bypassed {name} module (click Render B to audition)"
-                    self.lbl_status.setText(state)
+                    state = f"🔊 Enabled {name} module" if checked else f"🔇 Bypassed {name} module"
+                    if getattr(self, "chk_auto_bypass_render", None) and self.chk_auto_bypass_render.isChecked() and self.current_master_path:
+                        self.lbl_status.setText(f"{state} — auto-auditioning B...")
+                    else:
+                        self.lbl_status.setText(f"{state} (click Render B to audition)")
+                self._schedule_bypass_auto_render()
 
             chk.clicked.connect(_on_chk_clicked)
             chk.toggled.connect(_on_chk_toggled)
@@ -652,17 +674,41 @@ class AudioMasteringView(QWidget):
         self.chk_mod_trans = _make_chain_chk("Transient", "All-Plugins Transient Attack/Sustain", 4)
         self.chk_mod_stereo = _make_chain_chk("Stereo/IR", "Mid-Side Shaper & Fruity Convolver", 3)
         self.chk_mod_limiter = _make_chain_chk("Limiter 4x", "Fruity 4x Lookahead Brickwall Limiter", 4)
-
-        for idx_m, m_chk in enumerate([
+        self.chain_module_chks = [
             self.chk_mod_eq, self.chk_mod_deai, self.chk_mod_human_vocal,
             self.chk_mod_maximus, self.chk_mod_trans, self.chk_mod_stereo, self.chk_mod_limiter
-        ]):
+        ]
+
+        for idx_m, m_chk in enumerate(self.chain_module_chks):
             if idx_m > 0:
                 arr = QLabel("›")
                 arr.setStyleSheet("font-size: 11px; font-weight: 900; color: #64748b;")
                 cb_lay.addWidget(arr)
             cb_lay.addWidget(m_chk)
         cb_lay.addStretch(1)
+
+        self.chk_auto_bypass_render = QCheckBox("Live Auto-Audition")
+        self.chk_auto_bypass_render.setChecked(True)
+        self.chk_auto_bypass_render.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_auto_bypass_render.setToolTip(
+            "When checked, toggling any Signal Flow bypass module automatically re-renders B for instant comparison"
+        )
+        self.chk_auto_bypass_render.setStyleSheet("font-size: 8.5px; font-weight: 700;")
+        cb_lay.addWidget(self.chk_auto_bypass_render)
+
+        self.btn_bypass_all = QPushButton("🔇 Bypass All")
+        self.btn_bypass_all.setCheckable(True)
+        self.btn_bypass_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_bypass_all.setFixedHeight(20)
+        self.btn_bypass_all.setToolTip(
+            "Toggle Master Rack Bypass: disables all 7 DSP modules (preserving your prior module states) for instant raw vs mastered audition"
+        )
+        self.btn_bypass_all.setStyleSheet(
+            "font-size: 8.5px; font-weight: 800; padding: 1px 7px; border-radius: 4px;"
+        )
+        self.btn_bypass_all.toggled.connect(self._on_bypass_all_toggled)
+        cb_lay.addWidget(self.btn_bypass_all)
+
         r_layout.addWidget(chain_bar)
 
         # ── 6-Tab Pro Mastering & Distribution DSP Rack ──
@@ -2297,8 +2343,18 @@ class AudioMasteringView(QWidget):
         elif "32-bit" in fmt_txt:
             bit_depth = "32-bit"
 
+        sr_txt = self.combo_sample_rate.currentText() if hasattr(self, "combo_sample_rate") else "44,100"
+        target_sr = 44100
+        if "48,000" in sr_txt:
+            target_sr = 48000
+        elif "88,200" in sr_txt:
+            target_sr = 88200
+        elif "96,000" in sr_txt:
+            target_sr = 96000
+
         return {
             "target_preset": self.combo_target_preset.currentText(),
+            "target_sample_rate": target_sr,
             "auto_trim": self.chk_trim_head.isChecked() or self.chk_trim_tail.isChecked(),
             "trim_head": self.chk_trim_head.isChecked(),
             "trim_tail": self.chk_trim_tail.isChecked(),
@@ -2377,9 +2433,65 @@ class AudioMasteringView(QWidget):
             },
         }
 
+    def _release_player_source(self):
+        """Releases any open QMediaPlayer file lock on Windows before overwriting audio files."""
+        try:
+            self.player.stop()
+            self.player.setSource(QUrl())
+        except Exception:
+            pass
+
+    def _on_bypass_all_toggled(self, bypassed: bool):
+        chks = getattr(self, "chain_module_chks", [])
+        if not chks:
+            return
+        self._suppress_auto_render = True
+        try:
+            if bypassed:
+                self._pre_bypass_all_states = [c.isChecked() for c in chks]
+                for c in chks:
+                    c.setChecked(False)
+                self.btn_bypass_all.setText("🔊 Restore FX")
+                self.btn_bypass_all.setStyleSheet(
+                    "background: rgba(245, 158, 11, 0.22); color: #f59e0b; border: 1px solid #f59e0b; "
+                    "font-size: 8.5px; font-weight: 900; padding: 1px 7px; border-radius: 4px;"
+                )
+                self.lbl_status.setText("🔇 MASTER BYPASS ALL active (all 7 DSP modules bypassed)")
+            else:
+                prev = self._pre_bypass_all_states
+                for i, c in enumerate(chks):
+                    c.setChecked(prev[i] if (prev and i < len(prev)) else True)
+                self._pre_bypass_all_states = None
+                self.btn_bypass_all.setText("🔇 Bypass All")
+                self.btn_bypass_all.setStyleSheet(
+                    "font-size: 8.5px; font-weight: 800; padding: 1px 7px; border-radius: 4px;"
+                )
+                self.lbl_status.setText("🔊 Restored FL Signal Flow DSP modules")
+        finally:
+            self._suppress_auto_render = False
+        self._schedule_bypass_auto_render()
+
+    def _schedule_bypass_auto_render(self):
+        if getattr(self, "_suppress_auto_render", False) or self.batch_running:
+            return
+        if not (getattr(self, "chk_auto_bypass_render", None) and self.chk_auto_bypass_render.isChecked()):
+            return
+        if not self.current_input_path or not self.current_master_path:
+            return
+        self._bypass_render_timer.start(180)
+
+    def _on_bypass_auto_render_timeout(self):
+        if self.batch_running or (self.worker and self.worker.isRunning()):
+            return
+        if self.current_input_path and self.current_master_path:
+            self._render_master_b()
+
     def _render_master_b(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
             self.lbl_status.setText("⚠️ Please select or import an audio track to master.")
+            return
+        if self.worker and self.worker.isRunning():
+            self.lbl_status.setText("⏳ Mastering render already in progress...")
             return
 
         if self.chk_auto_title.isChecked():
@@ -2424,6 +2536,10 @@ class AudioMasteringView(QWidget):
         self.btn_stop_auto.setEnabled(True)
         self.progress_bar.setValue(10)
         self.lbl_status.setText(f"Mastering: {raw_title}...")
+
+        self._resume_play_after_render = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
+        self._resume_pos_after_render = int(self.player.position() or 0)
+        self._release_player_source()
 
         self.worker = MasterWorker(self.current_input_path, str(out_file), params)
         self.worker.progress_updated.connect(self._on_master_progress)
@@ -2477,6 +2593,13 @@ class AudioMasteringView(QWidget):
             pass
 
         self._set_ab_mode(True)
+        if getattr(self, "_resume_play_after_render", False):
+            try:
+                self.player.setPosition(int(getattr(self, "_resume_pos_after_render", 0)))
+                self.player.play()
+            except Exception:
+                pass
+            self._resume_play_after_render = False
         self.lbl_status.setText("AI Analysis & Auto-Mastering complete!")
         self.btn_ribbon_auto_all.setEnabled(True)
         self.btn_1click_big.setEnabled(True)
@@ -2515,9 +2638,9 @@ class AudioMasteringView(QWidget):
         self._apply_loudness_match_volume()
 
         current_pos = self.player.position()
+        was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
         target_file = self._resolve_monitor_playback_file(is_mastered)
         if target_file and Path(target_file).exists():
-            was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
             self.player.setSource(QUrl.fromLocalFile(target_file))
             self.player.setPosition(current_pos)
             if was_playing:
@@ -2533,6 +2656,7 @@ class AudioMasteringView(QWidget):
             mon_dir = Path(tempfile.gettempdir()) / "smg_monitor_preview"
             safe_m = "".join(c if c.isalnum() else "_" for c in mode)
             prev_wav = mon_dir / f"mon_{safe_m}_{'B' if is_mastered else 'A'}.wav"
+            self._release_player_source()
             return AudioMasteringEngine.render_monitor_preview(
                 input_path=self.current_input_path,
                 master_path=self.current_master_path,
@@ -2845,22 +2969,37 @@ class AudioMasteringView(QWidget):
         self.lbl_status.setText(f"Loaded FL Chain Preset: {name}")
 
     def _reset_all_dsp_controls(self):
-        self.combo_daw_chain_preset.setCurrentIndex(0)
-        self._on_daw_chain_preset_changed(0)
-        self.slider_dephase.setValue(50)
-        self.slider_exciter.setValue(35)
-        for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_human_vocal", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
-            if hasattr(self, chk_name):
-                getattr(self, chk_name).setChecked(True)
-        if hasattr(self, "combo_monitor_mode"):
-            self.combo_monitor_mode.setCurrentText("Stereo")
-        if hasattr(self, "chk_trim_head"):
-            self.chk_trim_head.setChecked(True)
-        if hasattr(self, "chk_trim_tail"):
-            self.chk_trim_tail.setChecked(True)
-        if hasattr(self, "chk_album_consistency"):
-            self.chk_album_consistency.setChecked(True)
-        self._manual_trim_edited = False
+        self._suppress_auto_render = True
+        try:
+            self.combo_daw_chain_preset.setCurrentIndex(0)
+            self._on_daw_chain_preset_changed(0)
+            self.slider_dephase.setValue(50)
+            self.slider_exciter.setValue(35)
+            if hasattr(self, "btn_bypass_all"):
+                self.btn_bypass_all.blockSignals(True)
+                self.btn_bypass_all.setChecked(False)
+                self.btn_bypass_all.setText("🔇 Bypass All")
+                self.btn_bypass_all.setStyleSheet(
+                    "font-size: 8.5px; font-weight: 800; padding: 1px 7px; border-radius: 4px;"
+                )
+                self.btn_bypass_all.blockSignals(False)
+            self._pre_bypass_all_states = None
+            for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_human_vocal", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
+                if hasattr(self, chk_name):
+                    getattr(self, chk_name).setChecked(True)
+            if hasattr(self, "combo_monitor_mode"):
+                self.combo_monitor_mode.setCurrentText("Stereo")
+            if hasattr(self, "combo_sample_rate"):
+                self.combo_sample_rate.setCurrentIndex(0)
+            if hasattr(self, "chk_trim_head"):
+                self.chk_trim_head.setChecked(True)
+            if hasattr(self, "chk_trim_tail"):
+                self.chk_trim_tail.setChecked(True)
+            if hasattr(self, "chk_album_consistency"):
+                self.chk_album_consistency.setChecked(True)
+            self._manual_trim_edited = False
+        finally:
+            self._suppress_auto_render = False
         self.lbl_status.setText("✓ Reset all FL Studio DSP modules to factory Suno Pro defaults.")
 
     def _on_target_preset_changed(self, preset_name: str):
@@ -2984,6 +3123,9 @@ class AudioMasteringView(QWidget):
         if not self.current_input_path or not Path(self.current_input_path).exists():
             self.lbl_status.setText("⚠️ Please select or import an audio track first.")
             return
+        if self.worker and self.worker.isRunning():
+            self.lbl_status.setText("⏳ Another mastering task is running — please wait a moment.")
+            return
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         out_dir.mkdir(parents=True, exist_ok=True)
         title = self.txt_active_title.text().strip() or Path(self.current_input_path).stem
@@ -2999,6 +3141,7 @@ class AudioMasteringView(QWidget):
 
         self.progress_bar.setValue(10)
         self.lbl_status.setText(f"🎤 Exporting 24-bit Instrumental Backing WAV: {out_path.name}...")
+        self._release_player_source()
         self.worker = MasterWorker(self.current_input_path, str(out_path), params)
         self.worker.progress_updated.connect(self._on_master_progress)
         self.worker.master_completed.connect(
