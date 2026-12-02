@@ -40,13 +40,14 @@ class WaveformCanvas(QWidget):
         self.samples: Optional[np.ndarray] = None
         self.sample_rate: int = 44100
         self.duration: float = 0.0
+        self.comp_samples: Optional[np.ndarray] = None
 
         # State
         self.current_time: float = 0.0
         self.in_point: float = 0.0
         self.out_point: float = 0.0
-        self.is_mastered_mode: bool = True  # True = B: Mastered Pro, False = A: Original
-        self.mode_tag: str = "B: MASTERED PRO"
+        self.is_mastered_mode: bool = False  # True = B: Mastered Pro, False = A: Original
+        self.mode_tag: str = "A: ORIGINAL SUNO"
         self.zoom: float = 1.0
 
         # Colors
@@ -64,10 +65,11 @@ class WaveformCanvas(QWidget):
 
         self._dragging: Optional[str] = None  # "in", "out", "seek"
 
-    def set_audio_data(self, samples: np.ndarray, sample_rate: int, is_mastered: bool = True):
+    def set_audio_data(self, samples: np.ndarray, sample_rate: int, is_mastered: bool = True, preserve_trim: bool = False):
         """Loads audio samples into the waveform view."""
         if samples is None or len(samples) == 0:
             self.samples = None
+            self.comp_samples = None
             self.duration = 0.0
             self.update()
             return
@@ -78,22 +80,38 @@ class WaveformCanvas(QWidget):
             self.samples = samples
 
         self.sample_rate = max(1, int(sample_rate))
-        self.duration = float(len(self.samples) / self.sample_rate)
-        self.in_point = 0.0
-        self.out_point = self.duration
+        new_dur = float(len(self.samples) / self.sample_rate)
+        if preserve_trim and self.duration > 0.0 and self.out_point > self.in_point:
+            self.duration = new_dur
+            self.in_point = max(0.0, min(self.in_point, max(0.0, new_dur - 0.5)))
+            self.out_point = max(self.in_point + 0.1, min(self.out_point, new_dur))
+        else:
+            self.duration = new_dur
+            self.in_point = 0.0
+            self.out_point = self.duration
         self.set_mode(is_mastered)
         self.update()
 
-    def set_mode(self, is_mastered: bool):
+    def set_comparison_data(self, samples: Optional[np.ndarray]):
+        """Stores Original mono envelope so B: Mastered Pro renders a subtle A-vs-B comparison outline."""
+        if samples is None or len(samples) == 0:
+            self.comp_samples = None
+        elif samples.ndim == 2:
+            self.comp_samples = np.mean(samples, axis=1)
+        else:
+            self.comp_samples = samples
+        self.update()
+
+    def set_mode(self, is_mastered: bool, badge_text: Optional[str] = None):
         """Switches between Original (A) and Mastered Pro (B) waveform coloration."""
         self.is_mastered_mode = is_mastered
         if is_mastered:
-            self.mode_tag = "B: MASTERED PRO"
+            self.mode_tag = badge_text or "B: MASTERED PRO"
             self.wave_fill_color = QColor(16, 185, 129, 145) if not self.is_dark_theme else QColor(16, 185, 129, 155)
             self.wave_core_color = QColor(5, 150, 105, 195)
             self.wave_stroke_color = QColor("#059669") if not self.is_dark_theme else QColor("#10b981")
         else:
-            self.mode_tag = "A: ORIGINAL SUNO"
+            self.mode_tag = badge_text or "A: ORIGINAL SUNO"
             self.wave_fill_color = QColor(245, 158, 11, 145)
             self.wave_core_color = QColor(217, 119, 6, 195)
             self.wave_stroke_color = QColor("#d97706") if not self.is_dark_theme else QColor("#f59e0b")
@@ -234,6 +252,33 @@ class WaveformCanvas(QWidget):
         p.setBrush(QBrush(self.wave_fill_color))
         p.drawPolygon(polygon)
 
+        # Draw subtle Original ghost reference outline when inspecting B: Mastered Pro
+        if self.is_mastered_mode and self.comp_samples is not None and len(self.comp_samples) > 100:
+            c_vis = self.comp_samples[:max(100, int(len(self.comp_samples) / self.zoom))]
+            c_step = max(1, len(c_vis) // num_bins)
+            c_use = (len(c_vis) // c_step) * c_step
+            if c_use > 0:
+                c_res = c_vis[:c_use].reshape(-1, c_step)
+                c_max = np.max(c_res, axis=1)
+                c_min = np.min(c_res, axis=1)
+                c_dx = w / float(max(1, len(c_max) - 1))
+                top_path = QPainterPath()
+                bot_path = QPainterPath()
+                for i in range(len(c_max)):
+                    cx = i * c_dx
+                    yt = mid_y - (c_max[i] * half_h)
+                    yb = mid_y - (c_min[i] * half_h)
+                    if i == 0:
+                        top_path.moveTo(cx, yt)
+                        bot_path.moveTo(cx, yb)
+                    else:
+                        top_path.lineTo(cx, yt)
+                        bot_path.lineTo(cx, yb)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(245, 158, 11, 130), 1.0, Qt.PenStyle.DashLine))
+                p.drawPath(top_path)
+                p.drawPath(bot_path)
+
     def _draw_synthetic_preview_waveform(self, p: QPainter, w: int, h: int, ruler_h: int, mid_y: float):
         """Draws a realistic preview waveform when track is ready in queue so canvas is never blank."""
         num_bins = min(w, 450)
@@ -318,7 +363,7 @@ class WaveformCanvas(QWidget):
         p.drawPolygon(tri)
 
     def _draw_mode_badge(self, p: QPainter, w: int, h: int):
-        badge_w = 108
+        badge_w = max(112, min(220, len(self.mode_tag) * 7 + 16))
         badge_h = 18
         rect = QRectF(w - badge_w - 12, h - badge_h - 6, badge_w, badge_h)
         bg = QColor("#16a34a") if self.is_mastered_mode else QColor("#d97706")
@@ -537,11 +582,14 @@ class WaveformEditorPane(QWidget):
         self.meter = StereoLevelMeter(self)
         root.addWidget(self.meter)
 
-    def set_audio_data(self, samples: np.ndarray, sample_rate: int, is_mastered: bool = True):
-        self.canvas.set_audio_data(samples, sample_rate, is_mastered)
+    def set_audio_data(self, samples: np.ndarray, sample_rate: int, is_mastered: bool = True, preserve_trim: bool = False):
+        self.canvas.set_audio_data(samples, sample_rate, is_mastered, preserve_trim=preserve_trim)
 
-    def set_mode(self, is_mastered: bool):
-        self.canvas.set_mode(is_mastered)
+    def set_comparison_data(self, samples: Optional[np.ndarray]):
+        self.canvas.set_comparison_data(samples)
+
+    def set_mode(self, is_mastered: bool, badge_text: Optional[str] = None):
+        self.canvas.set_mode(is_mastered, badge_text=badge_text)
 
     def set_playback_position(self, sec: float):
         self.canvas.set_playback_position(sec)

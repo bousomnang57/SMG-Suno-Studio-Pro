@@ -244,7 +244,9 @@ class AudioMasteringView(QWidget):
         # Active audio paths & A/B state
         self.current_input_path: str = ""
         self.current_master_path: str = ""
-        self.is_ab_mastered: bool = True  # True = B: Mastered Pro, False = A: Original
+        self.is_ab_mastered: bool = False  # True = B: Mastered Pro, False = A: Original
+        self._orig_audio_cache = None      # (samples, sr)
+        self._master_audio_cache = None    # (samples, sr)
 
         # Audio Player
         self.player = QMediaPlayer(self)
@@ -552,14 +554,11 @@ class AudioMasteringView(QWidget):
 
         self.btn_ab_master = QPushButton("B: Mastered Pro")
         self.btn_ab_master.setCheckable(True)
-        self.btn_ab_master.setChecked(True)
+        self.btn_ab_master.setChecked(False)
         self.btn_ab_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ab_master.setFixedHeight(26)
-        self.btn_ab_master.setStyleSheet(
-            "background: rgba(37, 99, 235, 0.18); color: #2563eb; border: 1.5px solid #2563eb; "
-            "font-weight: 900; font-size: 10px; padding: 3px 10px; border-radius: 4px;"
-        )
-        self.btn_ab_master.clicked.connect(lambda: self._set_ab_mode(True))
+        self.btn_ab_master.setStyleSheet("font-weight: 800; font-size: 10px; padding: 3px 10px;")
+        self.btn_ab_master.clicked.connect(self._on_ab_master_clicked)
         wf_head.addWidget(self.btn_ab_master)
 
         self.combo_monitor_mode = QComboBox()
@@ -2068,7 +2067,10 @@ class AudioMasteringView(QWidget):
                 self.current_track_idx = -1
                 self.current_input_path = ""
                 self.current_master_path = ""
-                self.waveform_pane.set_audio_data(np.array([]), 44100)
+                self._orig_audio_cache = None
+                self._master_audio_cache = None
+                self.waveform_pane.set_audio_data(np.array([]), 44100, is_mastered=False)
+                self._set_ab_mode(False)
             else:
                 self._select_track(min(row, len(self.tracks) - 1))
             self._refresh_table()
@@ -2148,7 +2150,17 @@ class AudioMasteringView(QWidget):
 
         try:
             samples, sr = AudioMasteringEngine.load_audio(self.current_input_path)
-            self.waveform_pane.set_audio_data(samples, sr, is_mastered=self.is_ab_mastered)
+            self._orig_audio_cache = (samples, sr)
+            self._master_audio_cache = None
+            has_master = bool(self.current_master_path and Path(self.current_master_path).exists())
+            if has_master:
+                m_samples, m_sr = AudioMasteringEngine.load_audio(self.current_master_path)
+                self._master_audio_cache = (m_samples, m_sr)
+                self.waveform_pane.set_audio_data(m_samples, m_sr, is_mastered=True)
+                self.waveform_pane.set_comparison_data(samples)
+            else:
+                self.waveform_pane.set_comparison_data(None)
+                self.waveform_pane.set_audio_data(samples, sr, is_mastered=False)
             if hasattr(self, "eq_curve_widget"):
                 spec = AudioMasteringEngine.compute_spectrum_profile(samples, sr)
                 self.eq_curve_widget.set_spectrum_data(spec)
@@ -2169,8 +2181,8 @@ class AudioMasteringView(QWidget):
         except Exception as e:
             self.lbl_status.setText(f"Waveform preview notice: {e}")
 
-        play_path = self.current_master_path if (self.is_ab_mastered and self.current_master_path) else self.current_input_path
-        self.player.setSource(QUrl.fromLocalFile(play_path))
+        has_master = bool(self.current_master_path and Path(self.current_master_path).exists())
+        self._set_ab_mode(has_master)
 
         if getattr(self, "chk_auto_analyze_import", None) is None or self.chk_auto_analyze_import.isChecked():
             self._analyze_current_track()
@@ -2560,18 +2572,30 @@ class AudioMasteringView(QWidget):
             tr = self.tracks[self.current_track_idx]
             tr["master_path"] = out_path
             tr["status"] = "Mastered"
+            tr["lufs"] = res["orig_lufs"]
+            tr["orig_lufs"] = res["orig_lufs"]
+            tr["orig_tp"] = res["orig_tp"]
             tr["final_lufs"] = res["final_lufs"]
+            tr["final_tp"] = res["final_tp"]
             tr["target_lufs"] = res["final_lufs"]
-            tr["score"] = min(98, max(91, tr["score"] + 23))
+            an_dict = tr.get("analysis") or {}
+            base_score = int(tr.get("base_score") or an_dict.get("score") or tr.get("score") or 68)
+            tr["base_score"] = base_score
+            tr["score"] = min(98, max(91, base_score + 23))
             self._refresh_table()
 
-            self.card_score.findChild(QLabel, "valLabel").setText(f"{tr.get('analysis', {}).get('score', 68)} -> {tr['score']}/100")
+            self.card_score.findChild(QLabel, "valLabel").setText(f"{base_score} -> {tr['score']}/100")
             self.card_lufs.findChild(QLabel, "valLabel").setText(f"{res['orig_lufs']:.1f} -> {res['final_lufs']:.1f}")
             self.card_tp.findChild(QLabel, "valLabel").setText(f"{res['final_tp']:.1f} dBTP")
 
         try:
             samples, sr = AudioMasteringEngine.load_audio(out_path)
-            self.waveform_pane.set_audio_data(samples, sr, is_mastered=True)
+            self._master_audio_cache = (samples, sr)
+            if self._orig_audio_cache is None and self.current_input_path and Path(self.current_input_path).exists():
+                self._orig_audio_cache = AudioMasteringEngine.load_audio(self.current_input_path)
+            if self._orig_audio_cache is not None:
+                self.waveform_pane.set_comparison_data(self._orig_audio_cache[0])
+            self.waveform_pane.set_audio_data(samples, sr, is_mastered=True, preserve_trim=True)
             if hasattr(self, "eq_curve_widget") and res.get("spectrum_after") is not None:
                 self.eq_curve_widget.set_after_spectrum_data(res["spectrum_after"])
             if hasattr(self, "maximus_widget") and res.get("maximus_gr"):
@@ -2616,12 +2640,64 @@ class AudioMasteringView(QWidget):
 
     # ── Live A/B Monitor & Playback Controls ──
 
-    def _set_ab_mode(self, is_mastered: bool):
-        self.is_ab_mastered = is_mastered
-        self.btn_ab_master.setChecked(is_mastered)
-        self.btn_ab_original.setChecked(not is_mastered)
+    def _on_ab_master_clicked(self):
+        if not self.current_master_path or not Path(self.current_master_path).exists():
+            if self.current_input_path and Path(self.current_input_path).exists():
+                self.btn_ab_master.setChecked(False)
+                self._render_master_b()
+                return
+        self._set_ab_mode(True)
 
+    def _ab_badge_text(self, is_mastered: bool) -> str:
+        tr = self.tracks[self.current_track_idx] if (0 <= self.current_track_idx < len(self.tracks)) else {}
         if is_mastered:
+            fl = tr.get("final_lufs")
+            ftp = tr.get("final_tp")
+            if fl is not None and ftp is not None:
+                return f"B: MASTER {fl:.1f} LUFS ({ftp:.1f} dBTP)"
+            return "B: MASTERED PRO"
+        ol = tr.get("orig_lufs", tr.get("lufs"))
+        if ol is not None and self.current_input_path:
+            return f"A: ORIGINAL {float(ol):.1f} LUFS"
+        return "A: ORIGINAL SUNO"
+
+    def _compute_live_ab_levels(self, sec: Optional[float] = None):
+        use_master = self.is_ab_mastered and self._master_audio_cache is not None
+        pair = self._master_audio_cache if use_master else self._orig_audio_cache
+        if pair is None:
+            return -18.0, -18.5
+        buf, sr = pair
+        if len(buf) == 0 or sr <= 0:
+            return -45.0, -45.0
+        cur_s = (self.player.position() / 1000.0) if sec is None else max(0.0, float(sec))
+        win = max(256, int(sr * 0.045))
+        start = min(max(0, int(cur_s * sr)), max(0, len(buf) - win))
+        seg = buf[start:start + win]
+        if seg.ndim == 1:
+            l_ch, r_ch = seg, seg
+        else:
+            l_ch, r_ch = seg[:, 0], seg[:, min(1, seg.shape[1] - 1)]
+        mode = self.combo_monitor_mode.currentText() if hasattr(self, "combo_monitor_mode") else "Stereo"
+        if "Mid" in mode:
+            mid = (l_ch + r_ch) * 0.70710678
+            l_ch, r_ch = mid, mid
+        elif "Side" in mode:
+            side = (l_ch - r_ch) * 0.70710678
+            l_ch, r_ch = side, -side
+        pk_l = float(np.max(np.abs(l_ch))) if len(l_ch) else 1e-6
+        pk_r = float(np.max(np.abs(r_ch))) if len(r_ch) else 1e-6
+        l_db = max(-60.0, min(0.0, 20.0 * np.log10(max(1e-6, pk_l))))
+        r_db = max(-60.0, min(0.0, 20.0 * np.log10(max(1e-6, pk_r))))
+        return float(l_db), float(r_db)
+
+    def _set_ab_mode(self, is_mastered: bool):
+        has_master = bool(self.current_master_path and Path(self.current_master_path).exists())
+        effective_mastered = bool(is_mastered and has_master)
+        self.is_ab_mastered = effective_mastered
+        self.btn_ab_master.setChecked(effective_mastered)
+        self.btn_ab_original.setChecked(not effective_mastered)
+
+        if effective_mastered:
             self.btn_ab_master.setStyleSheet(
                 "background: rgba(37, 99, 235, 0.18); color: #2563eb; border: 1.5px solid #2563eb; "
                 "font-weight: 900; font-size: 10px; padding: 3px 10px; border-radius: 4px;"
@@ -2634,12 +2710,25 @@ class AudioMasteringView(QWidget):
             )
             self.btn_ab_master.setStyleSheet("font-weight: 800; font-size: 10px; padding: 3px 10px;")
 
-        self.waveform_pane.set_mode(is_mastered)
+        # Swap real waveform audio buffer between A (Original) and B (Mastered Pro)
+        if effective_mastered and self._master_audio_cache is not None:
+            msamp, msr = self._master_audio_cache
+            if self._orig_audio_cache is not None:
+                self.waveform_pane.set_comparison_data(self._orig_audio_cache[0])
+            self.waveform_pane.set_audio_data(msamp, msr, is_mastered=True, preserve_trim=True)
+        elif not effective_mastered and self._orig_audio_cache is not None:
+            osamp, osr = self._orig_audio_cache
+            self.waveform_pane.set_audio_data(osamp, osr, is_mastered=False, preserve_trim=True)
+        self.waveform_pane.set_mode(effective_mastered, badge_text=self._ab_badge_text(effective_mastered))
         self._apply_loudness_match_volume()
+
+        l_db, r_db = self._compute_live_ab_levels()
+        self.waveform_pane.set_levels(l_db, r_db)
+        self.horiz_meter.set_levels(l_db, r_db)
 
         current_pos = self.player.position()
         was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
-        target_file = self._resolve_monitor_playback_file(is_mastered)
+        target_file = self._resolve_monitor_playback_file(effective_mastered)
         if target_file and Path(target_file).exists():
             self.player.setSource(QUrl.fromLocalFile(target_file))
             self.player.setPosition(current_pos)
@@ -2731,11 +2820,9 @@ class AudioMasteringView(QWidget):
         self.lbl_timecode.setText(f"{cur_str} / {tot_str}")
 
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            import random
-            sim_l = max(-45.0, -10.7 + random.uniform(-3.0, 2.2))
-            sim_r = max(-45.0, -11.0 + random.uniform(-3.0, 2.2))
-            self.waveform_pane.set_levels(sim_l, sim_r)
-            self.horiz_meter.set_levels(sim_l, sim_r)
+            l_db, r_db = self._compute_live_ab_levels(sec)
+            self.waveform_pane.set_levels(l_db, r_db)
+            self.horiz_meter.set_levels(l_db, r_db)
 
     def _on_player_duration_changed(self, ms: int):
         pass
@@ -2745,8 +2832,9 @@ class AudioMasteringView(QWidget):
             self.btn_play_pause.setText("⏸ Pause")
         else:
             self.btn_play_pause.setText("▶ Play")
-            self.waveform_pane.set_levels(-10.7, -11.2)
-            self.horiz_meter.set_levels(-10.7, -11.2)
+            l_db, r_db = self._compute_live_ab_levels()
+            self.waveform_pane.set_levels(l_db, r_db)
+            self.horiz_meter.set_levels(l_db, r_db)
 
     def _on_vol_changed(self, v: int):
         self._apply_loudness_match_volume()
