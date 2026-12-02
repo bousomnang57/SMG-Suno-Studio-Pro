@@ -1528,6 +1528,17 @@ class AudioMasteringView(QWidget):
         exp_row1.addWidget(btn_exp_mp3)
         l_exp.addLayout(exp_row1)
 
+        self.btn_exp_inst_wav = QPushButton("🎤 Export 24-bit Instrumental Backing WAV (For Human Vocal Recording)")
+        self.btn_exp_inst_wav.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_exp_inst_wav.setToolTip(
+            "Export a 24-bit Stereo Instrumental Backing WAV (center vocal reduced) so you can record live human vocals in your DAW"
+        )
+        self.btn_exp_inst_wav.setStyleSheet(
+            "background: #7c3aed; color: white; font-weight: 800; font-size: 9.5px; padding: 6px 10px; border-radius: 5px;"
+        )
+        self.btn_exp_inst_wav.clicked.connect(self._export_instrumental_backing_wav)
+        l_exp.addWidget(self.btn_exp_inst_wav)
+
         btn_bridge_editor = QPushButton("✍️ Send Mastered Audio to Lyric Editor Stem Player")
         btn_bridge_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_bridge_editor.setStyleSheet("font-weight: 800; font-size: 10px; padding: 6px 10px;")
@@ -1615,6 +1626,18 @@ class AudioMasteringView(QWidget):
         self.combo_dist_explicit.addItems(["Clean (Radio / All Stores)", "Explicit (Parental Advisory)", "Instrumental (Sync Ready)"])
         l_rel.addWidget(self.combo_dist_explicit, 3, 1)
 
+        l_rel.addWidget(QLabel("AI Disclosure / Rights:"), 4, 0)
+        self.combo_dist_ai_disclosure = QComboBox()
+        self.combo_dist_ai_disclosure.addItems([
+            "AI-Assisted (Paid Commercial License)",
+            "Human Vocal + AI Instrumental (Hybrid)",
+            "100% Human Recorded (Original Master)",
+        ])
+        self.combo_dist_ai_disclosure.setToolTip(
+            "Embedded transparently into DDEX metadata CSV, QC Certificate & WAV/MP3 tags for store compliance"
+        )
+        l_rel.addWidget(self.combo_dist_ai_disclosure, 4, 1)
+
         self.btn_build_distro_pack = QPushButton("🚀 Master && Export Complete Distribution Pack (24b + 16b + Sync + DDEX)")
         self.btn_build_distro_pack.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_build_distro_pack.setFixedHeight(30)
@@ -1622,7 +1645,7 @@ class AudioMasteringView(QWidget):
             "background: #16a34a; color: #ffffff; font-weight: 900; font-size: 9.5px; padding: 5px 10px; border-radius: 5px;"
         )
         self.btn_build_distro_pack.clicked.connect(self._build_distribution_release_pack)
-        l_rel.addWidget(self.btn_build_distro_pack, 4, 0, 1, 2)
+        l_rel.addWidget(self.btn_build_distro_pack, 5, 0, 1, 2)
 
         distro_btn_row = QHBoxLayout()
         distro_btn_row.setSpacing(6)
@@ -1650,7 +1673,7 @@ class AudioMasteringView(QWidget):
         )
         self.btn_send_to_distro_tab.clicked.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=False))
         distro_btn_row.addWidget(self.btn_send_to_distro_tab)
-        l_rel.addLayout(distro_btn_row, 5, 0, 1, 2)
+        l_rel.addLayout(distro_btn_row, 6, 0, 1, 2)
 
         self.btn_append_album_distro = QPushButton("➕ Add Active Track to Upload Album Queue")
         self.btn_append_album_distro.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1662,7 +1685,7 @@ class AudioMasteringView(QWidget):
             "Append the active mastered track into the existing Mode 7 Distro Album tracklist without overwriting earlier tracks"
         )
         self.btn_append_album_distro.clicked.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=True))
-        l_rel.addWidget(self.btn_append_album_distro, 6, 0, 1, 2)
+        l_rel.addWidget(self.btn_append_album_distro, 7, 0, 1, 2)
 
         layout.addWidget(g_rel, stretch=2)
         return widget
@@ -2134,7 +2157,18 @@ class AudioMasteringView(QWidget):
             "bit_depth": bit_depth,
             "metadata": {
                 "title": self.txt_active_title.text().strip(),
-                "artist": self.txt_meta_artist.text().strip(),
+                "artist": (
+                    self.txt_dist_artist.text().strip()
+                    if hasattr(self, "txt_dist_artist") and self.txt_dist_artist.text().strip()
+                    else self.txt_meta_artist.text().strip()
+                ),
+                "composer": self.txt_dist_composer.text().strip() if hasattr(self, "txt_dist_composer") else "",
+                "isrc": self.txt_dist_isrc.text().strip() if hasattr(self, "txt_dist_isrc") else "",
+                "ai_disclosure": (
+                    self.combo_dist_ai_disclosure.currentText()
+                    if hasattr(self, "combo_dist_ai_disclosure")
+                    else "AI-Assisted (Paid Commercial License)"
+                ),
                 "genre": self.txt_musical_theme.toPlainText().strip(),
             },
         }
@@ -2411,6 +2445,11 @@ class AudioMasteringView(QWidget):
             "isrc": self.txt_dist_isrc.text().strip(),
             "upc": self.txt_dist_upc.text().strip(),
             "explicit": self.combo_dist_explicit.currentText(),
+            "ai_disclosure": (
+                self.combo_dist_ai_disclosure.currentText()
+                if hasattr(self, "combo_dist_ai_disclosure")
+                else "AI-Assisted (Paid Commercial License)"
+            ),
             "genre": self.txt_musical_theme.toPlainText().strip(),
         }
         params = self._collect_dsp_params()
@@ -2661,6 +2700,37 @@ class AudioMasteringView(QWidget):
         else:
             self.combo_format.setCurrentIndex(0)
         self._render_master_b()
+
+    def _export_instrumental_backing_wav(self):
+        """Export a 24-bit Stereo Instrumental Backing WAV (center vocal reduced) for DAW live vocal recording."""
+        if not self.current_input_path or not Path(self.current_input_path).exists():
+            self.lbl_status.setText("⚠️ Please select or import an audio track first.")
+            return
+        out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        title = self.txt_active_title.text().strip() or Path(self.current_input_path).stem
+        safe = "".join(c if (c.isalnum() or c in " _-") else "_" for c in title).strip().replace(" ", "_") or "Track"
+        out_path = out_dir / f"{safe}_Instrumental_Backing_24bit.wav"
+
+        params = self._collect_dsp_params()
+        params["vocal_focus_mode"] = "Instrumental Focus (Karaoke Vocal Cut)"
+        params["bit_depth"] = "24-bit"
+        meta = dict(params.get("metadata") or {})
+        meta["title"] = f"{title} (Instrumental Backing)"
+        params["metadata"] = meta
+
+        self.progress_bar.setValue(10)
+        self.lbl_status.setText(f"🎤 Exporting 24-bit Instrumental Backing WAV: {out_path.name}...")
+        self.worker = MasterWorker(self.current_input_path, str(out_path), params)
+        self.worker.progress_updated.connect(self._on_master_progress)
+        self.worker.master_completed.connect(
+            lambda res: (
+                self.progress_bar.setValue(100),
+                self.lbl_status.setText(f"✅ Saved 24-bit Instrumental Backing WAV: {Path(res['output_path']).name}"),
+            )
+        )
+        self.worker.master_failed.connect(self._on_master_failed)
+        self.worker.start()
 
     def _browse_output_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Mastering Output Directory", self.txt_output_dir.text())

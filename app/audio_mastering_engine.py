@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import math
+import struct
 import wave
 import shutil
 import tempfile
@@ -1850,16 +1851,16 @@ class AudioMasteringEngine:
 
         ext = out_p.suffix.lower()
         if ext == ".wav":
-            AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth=bit_depth)
+            AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth=bit_depth, metadata=metadata)
         elif ext == ".mp3":
             AudioMasteringEngine.export_master_mp3(data, sr, out_p, bitrate_kbps=320, metadata=metadata)
         elif ext == ".flac":
             if sf is not None:
                 sf.write(str(out_p), data, sr, format="FLAC", subtype="PCM_24")
             else:
-                AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth="24-bit")
+                AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth="24-bit", metadata=metadata)
         else:
-            AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth=bit_depth)
+            AudioMasteringEngine.export_master_wav(data, sr, out_p, bit_depth=bit_depth, metadata=metadata)
 
         final_lufs = AudioMasteringEngine.measure_lufs(data, sr)
         final_tp = AudioMasteringEngine.measure_true_peak(data)
@@ -1902,15 +1903,18 @@ class AudioMasteringEngine:
         phase_corr = AudioMasteringEngine.measure_phase_correlation(data)
         head_s, tail_s = AudioMasteringEngine.detect_silence(data, sr)
         dc_offset = float(abs(np.mean(data))) if len(data) > 0 else 0.0
+        clipped_samples = int(np.sum(np.abs(data) >= 0.9999)) if len(data) > 0 else 0
         scan_res = AudioMasteringEngine.scan_suno_artifacts(data, sr)
         dr_db = float(scan_res.get("dynamic_range_db", 8.0))
         human_score = int(scan_res.get("human_voice_score", 85))
+        wav_tags = AudioMasteringEngine.read_wav_info_tags(file_path) if str(file_path).lower().endswith(".wav") else {}
 
         tp_ok = tp <= (spec["tp"] + 0.15)
         lufs_ok = abs(lufs - spec["lufs"]) <= 2.5
         phase_ok = phase_corr >= 0.15
         silence_ok = (head_s <= 0.6) and (tail_s <= 1.8)
         dc_ok = dc_offset < 0.01
+        clip_ok = clipped_samples == 0
         sr_ok = sr in (44100, 48000, 88200, 96000)
         dr_ok = dr_db >= 6.5
         human_ok = human_score >= 70
@@ -1918,6 +1922,7 @@ class AudioMasteringEngine:
         checks = [
             {"name": f"True-Peak Headroom (<= {spec['tp']:.1f} dBTP)", "passed": tp_ok, "value": f"{tp:.2f} dBTP"},
             {"name": f"Integrated Loudness (~{spec['lufs']:.1f} LUFS)", "passed": lufs_ok, "value": f"{lufs:.1f} LUFS"},
+            {"name": "Zero Digital Clipping (0 Full-Scale Samples)", "passed": clip_ok, "value": f"{clipped_samples} clipped"},
             {"name": "Natural Dynamic Range (DR >= 6.5 dB)", "passed": dr_ok, "value": f"{dr_db:.1f} dB DR"},
             {"name": "Human Vocal Naturalness & Low Metallic Artifacts", "passed": human_ok, "value": f"{human_score}% Natural"},
             {"name": "Stereo Phase Mono-Compatibility (>= +0.15)", "passed": phase_ok, "value": f"{phase_corr:+.2f}"},
@@ -1925,16 +1930,21 @@ class AudioMasteringEngine:
             {"name": "Zero DC Offset & Click Hygiene (< 0.01)", "passed": dc_ok, "value": f"{dc_offset:.5f}"},
             {"name": "Distributor Sample Rate Compliance (44.1/48k+)", "passed": sr_ok, "value": f"{sr} Hz Stereo"},
         ]
+        if wav_tags:
+            tag_summary = ", ".join(f"{k}={v[:24]}" for k, v in list(wav_tags.items())[:4])
+            checks.append({"name": "Embedded RIFF/INFO Release Metadata", "passed": True, "value": tag_summary})
         passed_count = sum(1 for c in checks if c["passed"])
         qc_score = int(round((passed_count / len(checks)) * 100))
 
         return {
             "distributor": distributor,
             "spec": spec,
-            "qc_passed": (passed_count >= 6 and tp_ok and phase_ok),
+            "qc_passed": (passed_count >= 7 and tp_ok and phase_ok and clip_ok),
             "qc_score": qc_score,
             "lufs": lufs,
             "true_peak": tp,
+            "clipped_samples": clipped_samples,
+            "wav_tags": wav_tags,
             "dynamic_range_db": dr_db,
             "human_voice_score": human_score,
             "phase_corr": phase_corr,
@@ -1962,9 +1972,32 @@ class AudioMasteringEngine:
         4) Release_Metadata_DDEX_Sheet.csv & Distribution_QC_Certificate.txt
         """
         import csv
+        import datetime
         spec = DISTRIBUTOR_SPECS.get(distributor, DISTRIBUTOR_SPECS["All 25 Distributors (Universal Safe)"])
-        meta = release_meta or {}
+        meta = dict(release_meta or {})
         params = dict(dsp_params or {})
+
+        year_now = datetime.datetime.now().year
+        artist_val = str(meta.get("artist") or "SMG Studio Artist").strip()
+        composer_val = str(meta.get("composer") or artist_val).strip()
+        ai_disclosure = str(meta.get("ai_disclosure") or "AI-Assisted (Paid Commercial License)").strip()
+        p_line = str(meta.get("p_line") or f"(P) {year_now} {artist_val}").strip()
+        c_line = str(meta.get("c_line") or f"(C) {year_now} {artist_val}").strip()
+        content_id_note = (
+            "Eligible for standard Content ID / Rights Management"
+            if "100% human" in ai_disclosure.lower()
+            else "Follow distributor AI disclosure rules & opt out of Content ID where required"
+        )
+        embed_meta = {
+            "title": release_title,
+            "artist": artist_val,
+            "album": str(meta.get("album") or release_title).strip(),
+            "composer": composer_val,
+            "genre": str(meta.get("genre") or "Pop / Electronic").strip(),
+            "isrc": str(meta.get("isrc") or "").strip(),
+            "copyright": p_line,
+            "ai_disclosure": ai_disclosure,
+        }
 
         safe_name = "".join(c if (c.isalnum() or c in " _-") else "_" for c in release_title).strip().replace(" ", "_") or "Release_Track"
         pack_dir = Path(output_root) / f"{safe_name}_Distribution_Pack"
@@ -1974,21 +2007,25 @@ class AudioMasteringEngine:
         wav_16 = pack_dir / f"{safe_name}_Master_16bit_CD.wav"
         wav_inst = pack_dir / f"{safe_name}_Instrumental_Sync_24bit.wav"
 
-        # 1. Render Primary 24-bit Distributor Master
+        # 1. Render Primary 24-bit Distributor Master (with standard RIFF/INFO tags)
         params["custom_target_lufs"] = spec["lufs"]
         params["custom_ceiling_dbtp"] = spec["tp"]
         params["bit_depth"] = "24-bit"
+        params["metadata"] = embed_meta
         res_main = AudioMasteringEngine.process_master(
             input_path=input_path, output_path=wav_24, progress_callback=progress_callback, **params
         )
 
         # 2. Save 16-bit CD-Standard Master (for CD Baby / RouteNote / Soundrop)
         data_24, sr = AudioMasteringEngine.load_audio(wav_24)
-        AudioMasteringEngine.export_master_wav(data_24, sr, wav_16, bit_depth="16-bit")
+        AudioMasteringEngine.export_master_wav(data_24, sr, wav_16, bit_depth="16-bit", metadata=embed_meta)
 
-        # 3. Render Sync-Ready Instrumental / TV Track alt (Songtradr / Mogul / Vydia)
+        # 3. Render Sync-Ready Instrumental / Human-Vocal Recording Backing 24-bit WAV
         inst_params = dict(params)
         inst_params["vocal_focus_mode"] = "Instrumental Focus (Karaoke Vocal Cut)"
+        inst_meta = dict(embed_meta)
+        inst_meta["title"] = f"{release_title} (Instrumental)"
+        inst_params["metadata"] = inst_meta
         AudioMasteringEngine.process_master(input_path=input_path, output_path=wav_inst, **inst_params)
 
         # 4. Run Automated QC Verification on Primary 24-bit Master
@@ -2001,15 +2038,20 @@ class AudioMasteringEngine:
             w.writerow(["Field", "Value"])
             w.writerow(["Distributor Profile", distributor])
             w.writerow(["Track Title", release_title])
-            w.writerow(["Primary Artist", meta.get("artist", "SMG Studio Artist")])
+            w.writerow(["Primary Artist", artist_val])
             w.writerow(["Featured Artist", meta.get("featuring", "")])
-            w.writerow(["Composer / Lyricist", meta.get("composer", meta.get("artist", "SMG Studio Artist"))])
+            w.writerow(["Composer / Lyricist", composer_val])
             w.writerow(["ISRC Code", meta.get("isrc", "XX-SMG-26-00001")])
             w.writerow(["UPC / EAN", meta.get("upc", "000000000000")])
+            w.writerow(["P-Line (Sound Recording)", p_line])
+            w.writerow(["C-Line (Composition)", c_line])
+            w.writerow(["AI Production Disclosure", ai_disclosure])
+            w.writerow(["Content ID Policy Note", content_id_note])
             w.writerow(["Parental Advisory", meta.get("explicit", "Clean")])
             w.writerow(["Genre", meta.get("genre", "Pop / Electronic")])
             w.writerow(["Integrated Loudness (LUFS)", f"{res_main['final_lufs']:.2f} LUFS"])
             w.writerow(["True Peak Ceiling (dBTP)", f"{res_main['final_tp']:.2f} dBTP"])
+            w.writerow(["Clipped Samples", str(qc.get("clipped_samples", 0))])
             w.writerow(["Dynamic Range (DR)", f"{qc.get('dynamic_range_db', res_main.get('final_dr', 8.0)):.1f} dB"])
             w.writerow(["Human Vocal Naturalness", f"{qc.get('human_voice_score', 90)}%"])
             w.writerow(["Stereo Phase Correlation", f"{qc['phase_corr']:+.2f}"])
@@ -2023,7 +2065,11 @@ class AudioMasteringEngine:
             "  SMG SUNO STUDIO PRO — COMMERCIAL MUSIC DISTRIBUTION QC CERTIFICATE",
             "==========================================================================",
             f"Track Title      : {release_title}",
-            f"Primary Artist   : {meta.get('artist', 'SMG Studio Artist')}",
+            f"Primary Artist   : {artist_val}",
+            f"Composer/Lyricist: {composer_val}",
+            f"P-Line / C-Line  : {p_line}  |  {c_line}",
+            f"AI Disclosure    : {ai_disclosure}",
+            f"Content ID Note  : {content_id_note}",
             f"Target Profile   : {distributor}",
             f"QC Pass Status   : {'PASSED (100% READY)' if qc['qc_passed'] else 'NEEDS REVIEW'} ({qc['qc_score']}/100)",
             f"Loudness / Peak  : {res_main['final_lufs']:.2f} LUFS  |  {res_main['final_tp']:.2f} dBTP",
@@ -2053,10 +2099,111 @@ class AudioMasteringEngine:
     # ── Export Helpers ──
 
     @staticmethod
-    def export_master_wav(data: np.ndarray, sr: int, output_path: str | Path, bit_depth: str = "24-bit") -> str:
-        """Exports mastered audio buffer to 24-bit, 16-bit, or 32-bit float PCM WAV."""
+    def embed_wav_info_tags(wav_path: str | Path, metadata: Optional[Dict]) -> bool:
+        """
+        Appends a standards-compliant RIFF LIST/INFO metadata chunk to an existing WAV file
+        without altering audio PCM frames (Title, Artist, Album, Genre, Copyright, ISRC, Disclosure).
+        """
+        if not metadata:
+            return False
+        p = Path(wav_path)
+        if not p.exists() or p.stat().st_size < 44:
+            return False
+
+        comment_parts: List[str] = []
+        if metadata.get("composer"):
+            comment_parts.append(f"Composer: {str(metadata['composer']).strip()}")
+        if metadata.get("ai_disclosure"):
+            comment_parts.append(f"Production: {str(metadata['ai_disclosure']).strip()}")
+        if metadata.get("isrc"):
+            comment_parts.append(f"ISRC: {str(metadata['isrc']).strip()}")
+
+        tag_map = [
+            (b"INAM", str(metadata.get("title") or "").strip()),
+            (b"IART", str(metadata.get("artist") or "").strip()),
+            (b"IPRD", str(metadata.get("album") or "").strip()),
+            (b"IGNR", str(metadata.get("genre") or "").strip()),
+            (b"ICOP", str(metadata.get("copyright") or metadata.get("p_line") or "").strip()),
+            (b"ISRC", str(metadata.get("isrc") or "").strip()),
+            (b"ICMT", " | ".join(comment_parts)),
+            (b"ISFT", "SMG Suno Studio Pro"),
+        ]
+        subchunks = bytearray()
+        for fourcc, val in tag_map:
+            if not val:
+                continue
+            raw = val.encode("utf-8", errors="ignore") + b"\x00"
+            subchunks.extend(fourcc)
+            subchunks.extend(struct.pack("<I", len(raw)))
+            subchunks.extend(raw)
+            if len(raw) % 2 == 1:
+                subchunks.append(0)
+        if not subchunks:
+            return False
+
+        list_payload = b"INFO" + bytes(subchunks)
+        list_chunk = b"LIST" + struct.pack("<I", len(list_payload)) + list_payload
+
+        try:
+            blob = p.read_bytes()
+            if blob[:4] != b"RIFF" or blob[8:12] != b"WAVE":
+                return False
+            # Pad original file to even byte boundary before appending RIFF chunk
+            if len(blob) % 2 == 1:
+                blob += b"\x00"
+            new_blob = blob + list_chunk
+            new_riff_size = len(new_blob) - 8
+            new_blob = new_blob[:4] + struct.pack("<I", new_riff_size) + new_blob[8:]
+            p.write_bytes(new_blob)
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def read_wav_info_tags(wav_path: str | Path) -> Dict[str, str]:
+        """Reads RIFF LIST/INFO metadata tags from a WAV file."""
+        p = Path(wav_path)
+        tags: Dict[str, str] = {}
+        if not p.exists() or p.stat().st_size < 44:
+            return tags
+        try:
+            blob = p.read_bytes()
+            if blob[:4] != b"RIFF" or blob[8:12] != b"WAVE":
+                return tags
+            pos = 12
+            total = len(blob)
+            while pos + 8 <= total:
+                cid = blob[pos:pos + 4]
+                csize = struct.unpack("<I", blob[pos + 4:pos + 8])[0]
+                cdata_start = pos + 8
+                cdata_end = min(total, cdata_start + csize)
+                if cid == b"LIST" and cdata_start + 4 <= cdata_end and blob[cdata_start:cdata_start + 4] == b"INFO":
+                    sub_pos = cdata_start + 4
+                    while sub_pos + 8 <= cdata_end:
+                        tid = blob[sub_pos:sub_pos + 4].decode("ascii", errors="ignore")
+                        tsize = struct.unpack("<I", blob[sub_pos + 4:sub_pos + 8])[0]
+                        t_end = min(cdata_end, sub_pos + 8 + tsize)
+                        tval = blob[sub_pos + 8:t_end].rstrip(b"\x00").decode("utf-8", errors="ignore").strip()
+                        if tid and tval:
+                            tags[tid] = tval
+                        sub_pos = sub_pos + 8 + tsize + (tsize % 2)
+                pos = cdata_start + csize + (csize % 2)
+        except Exception:
+            pass
+        return tags
+
+    @staticmethod
+    def export_master_wav(
+        data: np.ndarray,
+        sr: int,
+        output_path: str | Path,
+        bit_depth: str = "24-bit",
+        metadata: Optional[Dict] = None,
+    ) -> str:
+        """Exports mastered audio buffer to 24-bit, 16-bit, or 32-bit float PCM WAV with optional RIFF/INFO tags."""
         out_p = Path(output_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+        wrote = False
         if sf is not None:
             subtype = "PCM_24"
             if "16" in str(bit_depth):
@@ -2065,10 +2212,13 @@ class AudioMasteringEngine:
                 subtype = "FLOAT"
             try:
                 sf.write(str(out_p), data, sr, subtype=subtype)
-                return str(out_p)
+                wrote = True
             except Exception:
-                pass
-        AudioMasteringEngine._save_wav_pcm16(out_p, data, sr)
+                wrote = False
+        if not wrote:
+            AudioMasteringEngine._save_wav_pcm16(out_p, data, sr)
+        if metadata:
+            AudioMasteringEngine.embed_wav_info_tags(out_p, metadata)
         return str(out_p)
 
     @staticmethod
@@ -2092,8 +2242,17 @@ class AudioMasteringEngine:
                     audio_mp3.tags.add(TIT2(encoding=3, text=str(metadata["title"])))
                 if metadata.get("artist"):
                     audio_mp3.tags.add(TPE1(encoding=3, text=str(metadata["artist"])))
+                if metadata.get("album"):
+                    audio_mp3.tags.add(TALB(encoding=3, text=str(metadata["album"])))
                 if metadata.get("genre"):
                     audio_mp3.tags.add(TCON(encoding=3, text=str(metadata["genre"])))
+                note_parts = [
+                    f"{k}: {metadata[k]}"
+                    for k in ("composer", "ai_disclosure", "isrc")
+                    if metadata.get(k)
+                ]
+                if note_parts:
+                    audio_mp3.tags.add(COMM(encoding=3, lang="eng", desc="Production", text=" | ".join(note_parts)))
                 audio_mp3.save()
             except Exception:
                 pass
