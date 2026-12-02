@@ -428,7 +428,7 @@ class SunoLinkParser:
                 with urllib.request.urlopen(req, timeout=6) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
 
-                # 2. Legacy __NEXT_DATA__ JSON state fallback
+                # 2. Modern Next.js App Router (__next_f) & Legacy __NEXT_DATA__ JSON state fallback
                 next_m = re.search(r'<script\s+id="__NEXT_DATA__"\s+type="application/json">([^<]+)</script>', html)
                 if next_m:
                     try:
@@ -455,7 +455,7 @@ class SunoLinkParser:
                                 meta["title"] = clip["title"].strip()
                             if clip.get("audio_url") and "/api/forbidden" not in str(clip["audio_url"]).lower():
                                 meta["audio_url"] = clip["audio_url"]
-                            if clip.get("video_url"):
+                            if clip.get("video_url") and "/api/forbidden" not in str(clip["video_url"]).lower():
                                 meta["video_url"] = clip["video_url"]
                             if clip.get("image_large_url") or clip.get("image_url"):
                                 meta["image_url"] = clip.get("image_large_url") or clip["image_url"]
@@ -476,6 +476,13 @@ class SunoLinkParser:
                                     meta["duration_str"] = f"{int(dur // 60)}:{int(dur % 60):02d}"
                     except Exception:
                         pass
+
+                # 2b. App Router RSC (__next_f) direct CDN asset URLs fallback
+                if not meta.get("audio_url") or "/api/forbidden" in str(meta.get("audio_url", "")).lower():
+                    for m_url in re.findall(r'https://cdn[12]\.suno\.ai/' + re.escape(uuid_val) + r'\.(?:mp3|m4a|wav)', html):
+                        if m_url not in meta["audio_urls"]:
+                            meta["audio_urls"].insert(0, m_url)
+                            meta["audio_url"] = meta["audio_urls"][0]
 
                 # 3. OpenGraph Fallbacks (skip generic marketing og:description slogan)
                 if meta["title"].startswith("Suno "):
@@ -507,62 +514,104 @@ class SunoLinkParser:
 
     @classmethod
     def fetch_playlist_tracks(cls, playlist_url: str) -> List[Dict]:
-        """Fetch all track clips from a Suno playlist or album URL."""
+        """Fetch all track clips from a Suno playlist or album URL (via public Playlist API + SSR fallback)."""
         uuid = cls.extract_uuid(playlist_url)
-        clean_url = playlist_url if playlist_url.startswith("http") else f"https://suno.com/playlist/{uuid}"
-        tracks = []
-        try:
-            req = urllib.request.Request(clean_url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
+        clean_url = playlist_url if playlist_url.startswith("http") else (f"https://suno.com/playlist/{uuid}" if uuid else "")
+        tracks: List[Dict] = []
+        seen_ids = set()
 
-            # Extract from __NEXT_DATA__
-            next_m = re.search(r'<script\s+id="__NEXT_DATA__"\s+type="application/json">([^<]+)</script>', html)
-            if next_m:
-                d = json.loads(next_m.group(1))
+        def _append_clip_dict(c: Dict):
+            if not isinstance(c, dict):
+                return
+            c_id = str(c.get("id") or "").strip().lower()
+            if not c_id or c_id in seen_ids:
+                return
+            seen_ids.add(c_id)
+            c_meta = c.get("metadata") or {}
+            if not isinstance(c_meta, dict):
+                c_meta = {}
+            dur = float(c_meta.get("duration") or 0)
+            raw_aud = str(c.get("audio_url") or "").strip()
+            aud_url = raw_aud if (raw_aud and "/api/forbidden" not in raw_aud.lower()) else f"https://cdn1.suno.ai/{c_id}.mp3"
+            raw_vid = str(c.get("video_url") or "").strip()
+            vid_url = raw_vid if (raw_vid and "/api/forbidden" not in raw_vid.lower()) else f"https://cdn1.suno.ai/{c_id}.mp4"
+            tracks.append({
+                "uuid": c_id,
+                "title": str(c.get("title") or f"Track {len(tracks) + 1}").strip(),
+                "artist": str(c.get("display_name") or c.get("handle") or "Suno AI").strip(),
+                "style": str(c_meta.get("tags") or "").strip(),
+                "lyrics": str(c_meta.get("prompt") or "").strip(),
+                "audio_url": aud_url,
+                "video_url": vid_url,
+                "image_url": str(c.get("image_large_url") or c.get("image_url") or f"https://cdn2.suno.ai/image_large_{c_id}.jpeg").strip(),
+                "duration_str": f"{int(dur // 60)}:{int(dur % 60):02d}",
+            })
 
-                def _find_playlist_clips(node):
-                    if isinstance(node, dict):
-                        if "playlist_clips" in node and isinstance(node["playlist_clips"], list):
-                            return node["playlist_clips"]
-                        for v in node.values():
-                            res = _find_playlist_clips(v)
-                            if res:
-                                return res
-                    elif isinstance(node, list):
-                        for item in node:
-                            res = _find_playlist_clips(item)
-                            if res:
-                                return res
-                    return None
-
-                clips = _find_playlist_clips(d)
-                if clips:
+        # 1. Primary: Official Suno public playlist API (paginated JSON, works on modern suno.com playlists)
+        if uuid:
+            for page_no in range(1, 11):
+                try:
+                    api_pl = f"https://studio-api.prod.suno.com/api/playlist/{uuid}/?page={page_no}"
+                    req = urllib.request.Request(api_pl, headers=SUNO_REQUEST_HEADERS)
+                    with urllib.request.urlopen(req, timeout=8) as resp:
+                        pl_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    clips = pl_data.get("playlist_clips") or []
+                    if not isinstance(clips, list) or not clips:
+                        break
+                    before_n = len(tracks)
                     for clip_wrap in clips:
                         c = clip_wrap.get("clip") if isinstance(clip_wrap, dict) and "clip" in clip_wrap else clip_wrap
-                        if isinstance(c, dict) and c.get("id"):
-                            c_id = c["id"]
-                            c_meta = c.get("metadata", {})
-                            dur = float(c_meta.get("duration", 0))
-                            tracks.append({
-                                "uuid": c_id,
-                                "title": c.get("title") or f"Track {len(tracks) + 1}",
-                                "artist": c.get("display_name") or "Suno AI",
-                                "style": c_meta.get("tags", ""),
-                                "lyrics": c_meta.get("prompt", ""),
-                                "audio_url": c.get("audio_url") or f"https://cdn1.suno.ai/{c_id}.mp3",
-                                "video_url": c.get("video_url") or f"https://cdn1.suno.ai/{c_id}.mp4",
-                                "image_url": c.get("image_url") or f"https://cdn1.suno.ai/image_{c_id}.png",
-                                "duration_str": f"{int(dur // 60)}:{int(dur % 60):02d}",
-                            })
-        except Exception:
-            pass
+                        _append_clip_dict(c)
+                    total_res = int(pl_data.get("num_total_results") or pl_data.get("song_count") or 0)
+                    if len(tracks) == before_n or (total_res > 0 and len(tracks) >= total_res):
+                        break
+                except Exception:
+                    break
 
-        # Fallback: regex search for all UUIDs in the page
-        if not tracks:
-            all_uids = cls.extract_all_uuids(playlist_url)
-            for uid in all_uids:
-                tracks.append(cls.fetch_metadata(uid))
+        # 2. HTML fallback (__NEXT_DATA__ or App Router /song/<uuid> links)
+        if not tracks and clean_url:
+            try:
+                req = urllib.request.Request(clean_url, headers=SUNO_REQUEST_HEADERS)
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    html = resp.read().decode("utf-8", errors="ignore")
+
+                next_m = re.search(r'<script\s+id="__NEXT_DATA__"\s+type="application/json">([^<]+)</script>', html)
+                if next_m:
+                    d = json.loads(next_m.group(1))
+
+                    def _find_playlist_clips(node):
+                        if isinstance(node, dict):
+                            if "playlist_clips" in node and isinstance(node["playlist_clips"], list):
+                                return node["playlist_clips"]
+                            for v in node.values():
+                                res = _find_playlist_clips(v)
+                                if res:
+                                    return res
+                        elif isinstance(node, list):
+                            for item in node:
+                                res = _find_playlist_clips(item)
+                                if res:
+                                    return res
+                        return None
+
+                    clips = _find_playlist_clips(d)
+                    if clips:
+                        for clip_wrap in clips:
+                            c = clip_wrap.get("clip") if isinstance(clip_wrap, dict) and "clip" in clip_wrap else clip_wrap
+                            _append_clip_dict(c)
+
+                if not tracks:
+                    page_song_uids = re.findall(
+                        r'/song/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})',
+                        html,
+                    )
+                    for suid in page_song_uids:
+                        sl = suid.lower()
+                        if sl != uuid and sl not in seen_ids:
+                            seen_ids.add(sl)
+                            tracks.append(cls.fetch_metadata(sl))
+            except Exception:
+                pass
 
         return tracks
 
@@ -932,14 +981,51 @@ class SunoDownloadWorker(QThread):
 
 
 class SunoWavConvertWorker(QThread):
-    """Converts a browser-downloaded MP3/M4A file into Lossless Studio WAV without blocking the UI."""
+    """Converts a browser-downloaded MP3/M4A file into Lossless Studio WAV & saves Cover Art + Lyrics sidecars."""
 
     finished = pyqtSignal(bool, str)  # (converted_ok, final_audio_path)
+    assets_ready = pyqtSignal(dict)  # {"audio": path, "cover": path, "lyrics": path, "title": str}
 
-    def __init__(self, src_path: str, remove_source: bool = True, parent=None):
+    def __init__(self, src_path: str, remove_source: bool = True, song_uuid: str = "", parent=None):
         super().__init__(parent)
         self.src_path = Path(src_path)
         self.remove_source = remove_source
+        self.song_uuid = str(song_uuid or "").strip()
+
+    def _save_sidecars(self, audio_path: Path):
+        bundle = {"audio": str(audio_path), "cover": "", "lyrics": "", "title": audio_path.stem}
+        if not self.song_uuid:
+            self.assets_ready.emit(bundle)
+            return
+        try:
+            meta = SunoLinkParser.fetch_metadata(self.song_uuid)
+            stem = audio_path.stem
+            out_dir = audio_path.parent
+            bundle["title"] = str(meta.get("title") or stem)
+
+            txt_path = SunoDownloadWorker._unique_path(out_dir, f"{stem}_Lyrics", ".txt")
+            SunoDownloadWorker._write_clean_lyrics_txt(txt_path, meta, self.song_uuid)
+            bundle["lyrics"] = str(txt_path)
+
+            img_urls = list(meta.get("image_urls") or [])
+            if meta.get("image_url") and meta["image_url"] not in img_urls:
+                img_urls.insert(0, str(meta["image_url"]))
+            for iu in img_urls:
+                try:
+                    req = urllib.request.Request(iu, headers=SUNO_REQUEST_HEADERS)
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        raw_img = r.read()
+                    if raw_img:
+                        ext = SunoDownloadWorker._detect_image_ext(raw_img[:12], iu)
+                        cov_path = SunoDownloadWorker._unique_path(out_dir, f"{stem}_Cover", ext)
+                        cov_path.write_bytes(raw_img)
+                        bundle["cover"] = str(cov_path)
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        self.assets_ready.emit(bundle)
 
     def run(self):
         src = self.src_path
@@ -947,14 +1033,17 @@ class SunoWavConvertWorker(QThread):
             self.finished.emit(False, str(src))
             return
         if src.suffix.lower() == ".wav":
+            self._save_sidecars(src)
             self.finished.emit(True, str(src))
             return
         wav_path = SunoDownloadWorker._unique_path(src.parent, src.stem, ".wav")
         if SunoAudioConverter.convert_to_wav(str(src), str(wav_path)):
             if self.remove_source:
                 src.unlink(missing_ok=True)
+            self._save_sidecars(wav_path)
             self.finished.emit(True, str(wav_path))
         else:
+            self._save_sidecars(src)
             self.finished.emit(False, str(src))
 
 

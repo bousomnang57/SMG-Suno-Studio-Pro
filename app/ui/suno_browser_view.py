@@ -836,11 +836,18 @@ class SunoBrowserView(QWidget):
     # ── Smart MP3 / WAV Download Manager ──
     def _on_download_requested(self, download_item):
         try:
+            from app.suno_downloader import SunoLinkParser
             suggested = download_item.downloadFileName() or "suno_track.mp3"
-            ext = Path(suggested).suffix or ".mp3"
-            raw_title = self.txt_title.text().strip() or "Suno_Song"
+            sug_path = Path(suggested)
+            ext = sug_path.suffix or ".mp3"
+            sug_stem = sug_path.stem.strip()
+            generic_names = {"suno_track", "audio", "download", "track", "song", "output", "clip"}
+            if sug_stem and sug_stem.lower() not in generic_names and not re.fullmatch(r"[0-9a-f\-]{16,}", sug_stem.lower()):
+                raw_title = sug_stem
+            else:
+                raw_title = self.txt_title.text().strip() or "Suno_Song"
             safe_title = re.sub(r"[^\w\s\-\u1780-\u17FF]", "", raw_title).strip().replace(" ", "_") or "Suno_Song"
-            idx_prefix = f"{self.current_index + 1:02d}_" if len(self.tracks) > 1 else ""
+            idx_prefix = f"{self.current_index + 1:02d}_" if (len(self.tracks) > 1 and raw_title == self.txt_title.text().strip()) else ""
             dest_dir = self._downloads_dir()
             dest_name = f"{idx_prefix}{safe_title}{ext}"
             dest_path = dest_dir / dest_name
@@ -849,31 +856,49 @@ class SunoBrowserView(QWidget):
                 dest_path = dest_dir / f"{idx_prefix}{safe_title}_{counter}{ext}"
                 counter += 1
 
+            dl_url_str = ""
+            try:
+                dl_url_str = download_item.url().toString()
+            except Exception:
+                pass
+            song_uuid = SunoLinkParser.extract_uuid(dl_url_str) or SunoLinkParser.extract_uuid(self.txt_url.text()) or ""
+
             download_item.setDownloadDirectory(str(dest_dir))
             download_item.setDownloadFileName(dest_path.name)
             download_item.accept()
 
             self.last_downloaded_audio_path = str(dest_path)
             self.lbl_download_status.setText(f"⬇️ Downloading: {dest_path.name}...")
-            download_item.isFinishedChanged.connect(lambda: self._on_download_finished(dest_path))
+            download_item.isFinishedChanged.connect(lambda p=dest_path, uid=song_uuid: self._on_download_finished(p, uid))
         except Exception as e:
             self.lbl_download_status.setText(f"⚠️ Download error: {e}")
 
-    def _on_download_finished(self, dest_path: Path):
+    def _on_download_finished(self, dest_path: Path, song_uuid: str = ""):
         if not dest_path.exists():
             return
-        if dest_path.suffix.lower() in (".mp3", ".m4a", ".ogg", ".webm"):
+        if dest_path.suffix.lower() in (".mp3", ".m4a", ".ogg", ".webm", ".wav"):
             from app.suno_downloader import SunoWavConvertWorker
-            self.lbl_download_status.setText(f"🎚️ Converting {dest_path.name} -> Studio WAV...")
-            conv = SunoWavConvertWorker(str(dest_path), remove_source=True, parent=self)
+            self.lbl_download_status.setText(f"🎚️ Preparing Studio WAV + Cover Art + Lyrics for {dest_path.name}...")
+            conv = SunoWavConvertWorker(str(dest_path), remove_source=(dest_path.suffix.lower() != ".wav"), song_uuid=song_uuid, parent=self)
             self._browser_conv_worker = conv
+
+            def _on_assets_ready(bundle: dict):
+                self._last_bundled_assets = dict(bundle or {})
 
             def _on_conv_done(ok: bool, out_path: str):
                 self.last_downloaded_audio_path = out_path
                 self.btn_load_dl_to_editor.setEnabled(True)
                 self.btn_load_dl_to_master.setEnabled(True)
-                self.lbl_download_status.setText(f"✅ Saved Studio WAV: {Path(out_path).name}")
+                extras = []
+                b = getattr(self, "_last_bundled_assets", {}) or {}
+                if b.get("cover"):
+                    extras.append("Cover")
+                if b.get("lyrics"):
+                    extras.append("Lyrics")
+                extra_txt = f" (+ {' + '.join(extras)})" if extras else ""
+                self.lbl_download_status.setText(f"✅ Saved Studio WAV{extra_txt}: {Path(out_path).name}")
 
+            conv.assets_ready.connect(_on_assets_ready)
             conv.finished.connect(_on_conv_done)
             conv.start()
         else:

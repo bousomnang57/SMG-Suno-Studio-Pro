@@ -86,6 +86,7 @@ class SunoLinkDownloadDialog(QDialog):
         self.preview_audio_output = QAudioOutput()
         self.preview_player.setAudioOutput(self.preview_audio_output)
         self.preview_player.playbackStateChanged.connect(self._on_preview_state_changed)
+        self.preview_player.errorOccurred.connect(self._on_preview_error)
 
         self.setWindowTitle("📥 Suno Music Downloader — MP3, WAV, Original Audio, Video & Art")
         self.resize(720, 640)
@@ -586,8 +587,14 @@ class SunoLinkDownloadDialog(QDialog):
         if uuid:
             if meta.get("audio_protected"):
                 self.lbl_status.setText(
-                    f"✓ Loaded '{title}' ({uuid[:8]}...) — Cover Art & Lyrics ready directly; open in Suno Browser for protected audio!"
+                    f"🔒 '{title}' ({uuid[:8]}...) — Cover Art & Lyrics ready directly; click 'Get Audio in Browser' for official WAV/MP3!"
                 )
+                self.single_post_frame.show()
+                aud_ok = bool(self.last_assets.get("audio") and Path(self.last_assets["audio"]).exists())
+                self.btn_audition_editor.setEnabled(aud_ok)
+                self.btn_master_audio.setEnabled(aud_ok)
+                if hasattr(self, "btn_open_suno_browser"):
+                    self.btn_open_suno_browser.setVisible(True)
             else:
                 self.lbl_status.setText(f"✓ Verified '{title}' ({uuid[:8]}...) — Ready to download Audio, Cover Art & Lyrics!")
         else:
@@ -599,6 +606,9 @@ class SunoLinkDownloadDialog(QDialog):
             self.preview_player.pause()
             self.btn_audition_stream.setText("▶ Audition")
         else:
+            if self.current_metadata.get("audio_protected"):
+                self.lbl_status.setText("🔒 Public preview audio is access-gated — use '🌐 Get Audio in Browser' while signed in.")
+                return
             url = self.current_metadata.get("audio_url")
             if not url and self.current_metadata.get("uuid"):
                 url = f"https://cdn1.suno.ai/{self.current_metadata['uuid']}.mp3"
@@ -608,6 +618,10 @@ class SunoLinkDownloadDialog(QDialog):
                 self.btn_audition_stream.setText("⏸ Pause")
             else:
                 QMessageBox.information(self, "Audition", "Please inspect a valid Suno track link first.")
+
+    def _on_preview_error(self, _err, err_str: str = ""):
+        self.btn_audition_stream.setText("▶ Audition")
+        self.lbl_status.setText(f"⚠️ Stream preview unavailable ({err_str or 'requires signed-in Suno Browser'}).")
 
     def _on_preview_state_changed(self, state):
         from PyQt6.QtMultimedia import QMediaPlayer
@@ -697,12 +711,35 @@ class SunoLinkDownloadDialog(QDialog):
         else:
             self.progress_single.hide()
             self.lbl_status.setText(f"⚠️ Error: {err}")
-            if "signed-in suno account" in err.lower() or "403" in err.lower():
+            is_auth_gated = ("signed-in suno account" in err.lower() or "403" in err.lower())
+            if is_auth_gated:
                 self.single_post_frame.show()
                 self.btn_audition_editor.setEnabled(False)
                 self.btn_master_audio.setEnabled(False)
                 if hasattr(self, "btn_open_suno_browser"):
                     self.btn_open_suno_browser.setVisible(True)
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Icon.Information)
+                box.setWindowTitle("Signed-In Suno Browser Recommended")
+                box.setText(
+                    "Suno gates unauthenticated direct CDN audio (403 Forbidden) for this song.\n\n"
+                    "• HD Cover Art & Clean Lyrics (.txt) download directly right now.\n"
+                    "• Opening the song in Mode 5 Suno Browser lets you download the official WAV/MP3 using your own signed-in Suno account (and auto-saves Cover Art & Lyrics alongside it)."
+                )
+                btn_go = box.addButton("🌐 Save Cover+Lyrics & Open Suno Browser", QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+                box.exec()
+                if box.clickedButton() == btn_go:
+                    raw_u = self.txt_url.text().strip()
+                    target_page = metadata.get("page_url") or raw_u or "https://suno.com/"
+                    # Save open Cover Art + Lyrics synchronously via bundle worker if needed, then launch Mode 5 Browser
+                    if raw_u:
+                        w = SunoDownloadWorker(raw_u, media_format="bundle", custom_destination_dir=self._current_dest_dir(), parent=self)
+                        w.run()
+                    self.preview_player.stop()
+                    self.open_in_suno_browser_requested.emit(target_page)
+                    self.accept()
+                return
             QMessageBox.warning(self, "Suno Download Notice", err)
 
     # ── Bulk / Playlist Tab Actions ──
@@ -722,14 +759,33 @@ class SunoLinkDownloadDialog(QDialog):
         if not text:
             return
 
-        urls = []
+        urls: List[str] = []
+        seen_u = set()
         if "/playlist/" in text:
             self.lbl_status.setText("🔍 Resolving Suno Playlist tracks (Unlimited)...")
-            tracks = SunoLinkParser.fetch_playlist_tracks(text)
-            urls = [f"https://suno.com/song/{t['uuid']}" for t in tracks if t.get("uuid")]
-        else:
-            uids = SunoLinkParser.extract_all_uuids(text, max_limit=None)
-            urls = [f"https://suno.com/song/{u}" for u in uids]
+            QApplication.processEvents()
+            for pl_line in [ln.strip() for ln in text.splitlines() if "/playlist/" in ln]:
+                for t in SunoLinkParser.fetch_playlist_tracks(pl_line):
+                    uid = str(t.get("uuid") or "").strip().lower()
+                    if uid and uid not in seen_u:
+                        seen_u.add(uid)
+                        urls.append(f"https://suno.com/song/{uid}")
+
+        # Also extract any individual song/hook/short links mixed in
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or "/playlist/" in s:
+                continue
+            if "suno.com/s/" in s or "app.suno.ai/s/" in s:
+                info = SunoLinkParser.parse_input(s)
+                if info.get("uuid") and info["uuid"] not in seen_u:
+                    seen_u.add(info["uuid"])
+                    urls.append(info.get("page_url") or f"https://suno.com/song/{info['uuid']}")
+            else:
+                for u in SunoLinkParser.extract_all_uuids(s, max_limit=None):
+                    if u not in seen_u:
+                        seen_u.add(u)
+                        urls.append(f"https://suno.com/song/{u}")
 
         self.tbl_bulk.setRowCount(len(urls))
         for row, u in enumerate(urls):
