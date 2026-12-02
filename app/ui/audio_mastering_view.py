@@ -97,7 +97,10 @@ class MasterWorker(QThread):
                 eq_mid_gain=self.params.get("eq_mid_gain", 0.6),
                 eq_presence_gain=self.params.get("eq_presence_gain", 1.4),
                 eq_air_gain=self.params.get("eq_air_gain", 2.0),
+                eq_band_freqs=self.params.get("eq_band_freqs"),
+                eq_band_qs=self.params.get("eq_band_qs"),
                 eq_mode=self.params.get("eq_mode", "Stereo (L+R)"),
+                eq_hq_oversample=self.params.get("eq_hq_oversample", False),
                 linear_phase_eq=self.params.get("linear_phase_eq", False),
                 dynamic_eq=self.params.get("dynamic_eq", True),
                 mb_low_gain=self.params.get("mb_low_gain", 0.5),
@@ -112,10 +115,21 @@ class MasterWorker(QThread):
                 maximus_high_ratio=self.params.get("maximus_high_ratio", 2.5),
                 maximus_sat=self.params.get("maximus_sat", 25.0),
                 maximus_solo=self.params.get("maximus_solo", "None"),
+                maximus_xover_lo=self.params.get("maximus_xover_lo", 140.0),
+                maximus_xover_hi=self.params.get("maximus_xover_hi", 3500.0),
+                maximus_low_sep=self.params.get("maximus_low_sep", -50.0),
+                maximus_mid_sep=self.params.get("maximus_mid_sep", 0.0),
+                maximus_high_sep=self.params.get("maximus_high_sep", 20.0),
+                parallel_glue_pct=self.params.get("parallel_glue_pct", 0.0),
+                soundgoodizer_mode=self.params.get("soundgoodizer_mode", "A"),
+                soundgoodizer_amount=self.params.get("soundgoodizer_amount", 0.0),
                 transient_attack=self.params.get("transient_attack", 15.0),
                 transient_sustain=self.params.get("transient_sustain", 0.0),
                 mono_bass_hz=self.params.get("mono_bass_hz", 120.0),
                 stereo_width=self.params.get("stereo_width", 1.25),
+                shaper_mid_db=self.params.get("shaper_mid_db", 0.0),
+                shaper_side_db=self.params.get("shaper_side_db", 0.0),
+                shaper_delay_ms=self.params.get("shaper_delay_ms", 0.0),
                 add_room_depth=self.params.get("add_room_depth", True),
                 reverb_mix=self.params.get("reverb_mix", 0.08),
                 convolver_preset=self.params.get("convolver_preset", "Off (Early Reflections)"),
@@ -125,6 +139,7 @@ class MasterWorker(QThread):
                 custom_target_lufs=self.params.get("custom_target_lufs"),
                 custom_ceiling_dbtp=self.params.get("custom_ceiling_dbtp"),
                 soft_clip_punch=self.params.get("soft_clip_punch", 0.25),
+                soft_clip_thresh_db=self.params.get("soft_clip_thresh_db", -3.0),
                 limiter_lookahead_ms=self.params.get("limiter_lookahead_ms", 3.0),
                 limiter_release_ms=self.params.get("limiter_release_ms", 85.0),
                 bypass_eq=self.params.get("bypass_eq", False),
@@ -562,11 +577,11 @@ class AudioMasteringView(QWidget):
         wf_head.addWidget(self.btn_ab_master)
 
         self.combo_monitor_mode = QComboBox()
-        self.combo_monitor_mode.addItems(["Stereo", "Mid (Vocal)", "Side", "Delta (B-A)"])
+        self.combo_monitor_mode.addItems(["Stereo", "Mid (Vocal)", "Side", "Mono (Sum)", "Delta (B-A)"])
         self.combo_monitor_mode.setFixedHeight(24)
-        self.combo_monitor_mode.setFixedWidth(96)
+        self.combo_monitor_mode.setFixedWidth(100)
         self.combo_monitor_mode.setToolTip(
-            "Studio Monitor Audition: Stereo | Mid (Vocal Solo) | Side (Stereo Width) | Delta (B-A difference listen)"
+            "Studio Monitor Audition: Stereo | Mid (Vocal Solo) | Side (Stereo Width) | Mono (L+R Phone Check) | Delta (B-A difference)"
         )
         self.combo_monitor_mode.currentTextChanged.connect(self._on_monitor_mode_changed)
         wf_head.addWidget(self.combo_monitor_mode)
@@ -1119,14 +1134,24 @@ class AudioMasteringView(QWidget):
 
         top_row.addWidget(QLabel("Mode:"))
         self.combo_eq_mode = QComboBox()
-        self.combo_eq_mode.addItems(["Stereo (L+R)", "Mid Only (Vocal)", "Side Only (Width)"])
+        self.combo_eq_mode.addItems([
+            "Stereo (L+R)",
+            "Dual M/S (Vocal M + Wide S)",
+            "Mid Only (Vocal)",
+            "Side Only (Width)",
+        ])
         self.combo_eq_mode.currentTextChanged.connect(self._update_eq_badges)
         top_row.addWidget(self.combo_eq_mode)
 
-        self.chk_linear_phase_eq = QCheckBox("Linear-Phase")
+        self.chk_linear_phase_eq = QCheckBox("Lin-Phase")
         self.chk_linear_phase_eq.setToolTip("Zero-phase mastering EQ (prevents sub-bass phase smear; uncheck for punchy minimum-phase)")
         self.chk_linear_phase_eq.toggled.connect(self._update_eq_badges)
         top_row.addWidget(self.chk_linear_phase_eq)
+
+        self.chk_eq_hq = QCheckBox("HQ 2x")
+        self.chk_eq_hq.setToolTip("PEQ2 2x Oversampling: eliminates Nyquist filter cramping on 12kHz air boosts")
+        self.chk_eq_hq.toggled.connect(self._update_eq_badges)
+        top_row.addWidget(self.chk_eq_hq)
 
         top_row.addWidget(QLabel("Preset:"))
         self.combo_eq_preset = QComboBox()
@@ -1157,6 +1182,7 @@ class AudioMasteringView(QWidget):
         # Interactive FL Parametric EQ 2 Curve Visualizer
         self.eq_curve_widget = FLParametricEQWidget(self)
         self.eq_curve_widget.band_gain_changed.connect(self._on_eq_curve_node_dragged)
+        self.eq_curve_widget.band_moved.connect(self._on_eq_curve_node_moved)
         layout.addWidget(self.eq_curve_widget, stretch=1)
 
         # 7 Band Sliders Row
@@ -1213,6 +1239,7 @@ class AudioMasteringView(QWidget):
         col.addWidget(lbl_f)
         col.addWidget(slider, alignment=Qt.AlignmentFlag.AlignCenter)
         col.addWidget(lbl_val)
+        col.freq_label = lbl_f
         col.slider_widget = slider
         col.val_label = lbl_val
         return col
@@ -1230,6 +1257,12 @@ class AudioMasteringView(QWidget):
             sw.setValue(int(round(new_gain_db)))
             sw.blockSignals(False)
             self.eq_slider_cols[band_idx].val_label.setText(f"{int(round(new_gain_db)):+} dB")
+
+    def _on_eq_curve_node_moved(self, band_idx: int, new_freq_hz: float, _new_gain_db: float):
+        if 0 <= band_idx < len(self.eq_slider_cols):
+            f_txt = f"{new_freq_hz / 1000.0:.1f} kHz" if new_freq_hz >= 1000.0 else f"{int(round(new_freq_hz))} Hz"
+            if hasattr(self.eq_slider_cols[band_idx], "freq_label"):
+                self.eq_slider_cols[band_idx].freq_label.setText(f_txt)
 
     def _on_eq_preset_changed(self, idx: int):
         presets = [
@@ -1304,6 +1337,23 @@ class AudioMasteringView(QWidget):
         self.slider_deesser.valueChanged.connect(lambda v: self.lbl_deesser_val.setText(f"{v}%"))
         l_deai.addWidget(self.slider_deesser, 4, 1)
         l_deai.addWidget(self.lbl_deesser_val, 4, 2)
+
+        l_deai.addWidget(QLabel("FL Soundgoodizer:"), 5, 0)
+        sg_row = QHBoxLayout()
+        sg_row.setSpacing(4)
+        self.combo_soundgoodizer_mode = QComboBox()
+        self.combo_soundgoodizer_mode.addItems(["A (Pop Bright)", "B (Warm Punch)", "C (Club Slam)", "D (Vocal Air)"])
+        self.combo_soundgoodizer_mode.setFixedWidth(96)
+        self.slider_soundgoodizer = QSlider(Qt.Orientation.Horizontal)
+        self.slider_soundgoodizer.setRange(0, 100)
+        self.slider_soundgoodizer.setValue(22)
+        self.slider_soundgoodizer.setToolTip("FL Studio Soundgoodizer A/B/C/D Maximus Parallel Enhancer %")
+        self.lbl_soundgoodizer_val = QLabel("22%")
+        self.slider_soundgoodizer.valueChanged.connect(lambda v: self.lbl_soundgoodizer_val.setText(f"{v}%"))
+        sg_row.addWidget(self.combo_soundgoodizer_mode)
+        sg_row.addWidget(self.slider_soundgoodizer, stretch=1)
+        l_deai.addLayout(sg_row, 5, 1)
+        l_deai.addWidget(self.lbl_soundgoodizer_val, 5, 2)
 
         layout.addWidget(g_deai, stretch=1)
 
@@ -1416,11 +1466,48 @@ class AudioMasteringView(QWidget):
         mb_mini.addWidget(self.slider_mono_bass)
         l_mb.addLayout(mb_mini, 4, 1, 1, 2)
 
-        btn_deai_render = QPushButton("⚡ Apply Maximus + Human Voice && Render B")
+        l_mb.addWidget(QLabel("Maximus X-Over & Sep:"), 5, 0)
+        mx2_row = QHBoxLayout()
+        mx2_row.setSpacing(4)
+        self.spin_max_xover_lo = QSpinBox()
+        self.spin_max_xover_lo.setRange(60, 320)
+        self.spin_max_xover_lo.setValue(140)
+        self.spin_max_xover_lo.setSuffix("Hz")
+        self.spin_max_xover_lo.setToolTip("Maximus Low/Mid Crossover Hz")
+        self.spin_max_xover_hi = QSpinBox()
+        self.spin_max_xover_hi.setRange(1500, 6500)
+        self.spin_max_xover_hi.setSingleStep(100)
+        self.spin_max_xover_hi.setValue(3500)
+        self.spin_max_xover_hi.setSuffix("Hz")
+        self.spin_max_xover_hi.setToolTip("Maximus Mid/High Crossover Hz")
+        self.spin_max_low_sep = QSpinBox()
+        self.spin_max_low_sep.setRange(-100, 100)
+        self.spin_max_low_sep.setValue(-50)
+        self.spin_max_low_sep.setSuffix("%L")
+        self.spin_max_low_sep.setToolTip("Maximus LOW Band Stereo Separation (-100% Pure Mono to +100% Wide)")
+        self.spin_max_high_sep = QSpinBox()
+        self.spin_max_high_sep.setRange(-100, 100)
+        self.spin_max_high_sep.setValue(20)
+        self.spin_max_high_sep.setSuffix("%H")
+        self.spin_max_high_sep.setToolTip("Maximus HIGH Band Stereo Separation (-100% Mono to +100% Wide Air)")
+        self.slider_parallel_glue = QSlider(Qt.Orientation.Horizontal)
+        self.slider_parallel_glue.setRange(0, 100)
+        self.slider_parallel_glue.setValue(0)
+        self.slider_parallel_glue.setMinimumWidth(48)
+        self.slider_parallel_glue.setToolTip("Parallel NY Upward Compression Glue %")
+        mx2_row.addWidget(self.spin_max_xover_lo)
+        mx2_row.addWidget(self.spin_max_xover_hi)
+        mx2_row.addWidget(self.spin_max_low_sep)
+        mx2_row.addWidget(self.spin_max_high_sep)
+        mx2_row.addWidget(QLabel("NY"))
+        mx2_row.addWidget(self.slider_parallel_glue, stretch=1)
+        l_mb.addLayout(mx2_row, 5, 1, 1, 2)
+
+        btn_deai_render = QPushButton("⚡ Apply Maximus + Soundgoodizer + Human Vox && Render B")
         btn_deai_render.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_deai_render.setStyleSheet("background: #16a34a; color: #ffffff; font-weight: 800; font-size: 9.5px; padding: 5px 10px; border-radius: 4px;")
         btn_deai_render.clicked.connect(self._render_master_b)
-        l_mb.addWidget(btn_deai_render, 5, 0, 1, 3)
+        l_mb.addWidget(btn_deai_render, 6, 0, 1, 3)
 
         layout.addWidget(g_mb, stretch=1)
         return widget
@@ -1505,6 +1592,35 @@ class AudioMasteringView(QWidget):
         vb_row.addWidget(self.lbl_bass_weight_val)
         l_st.addLayout(vb_row, 4, 1, 1, 2)
 
+        l_st.addWidget(QLabel("FL Stereo Shaper:"), 5, 0)
+        sh_row = QHBoxLayout()
+        sh_row.setSpacing(4)
+        self.spin_shaper_mid_db = QDoubleSpinBox()
+        self.spin_shaper_mid_db.setRange(-6.0, 6.0)
+        self.spin_shaper_mid_db.setSingleStep(0.5)
+        self.spin_shaper_mid_db.setValue(0.0)
+        self.spin_shaper_mid_db.setSuffix("M")
+        self.spin_shaper_mid_db.setToolTip("Fruity Stereo Shaper Mid Gain (dB)")
+        self.spin_shaper_side_db = QDoubleSpinBox()
+        self.spin_shaper_side_db.setRange(-12.0, 6.0)
+        self.spin_shaper_side_db.setSingleStep(0.5)
+        self.spin_shaper_side_db.setValue(0.0)
+        self.spin_shaper_side_db.setSuffix("S")
+        self.spin_shaper_side_db.setToolTip("Fruity Stereo Shaper Side Gain (dB)")
+        self.spin_shaper_delay_ms = QDoubleSpinBox()
+        self.spin_shaper_delay_ms.setRange(0.0, 25.0)
+        self.spin_shaper_delay_ms.setSingleStep(1.0)
+        self.spin_shaper_delay_ms.setValue(0.0)
+        self.spin_shaper_delay_ms.setSuffix("ms")
+        self.spin_shaper_delay_ms.setToolTip("Fruity Stereo Shaper Haas-safe Side Delay (>110Hz)")
+        sh_row.addWidget(QLabel("Mid"))
+        sh_row.addWidget(self.spin_shaper_mid_db)
+        sh_row.addWidget(QLabel("Side"))
+        sh_row.addWidget(self.spin_shaper_side_db)
+        sh_row.addWidget(QLabel("Haas"))
+        sh_row.addWidget(self.spin_shaper_delay_ms)
+        l_st.addLayout(sh_row, 5, 1, 1, 2)
+
         meter_col = QVBoxLayout()
         meter_col.addWidget(QLabel("Phase & Wave Candy:"))
         self.phase_meter = StereoPhaseCorrelationMeter(self)
@@ -1513,7 +1629,7 @@ class AudioMasteringView(QWidget):
         meter_wrap.addLayout(meter_col, stretch=1)
         self.vectorscope = WaveCandyVectorscopeWidget(self)
         meter_wrap.addWidget(self.vectorscope)
-        l_st.addLayout(meter_wrap, 5, 0, 1, 3)
+        l_st.addLayout(meter_wrap, 6, 0, 1, 3)
 
         layout.addWidget(g_st, stretch=1)
 
@@ -1625,13 +1741,20 @@ class AudioMasteringView(QWidget):
         self.slider_soft_clip = QSlider(Qt.Orientation.Horizontal)
         self.slider_soft_clip.setRange(0, 100)
         self.slider_soft_clip.setValue(25)
-        self.slider_soft_clip.setToolTip("Pre-limiter Analog Soft-Clip Punch")
+        self.slider_soft_clip.setToolTip("Fruity Soft Clipper Analog Saturation Punch %")
+        self.spin_soft_clip_thresh_db = QDoubleSpinBox()
+        self.spin_soft_clip_thresh_db.setRange(-12.0, 0.0)
+        self.spin_soft_clip_thresh_db.setSingleStep(0.5)
+        self.spin_soft_clip_thresh_db.setValue(-3.0)
+        self.spin_soft_clip_thresh_db.setSuffix(" dB")
+        self.spin_soft_clip_thresh_db.setToolTip("Fruity Soft Clipper Knee Threshold (dBFS)")
         tr_row.addWidget(QLabel("Atk"))
         tr_row.addWidget(self.slider_transient_attack)
         tr_row.addWidget(QLabel("Sus"))
         tr_row.addWidget(self.slider_transient_sustain)
         tr_row.addWidget(QLabel("Clip"))
         tr_row.addWidget(self.slider_soft_clip)
+        tr_row.addWidget(self.spin_soft_clip_thresh_db)
         l_lim.addLayout(tr_row, 3, 1)
 
         self.chk_dither_tpdf = QCheckBox("Apply TPDF 24-bit Quantization Dithering")
@@ -2390,7 +2513,10 @@ class AudioMasteringView(QWidget):
             "eq_mid_gain": float(self.slider_mid.slider_widget.value()),
             "eq_presence_gain": float(self.slider_pres.slider_widget.value()),
             "eq_air_gain": float(self.slider_air.slider_widget.value()),
+            "eq_band_freqs": self.eq_curve_widget.get_band_freqs() if hasattr(self, "eq_curve_widget") else None,
+            "eq_band_qs": self.eq_curve_widget.get_band_qs() if hasattr(self, "eq_curve_widget") else None,
             "eq_mode": self.combo_eq_mode.currentText(),
+            "eq_hq_oversample": self.chk_eq_hq.isChecked() if hasattr(self, "chk_eq_hq") else False,
             "linear_phase_eq": self.chk_linear_phase_eq.isChecked() if hasattr(self, "chk_linear_phase_eq") else False,
             "dynamic_eq": True,
             "mb_low_gain": float(self.slider_mb_low.value()) / 10.0,
@@ -2402,10 +2528,21 @@ class AudioMasteringView(QWidget):
             "maximus_high_thresh": float(self.spin_max_high_th.value()) if hasattr(self, "spin_max_high_th") else -15.0,
             "maximus_sat": float(self.slider_maximus_sat.value()) if hasattr(self, "slider_maximus_sat") else 25.0,
             "maximus_solo": "None" if (not hasattr(self, "combo_maximus_solo") or self.combo_maximus_solo.currentText() == "Full") else self.combo_maximus_solo.currentText(),
+            "maximus_xover_lo": float(self.spin_max_xover_lo.value()) if hasattr(self, "spin_max_xover_lo") else 140.0,
+            "maximus_xover_hi": float(self.spin_max_xover_hi.value()) if hasattr(self, "spin_max_xover_hi") else 3500.0,
+            "maximus_low_sep": float(self.spin_max_low_sep.value()) if hasattr(self, "spin_max_low_sep") else -50.0,
+            "maximus_mid_sep": 0.0,
+            "maximus_high_sep": float(self.spin_max_high_sep.value()) if hasattr(self, "spin_max_high_sep") else 20.0,
+            "parallel_glue_pct": float(self.slider_parallel_glue.value()) if hasattr(self, "slider_parallel_glue") else 0.0,
+            "soundgoodizer_mode": self.combo_soundgoodizer_mode.currentText()[0] if hasattr(self, "combo_soundgoodizer_mode") else "A",
+            "soundgoodizer_amount": float(self.slider_soundgoodizer.value()) if hasattr(self, "slider_soundgoodizer") else 0.0,
             "transient_attack": float(self.slider_transient_attack.value()) if hasattr(self, "slider_transient_attack") else 15.0,
             "transient_sustain": float(self.slider_transient_sustain.value()) if hasattr(self, "slider_transient_sustain") else 0.0,
             "mono_bass_hz": float(self.slider_mono_bass.value()),
             "stereo_width": float(self.slider_width.value()) / 100.0,
+            "shaper_mid_db": float(self.spin_shaper_mid_db.value()) if hasattr(self, "spin_shaper_mid_db") else 0.0,
+            "shaper_side_db": float(self.spin_shaper_side_db.value()) if hasattr(self, "spin_shaper_side_db") else 0.0,
+            "shaper_delay_ms": float(self.spin_shaper_delay_ms.value()) if hasattr(self, "spin_shaper_delay_ms") else 0.0,
             "add_room_depth": self.slider_reverb.value() > 0,
             "reverb_mix": float(self.slider_reverb.value()) / 100.0,
             "convolver_preset": self.combo_convolver_preset.currentText() if hasattr(self, "combo_convolver_preset") else "Off (Early Reflections)",
@@ -2414,6 +2551,7 @@ class AudioMasteringView(QWidget):
             "vocal_focus_mode": self.combo_vocal_focus.currentText(),
             "custom_ceiling_dbtp": custom_tp,
             "soft_clip_punch": float(self.slider_soft_clip.value()) / 100.0,
+            "soft_clip_thresh_db": float(self.spin_soft_clip_thresh_db.value()) if hasattr(self, "spin_soft_clip_thresh_db") else -3.0,
             "limiter_lookahead_ms": float(self.spin_lookahead_ms.value()) if hasattr(self, "spin_lookahead_ms") else 3.0,
             "limiter_release_ms": float(self.spin_release_ms.value()) if hasattr(self, "spin_release_ms") else 85.0,
             "bypass_eq": not self.chk_mod_eq.isChecked() if hasattr(self, "chk_mod_eq") else False,
@@ -2962,7 +3100,8 @@ class AudioMasteringView(QWidget):
         if hasattr(self, "eq_curve_widget"):
             mode_short = self.combo_eq_mode.currentText().split("(")[0].strip()
             lin_p = self.chk_linear_phase_eq.isChecked() if hasattr(self, "chk_linear_phase_eq") else False
-            self.eq_curve_widget.set_eq_badges(lin_p, mode_short)
+            hq = self.chk_eq_hq.isChecked() if hasattr(self, "chk_eq_hq") else False
+            self.eq_curve_widget.set_eq_badges(lin_p, mode_short, eq_hq=hq)
 
     def _on_maximus_solo_clicked(self, band_name: str):
         if hasattr(self, "combo_maximus_solo"):
@@ -3011,8 +3150,28 @@ class AudioMasteringView(QWidget):
             self._sync_eq_sliders_to_curve()
             if hasattr(self, "chk_linear_phase_eq"):
                 self.chk_linear_phase_eq.setChecked(bool(prof.get("linear_phase_eq", False)))
+            if hasattr(self, "chk_eq_hq"):
+                self.chk_eq_hq.setChecked(bool(prof.get("eq_hq_oversample", False)))
             if hasattr(self, "slider_maximus_sat"):
                 self.slider_maximus_sat.setValue(int(prof.get("maximus_sat", 25)))
+            if hasattr(self, "spin_max_xover_lo"):
+                self.spin_max_xover_lo.setValue(int(prof.get("maximus_xover_lo", 140)))
+            if hasattr(self, "spin_max_xover_hi"):
+                self.spin_max_xover_hi.setValue(int(prof.get("maximus_xover_hi", 3500)))
+            if hasattr(self, "spin_max_low_sep"):
+                self.spin_max_low_sep.setValue(int(prof.get("maximus_low_sep", -50)))
+            if hasattr(self, "spin_max_high_sep"):
+                self.spin_max_high_sep.setValue(int(prof.get("maximus_high_sep", 20)))
+            if hasattr(self, "slider_parallel_glue"):
+                self.slider_parallel_glue.setValue(int(prof.get("parallel_glue_pct", 0)))
+            if hasattr(self, "combo_soundgoodizer_mode") and prof.get("soundgoodizer_mode"):
+                sg_m = str(prof["soundgoodizer_mode"]).upper()[:1]
+                for i_sg in range(self.combo_soundgoodizer_mode.count()):
+                    if self.combo_soundgoodizer_mode.itemText(i_sg).startswith(sg_m):
+                        self.combo_soundgoodizer_mode.setCurrentIndex(i_sg)
+                        break
+            if hasattr(self, "slider_soundgoodizer"):
+                self.slider_soundgoodizer.setValue(int(prof.get("soundgoodizer_amount", 0)))
             if hasattr(self, "slider_transient_attack"):
                 self.slider_transient_attack.setValue(int(prof.get("transient_attack", 15)))
             if hasattr(self, "slider_transient_sustain"):
@@ -3045,6 +3204,8 @@ class AudioMasteringView(QWidget):
             if hasattr(self, "slider_bass_weight"):
                 self.slider_bass_weight.setValue(int(prof.get("analog_bass_weight", 30)))
             self.slider_soft_clip.setValue(int(prof.get("soft_clip", 25)))
+            if hasattr(self, "spin_soft_clip_thresh_db"):
+                self.spin_soft_clip_thresh_db.setValue(float(prof.get("soft_clip_thresh_db", -3.0)))
             tgt = str(prof.get("target_preset", ""))
             if tgt and tgt in MASTERING_TARGETS:
                 self.combo_target_preset.setCurrentText(tgt)
@@ -3061,6 +3222,20 @@ class AudioMasteringView(QWidget):
         try:
             self.combo_daw_chain_preset.setCurrentIndex(0)
             self._on_daw_chain_preset_changed(0)
+            if hasattr(self, "eq_curve_widget"):
+                self.eq_curve_widget.reset_band_freqs_qs()
+                default_lbls = ["30 Hz", "90 Hz", "250 Hz", "480 Hz", "1.8 kHz", "4.5 kHz", "12 kHz"]
+                for col, lbl in zip(getattr(self, "eq_slider_cols", []), default_lbls):
+                    if hasattr(col, "freq_label"):
+                        col.freq_label.setText(lbl)
+            if hasattr(self, "chk_eq_hq"):
+                self.chk_eq_hq.setChecked(False)
+            if hasattr(self, "spin_shaper_mid_db"):
+                self.spin_shaper_mid_db.setValue(0.0)
+            if hasattr(self, "spin_shaper_side_db"):
+                self.spin_shaper_side_db.setValue(0.0)
+            if hasattr(self, "spin_shaper_delay_ms"):
+                self.spin_shaper_delay_ms.setValue(0.0)
             self.slider_dephase.setValue(50)
             self.slider_exciter.setValue(35)
             if hasattr(self, "btn_bypass_all"):

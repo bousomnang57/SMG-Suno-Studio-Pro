@@ -607,6 +607,10 @@ class FLParametricEQWidget(QWidget):
 
     band_gain_changed = pyqtSignal(int, float)  # (band_index 0..6, new_gain_db)
     band_q_changed = pyqtSignal(int, float)     # (band_index 0..6, new_q)
+    band_moved = pyqtSignal(int, float, float)  # (band_index 0..6, new_freq_hz, new_gain_db)
+
+    DEFAULT_FREQS = [30.0, 90.0, 250.0, 480.0, 1800.0, 4500.0, 12000.0]
+    DEFAULT_QS = [0.707, 0.75, 1.6, 1.8, 1.1, 1.2, 0.707]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -629,6 +633,7 @@ class FLParametricEQWidget(QWidget):
         self.after_spectrum_db: Optional[np.ndarray] = None
         self.ref_spectrum_db: Optional[np.ndarray] = None
         self.linear_phase: bool = False
+        self.eq_hq: bool = False
         self.eq_mode_label: str = "Stereo"
         self.is_dark: bool = True
         self.bg_color = QColor("#0b1120")
@@ -650,9 +655,23 @@ class FLParametricEQWidget(QWidget):
         self.ref_spectrum_db = spec_db
         self.update()
 
-    def set_eq_badges(self, linear_phase: bool, eq_mode_label: str):
+    def set_eq_badges(self, linear_phase: bool, eq_mode_label: str, eq_hq: bool = False):
         self.linear_phase = bool(linear_phase)
+        self.eq_hq = bool(eq_hq)
         self.eq_mode_label = str(eq_mode_label)
+        self.update()
+
+    def get_band_freqs(self) -> List[float]:
+        return [float(b["freq"]) for b in self.bands]
+
+    def get_band_qs(self) -> List[float]:
+        return [float(b["q"]) for b in self.bands]
+
+    def reset_band_freqs_qs(self):
+        for i, (f, q) in enumerate(zip(self.DEFAULT_FREQS, self.DEFAULT_QS)):
+            if i < len(self.bands):
+                self.bands[i]["freq"] = float(f)
+                self.bands[i]["q"] = float(q)
         self.update()
 
     def set_band_gains(self, gains: List[float]):
@@ -676,6 +695,12 @@ class FLParametricEQWidget(QWidget):
         f_min, f_max = 20.0, 20000.0
         norm = (math.log10(max(f_min, min(f_max, freq))) - math.log10(f_min)) / (math.log10(f_max) - math.log10(f_min))
         return 28.0 + norm * (w - 42.0)
+
+    def _x_to_freq(self, x: float, w: int) -> float:
+        f_min, f_max = 20.0, 20000.0
+        norm = max(0.0, min(1.0, (x - 28.0) / max(1.0, (w - 42.0))))
+        freq = 10.0 ** (math.log10(f_min) + norm * (math.log10(f_max) - math.log10(f_min)))
+        return round(max(20.0, min(19500.0, freq)), 1)
 
     def _gain_to_y(self, gain_db: float, h: int) -> float:
         # Range -15 dB to +15 dB
@@ -791,13 +816,14 @@ class FLParametricEQWidget(QWidget):
         p.drawPath(curve_path)
 
         # Top-right Mode & Phase HUD Pill
-        badge_txt = f"{'LIN-PHASE' if self.linear_phase else 'MIN-PHASE'} · {self.eq_mode_label.upper()}"
+        hq_tag = "HQ 2x · " if self.eq_hq else ""
+        badge_txt = f"{hq_tag}{'LIN' if self.linear_phase else 'MIN'}-PHASE · {self.eq_mode_label.upper()}"
         p.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
         p.setBrush(QColor(15, 23, 42, 200))
-        p.setPen(QPen(QColor("#38bdf8" if self.linear_phase else "#334155"), 1))
-        b_rect = QRectF(w - 152, 5, 144, 16)
+        p.setPen(QPen(QColor("#38bdf8" if (self.linear_phase or self.eq_hq) else "#334155"), 1))
+        b_rect = QRectF(w - 178, 5, 170, 16)
         p.drawRoundedRect(b_rect, 4, 4)
-        p.setPen(QColor("#38bdf8" if self.linear_phase else "#94a3b8"))
+        p.setPen(QColor("#38bdf8" if (self.linear_phase or self.eq_hq) else "#94a3b8"))
         p.drawText(b_rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
 
         # Active Band Telemetry HUD when hovered or dragged
@@ -846,9 +872,12 @@ class FLParametricEQWidget(QWidget):
 
     def mouseMoveEvent(self, event):
         if self._dragging_band is not None:
+            new_freq = self._x_to_freq(event.pos().x(), self.width())
             new_gain = self._y_to_gain(event.pos().y(), self.height())
+            self.bands[self._dragging_band]["freq"] = new_freq
             self.bands[self._dragging_band]["gain"] = new_gain
             self.band_gain_changed.emit(self._dragging_band, new_gain)
+            self.band_moved.emit(self._dragging_band, new_freq, new_gain)
             self.update()
         else:
             hit = self._hit_test_band(event.pos())

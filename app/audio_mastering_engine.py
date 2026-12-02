@@ -216,8 +216,11 @@ FL_EDITION_PROFILES: Dict[str, Dict[str, object]] = {
         "target_preset": "Suno Master (-13.0 LUFS)",
         "eq_gains": (0, 1, -2, -2, 1, 1, 2),
         "linear_phase_eq": False,
+        "eq_hq_oversample": True,
         "maximus_enabled": True,
         "maximus_sat": 25,
+        "soundgoodizer_mode": "A",
+        "soundgoodizer_amount": 22,
         "transient_attack": 15,
         "transient_sustain": 0,
         "deharsh": 70,
@@ -232,6 +235,36 @@ FL_EDITION_PROFILES: Dict[str, Dict[str, object]] = {
         "convolver": "Off (Early Reflections)",
         "tape": 25,
         "soft_clip": 25,
+    },
+    "FL Studio Soundgoodizer + Maximus Master (-12 LUFS)": {
+        "target_preset": "Club / SoundCloud (-11.0 LUFS)",
+        "eq_gains": (1, 2, -2, -2, 1, 2, 2),
+        "linear_phase_eq": True,
+        "eq_hq_oversample": True,
+        "maximus_enabled": True,
+        "maximus_sat": 38,
+        "maximus_xover_lo": 135,
+        "maximus_xover_hi": 3600,
+        "maximus_low_sep": -75,
+        "maximus_high_sep": 30,
+        "parallel_glue_pct": 25,
+        "soundgoodizer_mode": "A",
+        "soundgoodizer_amount": 48,
+        "transient_attack": 22,
+        "transient_sustain": -4,
+        "deharsh": 68,
+        "debox": 78,
+        "deesser": 60,
+        "human_warmth": 70,
+        "human_demetal": 80,
+        "tube_mic": 44,
+        "human_voice_preset": "Crystal K-Pop / EDM Lead Vocal",
+        "width": 128,
+        "reverb": 7,
+        "convolver": "SSL Mastering Room (Tight)",
+        "tape": 28,
+        "soft_clip": 45,
+        "soft_clip_thresh_db": -3.5,
     },
     "FL Studio Producer: Clean Streaming (-14 LUFS)": {
         "target_preset": "All 25 Distributors Universal (-14.0 LUFS)",
@@ -1122,6 +1155,17 @@ class AudioMasteringEngine:
         return out, round(float(np.max(gr_db)) if len(gr_db) else 0.0, 2)
 
     @staticmethod
+    def _apply_band_stereo_separation(band: np.ndarray, sep_pct: float) -> np.ndarray:
+        """FL Maximus per-band Stereo Separation (-100% Mono to +100% Wide)."""
+        if band.ndim != 2 or band.shape[1] < 2 or abs(sep_pct) < 1.0:
+            return band
+        # -100 -> 0.0 side scale (mono), 0 -> 1.0 unchanged, +100 -> 2.0 wide
+        side_scale = max(0.0, min(2.0, 1.0 + float(sep_pct) / 100.0))
+        mid = (band[:, 0] + band[:, 1]) * 0.70710678
+        side = ((band[:, 0] - band[:, 1]) * 0.70710678) * side_scale
+        return np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
+
+    @staticmethod
     def apply_fl_maximus_multiband(
         data: np.ndarray,
         sr: int,
@@ -1138,9 +1182,13 @@ class AudioMasteringEngine:
         high_gain_db: float = 0.5,
         sat_amount: float = 25.0,
         solo_band: str = "None",
+        low_sep_pct: float = -50.0,
+        mid_sep_pct: float = 0.0,
+        high_sep_pct: float = 20.0,
+        parallel_glue_pct: float = 0.0,
     ) -> Tuple[np.ndarray, Dict[str, float]]:
         """
-        FL Studio Maximus 3-Band Crossover + Per-Band Compression + Tape Saturation.
+        FL Studio Maximus 3-Band Crossover + Per-Band Compression + Stereo Separation + Parallel Glue.
         Uses zero-phase Linkwitz-Riley magnitude splitting so L+M+H sums flat (0 dB ripple).
         """
         if len(data) == 0:
@@ -1187,6 +1235,11 @@ class AudioMasteringEngine:
             b_high, sr, high_thresh, high_ratio, attack_ms=3.5, release_ms=70.0, makeup_db=high_gain_db, sat_drive=sat_drv * 0.45
         )
 
+        if not is_1d and sig.shape[1] >= 2:
+            p_low = AudioMasteringEngine._apply_band_stereo_separation(p_low, low_sep_pct)
+            p_mid = AudioMasteringEngine._apply_band_stereo_separation(p_mid, mid_sep_pct)
+            p_high = AudioMasteringEngine._apply_band_stereo_separation(p_high, high_sep_pct)
+
         solo_u = str(solo_band).upper()
         if "LOW" in solo_u:
             out = p_low
@@ -1196,8 +1249,79 @@ class AudioMasteringEngine:
             out = p_high
         else:
             out = p_low + p_mid + p_high
+            # Optional NY Parallel Upward Compression Glue
+            if parallel_glue_pct > 2.0:
+                wet_ny, _ = AudioMasteringEngine._compress_maximus_band(
+                    out, sr, thresh_db=-26.0, ratio=5.0, attack_ms=4.0, release_ms=65.0, makeup_db=4.0, sat_drive=0.28
+                )
+                blend = max(0.0, min(0.65, (float(parallel_glue_pct) / 100.0) * 0.55))
+                out = (out * (1.0 - blend * 0.35) + wet_ny * blend).astype(np.float32)
 
         return (out[:, 0] if is_1d else out), {"low_gr": gr_l, "mid_gr": gr_m, "high_gr": gr_h}
+
+    @staticmethod
+    def apply_fl_soundgoodizer(
+        data: np.ndarray,
+        sr: int,
+        mode: str = "A",
+        amount_pct: float = 0.0,
+    ) -> np.ndarray:
+        """
+        FL Studio Soundgoodizer A / B / C / D Engine (powered by Maximus curves + parallel saturation):
+          - Mode A: Bright Pop & Modern Presence
+          - Mode B: Warm Radio Mid-Punch
+          - Mode C: Club Deep Sub & Sparkle
+          - Mode D: Clean Airy Vocal Shimmer
+        """
+        if len(data) < 64 or amount_pct <= 1.0:
+            return data
+        m_key = str(mode or "A").strip().upper()[:1]
+        presets = {
+            "A": (-20.0, -18.0, -19.0, 2.6, 2.2, 2.4, 1.0, 1.2, 1.8, 32.0, -60.0, 0.0, 22.0),
+            "B": (-19.0, -17.0, -18.0, 2.4, 2.5, 2.0, 1.2, 1.6, 0.8, 44.0, -55.0, 0.0, 15.0),
+            "C": (-21.0, -18.0, -19.0, 3.2, 2.4, 2.6, 2.2, -0.3, 1.6, 52.0, -80.0, 0.0, 28.0),
+            "D": (-18.0, -17.0, -18.0, 2.0, 2.2, 2.2, 0.6, 1.8, 2.0, 22.0, -45.0, 0.0, 30.0),
+        }
+        lt, mt, ht, lr, mr, hr, lg, mg, hg, sat, ls, ms, hs = presets.get(m_key, presets["A"])
+        wet, _ = AudioMasteringEngine.apply_fl_maximus_multiband(
+            data, sr,
+            low_mid_hz=145.0, mid_high_hz=3400.0,
+            low_thresh=lt, mid_thresh=mt, high_thresh=ht,
+            low_ratio=lr, mid_ratio=mr, high_ratio=hr,
+            low_gain_db=lg, mid_gain_db=mg, high_gain_db=hg,
+            sat_amount=sat, solo_band="None",
+            low_sep_pct=ls, mid_sep_pct=ms, high_sep_pct=hs,
+            parallel_glue_pct=30.0,
+        )
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        return np.clip(data * (1.0 - 0.35 * amt) + wet * (0.48 * amt), -1.5, 1.5).astype(np.float32)
+
+    @staticmethod
+    def apply_fruity_stereo_shaper(
+        data: np.ndarray,
+        sr: int,
+        mid_gain_db: float = 0.0,
+        side_gain_db: float = 0.0,
+        side_delay_ms: float = 0.0,
+    ) -> np.ndarray:
+        """
+        FL Fruity Stereo Shaper matrix: independent Mid gain, Side gain, and Haas-safe Side delay.
+        """
+        if data.ndim != 2 or data.shape[1] < 2 or len(data) < 64:
+            return data
+        if abs(mid_gain_db) < 0.05 and abs(side_gain_db) < 0.05 and abs(side_delay_ms) < 0.1:
+            return data
+        mid = ((data[:, 0] + data[:, 1]) * 0.70710678) * (10.0 ** (float(mid_gain_db) / 20.0))
+        side = ((data[:, 0] - data[:, 1]) * 0.70710678) * (10.0 ** (float(side_gain_db) / 20.0))
+        if abs(side_delay_ms) >= 0.1:
+            d_samp = min(len(side) - 1, max(1, int(round((abs(float(side_delay_ms)) / 1000.0) * sr))))
+            # Keep sub <110Hz zero-delayed so bass stays mono-phase tight while highs spread
+            s_hi = AudioBiquadFilter("high_pass", 110.0, float(sr), q=0.707).process(side)
+            s_lo = side - s_hi
+            s_del = np.zeros_like(s_hi)
+            s_del[d_samp:] = s_hi[:-d_samp]
+            side = (s_lo + s_hi * 0.65 + s_del * 0.35).astype(np.float32)
+        return np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
 
     @staticmethod
     def apply_transient_processor(
@@ -1823,7 +1947,10 @@ class AudioMasteringEngine:
         buf, sr = AudioMasteringEngine.load_audio(active_src)
         if buf.ndim == 1:
             buf = np.column_stack([buf, buf])
-        if "mid" in m_low:
+        if "mono" in m_low:
+            mono = ((buf[:, 0] + buf[:, 1]) * 0.5).astype(np.float32)
+            mon = np.column_stack([mono, mono])
+        elif "mid" in m_low:
             mid = ((buf[:, 0] + buf[:, 1]) * 0.70710678).astype(np.float32)
             mon = np.column_stack([mid, mid])
         else:  # Side
@@ -1839,25 +1966,26 @@ class AudioMasteringEngine:
         lookahead_ms: float = 3.0,
         release_ms: float = 85.0,
         soft_clip_punch: float = 0.25,
+        soft_clip_thresh_db: float = -3.0,
     ) -> Tuple[np.ndarray, Dict]:
         """
-        True 4x Oversampled Inter-Sample Lookahead Brickwall Limiter (FL Fruity Limiter style).
+        True 4x Oversampled Inter-Sample Lookahead Brickwall Limiter (FL Fruity Limiter + Soft Clipper).
         Prevents inter-sample clipping while capturing real Gain Reduction curves.
         """
         if len(data) == 0:
             return data, {"in_env": [], "out_env": [], "gr_curve": [], "max_gr_db": 0.0, "ceiling_db": ceiling_dbtp}
 
         ceiling_lin = 10.0 ** ((float(ceiling_dbtp) - 0.18) / 20.0)
-        # Apply optional subtle pre-limiter Transient Soft-Clip punch
+        # Fruity Soft Clipper stage (smoothly saturates above soft_clip_thresh_db)
         sig = data.astype(np.float32).copy()
         if soft_clip_punch > 0.02:
-            drv = 1.0 + float(soft_clip_punch) * 0.55
-            knee_pre = ceiling_lin * 1.15
-            mask_pre = np.abs(sig) > (knee_pre * 0.7)
+            drv = 1.0 + float(soft_clip_punch) * 0.95
+            knee_pre = min(ceiling_lin * 1.08, 10.0 ** (float(soft_clip_thresh_db) / 20.0))
+            head = max(0.05, ceiling_lin * 1.15 - knee_pre)
+            mask_pre = np.abs(sig) > knee_pre
             if np.any(mask_pre):
-                sig[mask_pre] = np.sign(sig[mask_pre]) * (
-                    knee_pre * 0.7 + (knee_pre * 0.45) * np.tanh((np.abs(sig[mask_pre]) - knee_pre * 0.7) * drv)
-                )
+                over = (np.abs(sig[mask_pre]) - knee_pre) / head
+                sig[mask_pre] = np.sign(sig[mask_pre]) * (knee_pre + head * np.tanh(over * drv))
 
         # Estimate true inter-sample peak via half-sample midpoint gradient + 2.5% safety factor
         abs_raw = np.max(np.abs(sig), axis=1) if sig.ndim == 2 else np.abs(sig)
@@ -1943,7 +2071,10 @@ class AudioMasteringEngine:
         eq_mid_gain: float = 0.6,
         eq_presence_gain: float = 1.4,
         eq_air_gain: float = 2.0,
+        eq_band_freqs: Optional[List[float]] = None,
+        eq_band_qs: Optional[List[float]] = None,
         eq_mode: str = "Stereo (L+R)",
+        eq_hq_oversample: bool = False,
         linear_phase_eq: bool = False,
         dynamic_eq: bool = True,
         mb_low_gain: float = 0.5,
@@ -1958,10 +2089,21 @@ class AudioMasteringEngine:
         maximus_high_ratio: float = 2.5,
         maximus_sat: float = 25.0,
         maximus_solo: str = "None",
+        maximus_xover_lo: float = 140.0,
+        maximus_xover_hi: float = 3500.0,
+        maximus_low_sep: float = -50.0,
+        maximus_mid_sep: float = 0.0,
+        maximus_high_sep: float = 20.0,
+        parallel_glue_pct: float = 0.0,
+        soundgoodizer_mode: str = "A",
+        soundgoodizer_amount: float = 0.0,
         transient_attack: float = 15.0,
         transient_sustain: float = 0.0,
         mono_bass_hz: float = 120.0,
         stereo_width: float = 1.25,
+        shaper_mid_db: float = 0.0,
+        shaper_side_db: float = 0.0,
+        shaper_delay_ms: float = 0.0,
         add_room_depth: bool = True,
         reverb_mix: float = 0.08,
         convolver_preset: str = "Off (Early Reflections)",
@@ -1971,6 +2113,7 @@ class AudioMasteringEngine:
         custom_target_lufs: Optional[float] = None,
         custom_ceiling_dbtp: Optional[float] = None,
         soft_clip_punch: float = 0.25,
+        soft_clip_thresh_db: float = -3.0,
         limiter_lookahead_ms: float = 3.0,
         limiter_release_ms: float = 85.0,
         bypass_eq: bool = False,
@@ -2028,32 +2171,50 @@ class AudioMasteringEngine:
         if fo_samples > 0:
             data[-fo_samples:] *= np.linspace(1.0, 0.0, fo_samples, dtype=np.float32)[:, None]
 
-        # Stage 2: 7-Band FL Studio Parametric EQ 2 (Stereo / Mid-Only / Side-Only + Linear-Phase)
+        # Stage 2: 7-Band FL Studio Parametric EQ 2 (Dual M/S / Stereo / Mid / Side + HQ 2x Oversampling + Linear-Phase)
         if not bypass_eq:
-            update_progress(30, f"Stage 2/7: Applying FL Parametric EQ 2 ({'Linear-Phase' if linear_phase_eq else 'Min-Phase'} | {eq_mode})...")
+            update_progress(30, f"Stage 2/7: Applying FL Parametric EQ 2 ({'HQ 2x ' if eq_hq_oversample else ''}{'Linear-Phase' if linear_phase_eq else 'Min-Phase'} | {eq_mode})...")
+            default_freqs = [max(18.0, float(eq_sub_cut_hz)), 90.0, 250.0, 480.0, 1800.0, 4500.0, 12000.0]
+            default_qs = [0.707, 0.75, 1.6, 1.8, 1.1, 1.2, 0.707]
+            f_list = list(eq_band_freqs) if (eq_band_freqs and len(eq_band_freqs) == 7) else default_freqs
+            q_list = list(eq_band_qs) if (eq_band_qs and len(eq_band_qs) == 7) else default_qs
+            sub_hz = max(18.0, float(eq_sub_cut_hz if abs(eq_sub_cut_hz - 30.0) > 0.5 else f_list[0]))
             eq_specs = [
-                ("high_pass", max(18.0, float(eq_sub_cut_hz)), 0.707, 0.0, True),
-                ("low_shelf", 90.0, 0.75, float(eq_low_gain), False),
-                ("peaking", 250.0, 1.6, float(eq_mud_cut_gain), False),
-                ("peaking", 480.0, 1.8, float(eq_box_cut_gain), False),
-                ("peaking", 1800.0, 1.1, float(eq_mid_gain), False),
-                ("peaking", 4500.0, 1.2, float(eq_presence_gain), False),
-                ("high_shelf", 12000.0, 0.707, float(eq_air_gain), False),
+                ("high_pass", sub_hz, float(q_list[0]), 0.0, True),
+                ("low_shelf", float(f_list[1]), float(q_list[1]), float(eq_low_gain), False),
+                ("peaking", float(f_list[2]), float(q_list[2]), float(eq_mud_cut_gain), False),
+                ("peaking", float(f_list[3]), float(q_list[3]), float(eq_box_cut_gain), False),
+                ("peaking", float(f_list[4]), float(q_list[4]), float(eq_mid_gain), False),
+                ("peaking", float(f_list[5]), float(q_list[5]), float(eq_presence_gain), False),
+                ("high_shelf", float(f_list[6]), float(q_list[6]), float(eq_air_gain), False),
             ]
+            eq_sr = (sr * 2) if (eq_hq_oversample and sr <= 48000) else sr
 
-            def _run_eq_chain(sig_buf: np.ndarray) -> np.ndarray:
-                res_buf = sig_buf
-                for ftype, freq, q_val, gain_db, always in eq_specs:
+            def _run_eq_chain(sig_buf: np.ndarray, spec_override=None) -> np.ndarray:
+                use_specs = spec_override or eq_specs
+                work_buf = AudioMasteringEngine.resample_audio(sig_buf, sr, eq_sr) if eq_sr != sr else sig_buf
+                res_buf = work_buf
+                for ftype, freq, q_val, gain_db, always in use_specs:
                     if always or abs(gain_db) > 0.05:
-                        res_buf = AudioBiquadFilter(ftype, freq, float(sr), q=q_val, gain_db=gain_db).process(
+                        res_buf = AudioBiquadFilter(ftype, freq, float(eq_sr), q=q_val, gain_db=gain_db).process(
                             res_buf, linear_phase=linear_phase_eq
                         )
+                if eq_sr != sr:
+                    res_buf = AudioMasteringEngine.resample_audio(res_buf, eq_sr, sr)[:len(sig_buf)]
                 return res_buf
 
-            if data.ndim == 2 and data.shape[1] >= 2 and ("Mid Only" in eq_mode or "Side Only" in eq_mode):
+            if data.ndim == 2 and data.shape[1] >= 2 and ("Dual M/S" in eq_mode or "Mid Only" in eq_mode or "Side Only" in eq_mode):
                 m_ch = (data[:, 0] + data[:, 1]) * 0.70710678
                 s_ch = (data[:, 0] - data[:, 1]) * 0.70710678
-                if "Mid Only" in eq_mode:
+                if "Dual M/S" in eq_mode:
+                    m_ch = _run_eq_chain(m_ch)
+                    side_specs = [
+                        ("high_pass", 135.0, 0.707, 0.0, True),
+                        ("peaking", 350.0, 1.4, -1.6, True),
+                        ("high_shelf", 10500.0, 0.707, max(0.8, float(eq_air_gain) * 0.75), True),
+                    ]
+                    s_ch = _run_eq_chain(s_ch, spec_override=side_specs)
+                elif "Mid Only" in eq_mode:
                     m_ch = _run_eq_chain(m_ch)
                 else:
                     s_ch = _run_eq_chain(s_ch)
@@ -2081,17 +2242,24 @@ class AudioMasteringEngine:
             if harmonic_exciter > 5.0:
                 data = AudioMasteringEngine.apply_studio_air_reconstruction(data, sr, exciter_pct=float(harmonic_exciter))
 
-        # Stage 4: FL Studio Maximus 3-Band Crossover Compressor + Saturation
+        # Stage 4: FL Studio Maximus 3-Band Crossover Compressor + Saturation + Soundgoodizer
         maximus_gr = {"low_gr": 0.0, "mid_gr": 0.0, "high_gr": 0.0}
         if maximus_enabled and not bypass_maximus:
-            update_progress(58, "Stage 4/7: Running FL Maximus 3-Band Multiband Dynamics & Saturation...")
+            update_progress(58, "Stage 4/7: Running FL Maximus 3-Band Multiband Dynamics & Soundgoodizer...")
             data, maximus_gr = AudioMasteringEngine.apply_fl_maximus_multiband(
                 data, sr,
+                low_mid_hz=maximus_xover_lo, mid_high_hz=maximus_xover_hi,
                 low_thresh=maximus_low_thresh, mid_thresh=maximus_mid_thresh, high_thresh=maximus_high_thresh,
                 low_ratio=maximus_low_ratio, mid_ratio=maximus_mid_ratio, high_ratio=maximus_high_ratio,
                 low_gain_db=mb_low_gain, mid_gain_db=mb_mid_gain, high_gain_db=mb_high_gain,
                 sat_amount=maximus_sat, solo_band=maximus_solo,
+                low_sep_pct=maximus_low_sep, mid_sep_pct=maximus_mid_sep, high_sep_pct=maximus_high_sep,
+                parallel_glue_pct=parallel_glue_pct,
             )
+            if soundgoodizer_amount > 1.0:
+                data = AudioMasteringEngine.apply_fl_soundgoodizer(
+                    data, sr, mode=soundgoodizer_mode, amount_pct=float(soundgoodizer_amount)
+                )
         elif not bypass_maximus:
             for freq, q_val, ftype, gain_db in [
                 (90.0, 0.75, "low_shelf", mb_low_gain),
@@ -2100,6 +2268,10 @@ class AudioMasteringEngine:
             ]:
                 if abs(gain_db) > 0.05:
                     data = AudioBiquadFilter(ftype, freq, float(sr), q=q_val, gain_db=float(gain_db)).process(data)
+            if soundgoodizer_amount > 1.0:
+                data = AudioMasteringEngine.apply_fl_soundgoodizer(
+                    data, sr, mode=soundgoodizer_mode, amount_pct=float(soundgoodizer_amount)
+                )
 
         # Stage 5: Transient Processor (Attack Snap & Sustain Tightness)
         if not bypass_transient and (abs(transient_attack) >= 1.0 or abs(transient_sustain) >= 1.0):
@@ -2144,6 +2316,9 @@ class AudioMasteringEngine:
                     side = AudioBiquadFilter("high_pass", float(mono_bass_hz), float(sr), q=0.707).process(side)
                 side = side * float(stereo_width)
                 data = np.column_stack([(mid + side) * 0.70710678, (mid - side) * 0.70710678]).astype(np.float32)
+                data = AudioMasteringEngine.apply_fruity_stereo_shaper(
+                    data, sr, mid_gain_db=shaper_mid_db, side_gain_db=shaper_side_db, side_delay_ms=shaper_delay_ms
+                )
 
             if analog_bass_weight > 5.0:
                 data = AudioMasteringEngine.apply_analog_bass_weight(data, sr, amount_pct=float(analog_bass_weight))
@@ -2177,7 +2352,7 @@ class AudioMasteringEngine:
             data, limiter_telemetry = AudioMasteringEngine.apply_lookahead_limiter(
                 data, sr, ceiling_dbtp=target_tp,
                 lookahead_ms=limiter_lookahead_ms, release_ms=limiter_release_ms,
-                soft_clip_punch=soft_clip_punch,
+                soft_clip_punch=soft_clip_punch, soft_clip_thresh_db=soft_clip_thresh_db,
             )
         else:
             # True DAW Limiter Bypass: preserve natural pre-limiter headroom without LUFS maximizer push
