@@ -1300,18 +1300,23 @@ class DistroAutoFillBuilder:
         const wrapLbl = el.closest('label') ? (el.closest('label').innerText || el.closest('label').textContent || '') : '';
         let nearLbl = '';
         let p = el.parentElement;
-        for (let d = 0; d < 3 && p; d++) {{
+        for (let d = 0; d < 4 && p; d++) {{
             const subCtrlCount = Array.from(p.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
                 .filter(isVisible).length;
             if (subCtrlCount > 1) break;
-            const lblNodes = Array.from(p.querySelectorAll('label, legend, h1, h2, h3, h4, span, p'))
-                .filter(n => n !== el && !n.contains(el) && n.children.length <= 2);
-            const parts = [];
-            for (const n of lblNodes) {{
-                const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
-                if (t && t.length <= 60) parts.push(t);
+            const rowTxt = (p.innerText || p.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (rowTxt && rowTxt.length <= 420) {{
+                nearLbl = rowTxt;
+            }} else {{
+                const lblNodes = Array.from(p.querySelectorAll('label, legend, h1, h2, h3, h4, span, p, td, div'))
+                    .filter(n => n !== el && !n.contains(el) && n.children.length <= 3);
+                const parts = [];
+                for (const n of lblNodes) {{
+                    const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+                    if (t && t.length <= 360) parts.push(t);
+                }}
+                if (parts.length) nearLbl = parts.slice(0, 4).join(' ');
             }}
-            if (parts.length) nearLbl = parts.slice(0, 4).join(' ');
             p = p.parentElement;
         }}
         const lbl = labelEl ? (labelEl.innerText || labelEl.textContent || '') : wrapLbl;
@@ -1455,18 +1460,68 @@ class DistroAutoFillBuilder:
         return clicked;
     }}
 
-    function setCheckboxByHints(hints, wantChecked) {{
+    function toggleCheckboxEl(cb, wantChecked) {{
+        if (!cb || cb.disabled) return false;
+        const isChk = cb.tagName === 'INPUT' ? Boolean(cb.checked) : cb.getAttribute('aria-checked') === 'true';
+        if (isChk === Boolean(wantChecked)) {{
+            if (cb.style && wantChecked) cb.style.outline = '2px solid #10b981';
+            return false;
+        }}
+        cb.click();
+        if (cb.tagName === 'INPUT' && Boolean(cb.checked) !== Boolean(wantChecked)) {{
+            cb.checked = Boolean(wantChecked);
+        }}
+        cb.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        cb.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        if (cb.style) cb.style.outline = '2px solid #10b981';
+        return true;
+    }}
+
+    function setCheckboxByHints(hints, wantChecked, skipPaidUpsells) {{
         const boxes = Array.from(document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')).filter(isVisible);
         let changed = 0;
         for (const cb of boxes) {{
             const hay = getElHintText(cb);
+            if (skipPaidUpsells && (/\\$\\s*\\d|\\/yr|per year|maximizer|legacy|shazam|siri|loudness|social pack/i.test(hay) || /promo services|fake stream|why'd you upload|recorded this music|other artist|distribution agreement|important checkboxes/i.test(hay))) {{
+                continue;
+            }}
             if (hints.some(h => hay.includes(h))) {{
-                const isChk = cb.tagName === 'INPUT' ? Boolean(cb.checked) : cb.getAttribute('aria-checked') === 'true';
-                if (isChk !== Boolean(wantChecked)) {{
-                    cb.click();
-                    cb.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                    changed++;
+                if (toggleCheckboxEl(cb, wantChecked)) changed++;
+            }}
+        }}
+        return changed;
+    }}
+
+    function checkMandatoryDistroCheckboxes() {{
+        let changed = 0;
+        // 1. Explicit matches for all 5 DistroKid 'Important checkboxes (mandatory)' & TuneCore terms
+        const mandatoryClauses = [
+            ['youtube music', "why'd you upload", 'mkay', 'uploaded my music to youtube'],
+            ['promo services', 'guarantee streams', 'fake stream', 'put your music at risk'],
+            ['recorded this music', 'authorized to sell', 'collect all royalties'],
+            ["other artist's name", 'other artist', 'without their approval', 'not using any other'],
+            ['distribution agreement', 'agree to the terms', 'read and agree', 'terms of service'],
+        ];
+        for (const clauseHints of mandatoryClauses) {{
+            changed += setCheckboxByHints(clauseHints, true);
+        }}
+        // 2. Also scan any dedicated 'Important checkboxes (mandatory)' section block directly
+        const hdrNodes = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, legend, div, span, p, b, strong'))
+            .filter(el => {{
+                const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+                return el.children.length <= 2 && t.length <= 90 && (t.includes('important checkboxes') || t.includes('mandatory checkboxes'));
+            }});
+        for (const hdr of hdrNodes) {{
+            let sec = hdr.parentElement;
+            for (let up = 0; up < 3 && sec; up++) {{
+                const cbs = Array.from(sec.querySelectorAll('input[type="checkbox"], [role="checkbox"]')).filter(isVisible);
+                if (cbs.length >= 2 && cbs.length <= 10) {{
+                    for (const cb of cbs) {{
+                        if (toggleCheckboxEl(cb, true)) changed++;
+                    }}
+                    break;
                 }}
+                sec = sec.parentElement;
             }}
         }}
         return changed;
@@ -1605,13 +1660,19 @@ class DistroAutoFillBuilder:
         if (DATA.secondaryGenre && selectReactCombobox(['secondary genre', 'subgenre'], DATA.secondaryGenre)) passFilled++;
         if (!langFilled && DATA.language && selectReactCombobox(['language'], DATA.language)) passFilled++;
 
-        // Store Options Checkboxes (Stores / TikTok / YouTube Content ID)
+        // Store Options Checkboxes (Stores / TikTok / YouTube Content ID / Mandatory Agreements)
         if (DATA.storesOptions) {{
+            if (DATA.storesOptions.all_streaming_stores) {{
+                passFilled += setCheckboxByHints(['spotify', 'apple music', 'youtube music', 'amazon music', 'tidal', 'deezer', 'itunes'], true, true);
+            }}
             if (DATA.storesOptions.social_viral_pack !== undefined) {{
                 passFilled += setCheckboxByHints(['tiktok', 'snapchat', 'instagram', 'reels', 'social'], DATA.storesOptions.social_viral_pack);
             }}
             if (DATA.storesOptions.youtube_content_id !== undefined) {{
                 passFilled += setCheckboxByHints(['content id', 'youtube money', 'social video'], DATA.storesOptions.youtube_content_id);
+            }}
+            if (DATA.storesOptions.accept_mandatory_terms !== false) {{
+                passFilled += checkMandatoryDistroCheckboxes();
             }}
         }}
 

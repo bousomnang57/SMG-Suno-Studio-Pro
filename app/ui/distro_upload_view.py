@@ -955,6 +955,13 @@ class DistroUploadView(QWidget):
         self.chk_export_canvas.setChecked(True)
         st_lay.addWidget(self.chk_export_canvas)
 
+        self.chk_accept_mandatory = QCheckBox("Accept Mandatory Distributor Agreements (YouTube Music, Originality, Terms)")
+        self.chk_accept_mandatory.setChecked(True)
+        self.chk_accept_mandatory.setToolTip(
+            "Automatically check all 5 DistroKid 'Important checkboxes (mandatory)' & TuneCore distribution confirmations during Auto-Fill"
+        )
+        st_lay.addWidget(self.chk_accept_mandatory)
+
         lay.addWidget(st_card)
 
         # Collaborator Royalty Splits (DistroKid Teams / TuneCore Splits)
@@ -2018,6 +2025,7 @@ class DistroUploadView(QWidget):
                 "social_viral_pack": self.chk_store_social.isChecked(),
                 "youtube_content_id": self.chk_store_cid.isChecked(),
                 "export_vertical_canvas": self.chk_export_canvas.isChecked(),
+                "accept_mandatory_terms": self.chk_accept_mandatory.isChecked(),
             },
             "splits": [dict(s) for s in self.splits],
             "stage_dir": self.last_stage_dir,
