@@ -1438,13 +1438,33 @@ class AudioMasteringEngine:
             out = (out - h_band * cut_samp).astype(np.float32)
             out = AudioBiquadFilter("peaking", 6450.0, float(sr), q=3.8, gain_db=-1.1 * cf).process(out)
 
-        # 3. LA-2A style optical vocal glue on 150Hz - 6kHz center vocal core (preserves sub & air)
+        # 3. Classic 1176 -> LA-2A Dual-Stage Vocal Leveler on 150Hz - 6kHz center vocal core
         opto_amt = min(1.0, 0.6 * wf + 0.4 * tf)
         if opto_amt > 0.12 and len(out) > 512:
-            v_core = AudioBiquadFilter("high_pass", 150.0, float(sr), q=0.707).process(out)
-            v_core = AudioBiquadFilter("low_pass", 6000.0, float(sr), q=0.707).process(v_core)
-            hop = max(1, int(sr * 0.003))
+            v_core_in = AudioBiquadFilter("high_pass", 150.0, float(sr), q=0.707).process(out)
+            v_core_in = AudioBiquadFilter("low_pass", 6000.0, float(sr), q=0.707).process(v_core_in)
+            v_core = v_core_in.copy()
             n = len(out)
+
+            # Stage 3a: Fast 1176-style FET peak catcher (~0.8ms attack / 48ms release, 4:1 on transient spikes)
+            hop_fet = max(1, int(sr * 0.001))
+            n_fet = max(1, (n + hop_fet - 1) // hop_fet)
+            pad_fet = n_fet * hop_fet - n
+            abs_v = np.abs(v_core.astype(np.float64))
+            if pad_fet > 0:
+                abs_v = np.concatenate([abs_v, np.zeros(pad_fet, dtype=np.float64)])
+            fet_pk = np.max(abs_v.reshape(n_fet, hop_fet), axis=1) + 1e-12
+            fet_env = AudioMasteringEngine._smooth_envelope(fet_pk, hop_fet / float(sr), attack_ms=0.8, release_ms=48.0)
+            fet_act = fet_env[fet_env > 1e-4]
+            if len(fet_act) > 8:
+                fet_th = max(0.05, float(np.percentile(fet_act, 90)) * 1.02)
+                over_fet_db = 20.0 * np.log10(np.maximum(1.0, fet_env / fet_th))
+                gr_fet = np.minimum(4.5, over_fet_db * 0.78 * opto_amt)
+                g_fet = np.interp(np.linspace(0.0, n_fet - 1.0, n), np.arange(n_fet, dtype=np.float64), 10.0 ** (-gr_fet / 20.0)).astype(np.float32)
+                v_core = (v_core * g_fet).astype(np.float32)
+
+            # Stage 3b: Smooth LA-2A optical vocal leveller (~10ms attack / 115ms release, 2:1 soft-knee)
+            hop = max(1, int(sr * 0.003))
             n_blk = max(1, (n + hop - 1) // hop)
             pad_n = n_blk * hop - n
             v_sq = v_core.astype(np.float64) ** 2
@@ -1456,13 +1476,14 @@ class AudioMasteringEngine:
             if len(active) > 8:
                 thresh = max(0.03, float(np.percentile(active, 70)) * 0.85)
                 over_db = 20.0 * np.log10(np.maximum(1.0, v_env / thresh))
-                # Soft-knee 2:1 opto gain reduction capped at 3.0 dB
                 gr_db = np.minimum(3.0, over_db * 0.5 * opto_amt)
                 makeup_db = float(np.mean(gr_db)) * 0.35
                 g_blk = 10.0 ** ((makeup_db - gr_db) / 20.0)
                 blk_idx = np.linspace(0.0, n_blk - 1.0, n)
                 g_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), g_blk).astype(np.float32)
-                out = ((out - v_core) + v_core * g_samp).astype(np.float32)
+                v_core = (v_core * g_samp).astype(np.float32)
+
+            out = ((out - v_core_in) + v_core).astype(np.float32)
 
         # 4. Band-limited Neumann U47 / Neve 1073 tube harmonics (160Hz - 5.5kHz vocal core only)
         if tf > 0.05 and len(out) > 256:
@@ -1610,6 +1631,167 @@ class AudioMasteringEngine:
         blk_idx = np.linspace(0.0, n_blk - 1.0, n)
         g_samp = np.interp(blk_idx, np.arange(n_blk, dtype=np.float64), gain_blk).astype(np.float32)
         return (vox_mono * g_samp).astype(np.float32)
+
+    @staticmethod
+    def apply_vocal_plosive_dethumper(vox_mono: np.ndarray, sr: int, amount_pct: float = 70.0) -> np.ndarray:
+        """
+        Dynamic 55Hz-135Hz plosive ('P'/'B' mic air-blast) de-thumper: attenuates sudden low-end
+        air bursts when low energy spikes disproportionately above 200Hz-3.5kHz vowel energy.
+        """
+        if len(vox_mono) < 512 or amount_pct <= 5.0:
+            return vox_mono
+        p_band = AudioBiquadFilter("high_pass", 55.0, float(sr), q=0.707).process(vox_mono.astype(np.float32))
+        p_band = AudioBiquadFilter("low_pass", 135.0, float(sr), q=0.8).process(p_band)
+
+        v_ref = AudioBiquadFilter("high_pass", 200.0, float(sr), q=0.707).process(vox_mono.astype(np.float32))
+        v_ref = AudioBiquadFilter("low_pass", 3500.0, float(sr), q=0.707).process(v_ref)
+
+        hop = max(1, int(sr * 0.0025))
+        n = len(vox_mono)
+        n_blk = max(1, (n + hop - 1) // hop)
+        pad_n = n_blk * hop - n
+
+        def _blk_rms(buf: np.ndarray) -> np.ndarray:
+            sq = buf.astype(np.float64) ** 2
+            if pad_n > 0:
+                sq = np.concatenate([sq, np.zeros(pad_n, dtype=np.float64)])
+            return np.sqrt(np.mean(sq.reshape(n_blk, hop), axis=1) + 1e-12)
+
+        p_env = AudioMasteringEngine._smooth_envelope(_blk_rms(p_band), hop / float(sr), attack_ms=2.5, release_ms=45.0)
+        v_env = AudioMasteringEngine._smooth_envelope(_blk_rms(v_ref), hop / float(sr), attack_ms=8.0, release_ms=80.0)
+        ratio = p_env / np.maximum(1e-4, v_env * 0.72)
+        amt = max(0.0, min(1.0, float(amount_pct) / 100.0))
+        cut_frac = np.clip(np.maximum(0.0, ratio - 1.0) * 0.55 * amt, 0.0, 0.78)
+        cut_samp = np.interp(np.linspace(0.0, n_blk - 1.0, n), np.arange(n_blk, dtype=np.float64), cut_frac).astype(np.float32)
+        return (vox_mono - p_band * cut_samp).astype(np.float32)
+
+    @staticmethod
+    def apply_vocal_stereo_micro_doubler(vox_mono: np.ndarray, sr: int, doubler_pct: float = 35.0) -> np.ndarray:
+        """
+        Generates a de-essed, band-limited (280Hz-4.8kHz) LFO-modulated stereo micro-double
+        to thicken recorded human vocals cleanly without sibilance flamming or low-end phase smear.
+        """
+        n = len(vox_mono)
+        if n < 512 or doubler_pct <= 2.0:
+            return np.zeros((n, 2), dtype=np.float32)
+        clean = AudioMasteringEngine.apply_dynamic_deesser(vox_mono.astype(np.float32), sr, amount_pct=82.0)
+        clean = AudioBiquadFilter("high_pass", 280.0, float(sr), q=0.707).process(clean)
+        clean = AudioBiquadFilter("low_pass", 4800.0, float(sr), q=0.707).process(clean)
+
+        idx = np.arange(n, dtype=np.float64)
+        t_sec = idx / float(sr)
+        del_l = (0.0135 + 0.0012 * np.sin(2.0 * np.pi * 0.43 * t_sec)) * sr
+        del_r = (0.0185 - 0.0012 * np.cos(2.0 * np.pi * 0.37 * t_sec)) * sr
+        dbl_l = np.interp(np.clip(idx - del_l, 0.0, n - 1.0), idx, clean.astype(np.float64)).astype(np.float32)
+        dbl_r = np.interp(np.clip(idx - del_r, 0.0, n - 1.0), idx, clean.astype(np.float64)).astype(np.float32)
+        blend = (max(0.0, min(100.0, float(doubler_pct))) / 100.0) * 0.22
+        return np.column_stack([dbl_l * blend, dbl_r * blend]).astype(np.float32)
+
+    @staticmethod
+    def estimate_vocal_offset_ms(
+        backing_path: str | Path,
+        vocal_path: str | Path,
+        max_lag_ms: int = 600,
+    ) -> int:
+        """
+        Estimates optimal latency offset (in ms) for a recorded vocal take against a backing track
+        via 5ms vocal-band onset/RMS envelope FFT cross-correlation within [-max_lag_ms, +max_lag_ms].
+        """
+        back, sr = AudioMasteringEngine.load_audio(backing_path)
+        vox, v_sr = AudioMasteringEngine.load_audio(vocal_path)
+        max_n = int(sr * 30)
+        b_mono = (0.5 * (back[:max_n, 0] + back[:max_n, 1]) if back.ndim == 2 else back[:max_n]).astype(np.float32)
+        v_mono = (np.mean(vox[:, :2], axis=1) if vox.ndim == 2 else vox).astype(np.float32)
+        if v_sr != sr and len(v_mono) > 2:
+            new_len = max(1, int(round(len(v_mono) * (float(sr) / float(v_sr)))))
+            v_mono = np.interp(np.linspace(0.0, len(v_mono) - 1.0, new_len), np.arange(len(v_mono), dtype=np.float64), v_mono).astype(np.float32)
+        v_mono = v_mono[:max_n]
+        if len(b_mono) < int(sr * 0.25) or len(v_mono) < int(sr * 0.25):
+            return 0
+
+        def _onset_env(sig: np.ndarray, hop_s: int) -> np.ndarray:
+            filt = AudioBiquadFilter("high_pass", 250.0, float(sr), q=0.707).process(sig)
+            filt = AudioBiquadFilter("low_pass", 3800.0, float(sr), q=0.707).process(filt)
+            nb = max(1, len(filt) // hop_s)
+            sq = filt[:nb * hop_s].astype(np.float64) ** 2
+            rms = np.sqrt(np.mean(sq.reshape(nb, hop_s), axis=1) + 1e-12)
+            onset = np.maximum(0.0, np.diff(rms, prepend=rms[0]))
+            feat = 0.65 * onset + 0.35 * rms
+            feat = feat - np.mean(feat)
+            std = float(np.std(feat))
+            return feat / (std + 1e-9)
+
+        hop = max(1, int(sr * 0.005))  # 5 ms resolution
+        eb = _onset_env(b_mono, hop)
+        ev = _onset_env(v_mono, hop)
+        n_fft = 1 << (len(eb) + len(ev) - 1).bit_length()
+        corr = np.fft.irfft(np.fft.rfft(eb, n_fft) * np.conj(np.fft.rfft(ev, n_fft)), n_fft)
+
+        hop_ms = (hop / float(sr)) * 1000.0
+        max_lag_bins = max(1, int(round(float(max_lag_ms) / hop_ms)))
+        pos_lags = corr[:min(max_lag_bins + 1, n_fft)]
+        neg_lags = corr[max(0, n_fft - max_lag_bins):]
+        best_pos_i = int(np.argmax(pos_lags))
+        best_pos_v = float(pos_lags[best_pos_i])
+        best_neg_v = float(np.max(neg_lags)) if len(neg_lags) > 0 else -1e9
+        if best_neg_v > best_pos_v and len(neg_lags) > 0:
+            neg_i = int(np.argmax(neg_lags)) - len(neg_lags)
+            return int(round(neg_i * hop_ms))
+        return int(round(best_pos_i * hop_ms))
+
+    @staticmethod
+    def render_monitor_preview(
+        input_path: str | Path,
+        master_path: str | Path,
+        mode: str,
+        out_preview_path: str | Path,
+        is_mastered: bool = True,
+    ) -> str:
+        """
+        Builds a studio audition monitor preview WAV for Mid (Vocal Solo), Side (Stereo Only),
+        or LUFS-matched Delta (B - A difference listen). Returns the playable file path.
+        """
+        m_low = (mode or "Stereo").lower()
+        active_src = master_path if (is_mastered and master_path and Path(master_path).exists()) else input_path
+        if "stereo" in m_low and "side" not in m_low:
+            return str(active_src)
+        if not active_src or not Path(active_src).exists():
+            return str(active_src or "")
+
+        out_p = Path(out_preview_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+
+        if "delta" in m_low and input_path and master_path and Path(input_path).exists() and Path(master_path).exists():
+            buf_a, sr_a = AudioMasteringEngine.load_audio(input_path)
+            buf_b, sr_b = AudioMasteringEngine.load_audio(master_path)
+            if buf_a.ndim == 1:
+                buf_a = np.column_stack([buf_a, buf_a])
+            if buf_b.ndim == 1:
+                buf_b = np.column_stack([buf_b, buf_b])
+            if sr_a != sr_b and len(buf_a) > 2:
+                nl = max(1, int(round(len(buf_a) * (float(sr_b) / float(sr_a)))))
+                xi = np.linspace(0.0, len(buf_a) - 1.0, nl)
+                ox = np.arange(len(buf_a), dtype=np.float64)
+                buf_a = np.column_stack([np.interp(xi, ox, buf_a[:, 0]), np.interp(xi, ox, buf_a[:, 1])]).astype(np.float32)
+            n_min = min(len(buf_a), len(buf_b))
+            a_cut = buf_a[:n_min].astype(np.float32)
+            b_cut = buf_b[:n_min].astype(np.float32)
+            lufs_a = AudioMasteringEngine.measure_lufs(a_cut, sr_b)
+            lufs_b = AudioMasteringEngine.measure_lufs(b_cut, sr_b)
+            gain_a = max(0.25, min(4.0, 10.0 ** ((lufs_b - lufs_a) / 20.0)))
+            delta = np.clip(b_cut - (a_cut * gain_a), -0.98, 0.98).astype(np.float32)
+            return AudioMasteringEngine.export_master_wav(delta, sr_b, out_p, bit_depth="16-bit")
+
+        buf, sr = AudioMasteringEngine.load_audio(active_src)
+        if buf.ndim == 1:
+            buf = np.column_stack([buf, buf])
+        if "mid" in m_low:
+            mid = ((buf[:, 0] + buf[:, 1]) * 0.70710678).astype(np.float32)
+            mon = np.column_stack([mid, mid])
+        else:  # Side
+            side = ((buf[:, 0] - buf[:, 1]) * 0.70710678).astype(np.float32)
+            mon = np.column_stack([side, -side])
+        return AudioMasteringEngine.export_master_wav(np.clip(mon, -0.98, 0.98), sr, out_p, bit_depth="16-bit")
 
     @staticmethod
     def apply_lookahead_limiter(
@@ -2211,6 +2393,7 @@ class AudioMasteringEngine:
         backing_gain_db: float = -1.5,
         vocal_offset_ms: float = 0.0,
         reduce_orig_vocal: bool = True,
+        doubler_pct: float = 35.0,
         metadata: Optional[Dict] = None,
     ) -> Dict:
         """
@@ -2251,6 +2434,7 @@ class AudioMasteringEngine:
         # Studio Human Vocal Chain on recorded lead vocal stem
         if len(vox_mono) > 128:
             vox_mono = AudioBiquadFilter("high_pass", 85.0, float(sr), q=0.707).process(vox_mono)
+            vox_mono = AudioMasteringEngine.apply_vocal_plosive_dethumper(vox_mono, sr, amount_pct=70.0)
             vox_mono = AudioMasteringEngine.apply_soft_vocal_noise_gate(vox_mono, sr, threshold_db=-46.0)
             vox_mono = AudioMasteringEngine.apply_dynamic_deesser(vox_mono, sr, amount_pct=55.0)
             vox_mono = AudioMasteringEngine.apply_human_vocal_booth_chain(
@@ -2263,6 +2447,8 @@ class AudioMasteringEngine:
             (vox_mono + vox_side) * 0.70710678,
             (vox_mono - vox_side) * 0.70710678,
         ]).astype(np.float32)
+        if doubler_pct > 2.0 and len(vox_mono) > 512:
+            vox_stereo = (vox_stereo + AudioMasteringEngine.apply_vocal_stereo_micro_doubler(vox_mono, sr, doubler_pct=float(doubler_pct))).astype(np.float32)
 
         # Align vocal offset in ms relative to backing start
         n_out = len(back)

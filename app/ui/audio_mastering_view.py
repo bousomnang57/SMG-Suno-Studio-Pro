@@ -188,6 +188,7 @@ class VocalMixWorker(QThread):
         backing_gain_db: float = -1.5,
         vocal_offset_ms: float = 0.0,
         reduce_orig_vocal: bool = True,
+        doubler_pct: float = 35.0,
         metadata: Optional[Dict] = None,
     ):
         super().__init__()
@@ -198,6 +199,7 @@ class VocalMixWorker(QThread):
         self.backing_gain_db = backing_gain_db
         self.vocal_offset_ms = vocal_offset_ms
         self.reduce_orig_vocal = reduce_orig_vocal
+        self.doubler_pct = doubler_pct
         self.metadata = metadata or {}
 
     def run(self):
@@ -210,6 +212,7 @@ class VocalMixWorker(QThread):
                 backing_gain_db=self.backing_gain_db,
                 vocal_offset_ms=self.vocal_offset_ms,
                 reduce_orig_vocal=self.reduce_orig_vocal,
+                doubler_pct=self.doubler_pct,
                 metadata=self.metadata,
             )
             self.mix_completed.emit(res)
@@ -545,6 +548,16 @@ class AudioMasteringView(QWidget):
         )
         self.btn_ab_master.clicked.connect(lambda: self._set_ab_mode(True))
         wf_head.addWidget(self.btn_ab_master)
+
+        self.combo_monitor_mode = QComboBox()
+        self.combo_monitor_mode.addItems(["Stereo", "Mid (Vocal)", "Side", "Delta (B-A)"])
+        self.combo_monitor_mode.setFixedHeight(24)
+        self.combo_monitor_mode.setFixedWidth(96)
+        self.combo_monitor_mode.setToolTip(
+            "Studio Monitor Audition: Stereo | Mid (Vocal Solo) | Side (Stereo Width) | Delta (B-A difference listen)"
+        )
+        self.combo_monitor_mode.currentTextChanged.connect(self._on_monitor_mode_changed)
+        wf_head.addWidget(self.combo_monitor_mode)
 
         self.lbl_timecode = QLabel("00:11.18 / 06:02.60")
         self.lbl_timecode.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1657,10 +1670,27 @@ class AudioMasteringView(QWidget):
         self.spin_vocal_offset_ms.setRange(-2000, 2000)
         self.spin_vocal_offset_ms.setSingleStep(10)
         self.spin_vocal_offset_ms.setValue(0)
-        self.spin_vocal_offset_ms.setFixedWidth(64)
+        self.spin_vocal_offset_ms.setFixedWidth(56)
         vox_row2.addWidget(self.spin_vocal_offset_ms)
 
-        self.chk_reduce_orig_vocal = QCheckBox("Carve Backing Vocal")
+        self.btn_auto_align_vocal = QPushButton("⚡ Align")
+        self.btn_auto_align_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_auto_align_vocal.setFixedHeight(22)
+        self.btn_auto_align_vocal.setToolTip("Auto-estimate microphone/monitoring latency via envelope cross-correlation")
+        self.btn_auto_align_vocal.setStyleSheet("font-weight: 800; font-size: 8.5px; padding: 2px 5px;")
+        self.btn_auto_align_vocal.clicked.connect(self._auto_align_vocal_offset)
+        vox_row2.addWidget(self.btn_auto_align_vocal)
+
+        vox_row2.addWidget(QLabel("Dbl%:"))
+        self.spin_vocal_doubler_pct = QSpinBox()
+        self.spin_vocal_doubler_pct.setRange(0, 100)
+        self.spin_vocal_doubler_pct.setSingleStep(5)
+        self.spin_vocal_doubler_pct.setValue(35)
+        self.spin_vocal_doubler_pct.setFixedWidth(48)
+        self.spin_vocal_doubler_pct.setToolTip("De-essed stereo micro-doubler level (%) behind recorded human vocal")
+        vox_row2.addWidget(self.spin_vocal_doubler_pct)
+
+        self.chk_reduce_orig_vocal = QCheckBox("Carve")
         self.chk_reduce_orig_vocal.setChecked(True)
         self.chk_reduce_orig_vocal.setToolTip("Reduce original center vocal in the backing track before overlaying your human vocal")
         vox_row2.addWidget(self.chk_reduce_orig_vocal)
@@ -2429,13 +2459,37 @@ class AudioMasteringView(QWidget):
         self._apply_loudness_match_volume()
 
         current_pos = self.player.position()
-        target_file = self.current_master_path if (is_mastered and self.current_master_path) else self.current_input_path
+        target_file = self._resolve_monitor_playback_file(is_mastered)
         if target_file and Path(target_file).exists():
             was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
             self.player.setSource(QUrl.fromLocalFile(target_file))
             self.player.setPosition(current_pos)
             if was_playing:
                 self.player.play()
+
+    def _resolve_monitor_playback_file(self, is_mastered: bool) -> str:
+        mode = self.combo_monitor_mode.currentText() if hasattr(self, "combo_monitor_mode") else "Stereo"
+        base_file = self.current_master_path if (is_mastered and self.current_master_path) else self.current_input_path
+        if mode == "Stereo" or not base_file or not Path(base_file).exists():
+            return base_file or ""
+        try:
+            import tempfile
+            mon_dir = Path(tempfile.gettempdir()) / "smg_monitor_preview"
+            safe_m = "".join(c if c.isalnum() else "_" for c in mode)
+            prev_wav = mon_dir / f"mon_{safe_m}_{'B' if is_mastered else 'A'}.wav"
+            return AudioMasteringEngine.render_monitor_preview(
+                input_path=self.current_input_path,
+                master_path=self.current_master_path,
+                mode=mode,
+                out_preview_path=prev_wav,
+                is_mastered=is_mastered,
+            )
+        except Exception:
+            return base_file or ""
+
+    def _on_monitor_mode_changed(self, mode_txt: str):
+        self._set_ab_mode(self.is_ab_mastered)
+        self.lbl_status.setText(f"🎧 Monitor Mode: {mode_txt}")
 
     def _on_loudness_match_toggled(self, checked: bool):
         self._apply_loudness_match_volume()
@@ -2942,6 +2996,23 @@ class AudioMasteringView(QWidget):
             self.btn_mix_human_vocal.setEnabled(True)
             self.lbl_human_vocal_status.setText(f"🎤 Vocal Stem Ready: {Path(path).name}")
 
+    def _auto_align_vocal_offset(self):
+        if not self.current_input_path or not Path(self.current_input_path).exists():
+            self.lbl_status.setText("⚠️ Load a backing track first before auto-aligning vocal offset.")
+            return
+        if not self.human_vocal_stem_path or not Path(self.human_vocal_stem_path).exists():
+            self.lbl_status.setText("⚠️ Record or load a human vocal stem first before auto-aligning.")
+            return
+        try:
+            est_ms = AudioMasteringEngine.estimate_vocal_offset_ms(
+                self.current_input_path, self.human_vocal_stem_path, max_lag_ms=600
+            )
+            self.spin_vocal_offset_ms.setValue(int(est_ms))
+            self.lbl_human_vocal_status.setText(f"⚡ Auto-Aligned Vocal Offset: {est_ms:+d} ms")
+            self.lbl_status.setText(f"⚡ Cross-correlation aligned live vocal offset to {est_ms:+d} ms")
+        except Exception as e:
+            self.lbl_status.setText(f"⚠️ Auto-align error: {e}")
+
     def _mix_human_vocal_and_load(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
             self.lbl_status.setText("⚠️ Please load a backing/instrumental track in Mode 6 first.")
@@ -2973,6 +3044,7 @@ class AudioMasteringView(QWidget):
             backing_gain_db=-1.5,
             vocal_offset_ms=float(self.spin_vocal_offset_ms.value()),
             reduce_orig_vocal=self.chk_reduce_orig_vocal.isChecked(),
+            doubler_pct=float(self.spin_vocal_doubler_pct.value()) if hasattr(self, "spin_vocal_doubler_pct") else 35.0,
             metadata=meta,
         )
         self.vocal_mix_worker.mix_completed.connect(self._on_vocal_mix_done)
