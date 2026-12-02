@@ -171,6 +171,49 @@ class DistroPackWorker(QThread):
             self.pack_failed.emit(str(e))
 
 
+class VocalMixWorker(QThread):
+    """Background worker for mixing a live human vocal stem cleanly over an instrumental/backing track."""
+    mix_completed = pyqtSignal(dict)
+    mix_failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        backing_path: str,
+        vocal_path: str,
+        output_path: str,
+        vocal_gain_db: float = 1.0,
+        backing_gain_db: float = -1.5,
+        vocal_offset_ms: float = 0.0,
+        reduce_orig_vocal: bool = True,
+        metadata: Optional[Dict] = None,
+    ):
+        super().__init__()
+        self.backing_path = backing_path
+        self.vocal_path = vocal_path
+        self.output_path = output_path
+        self.vocal_gain_db = vocal_gain_db
+        self.backing_gain_db = backing_gain_db
+        self.vocal_offset_ms = vocal_offset_ms
+        self.reduce_orig_vocal = reduce_orig_vocal
+        self.metadata = metadata or {}
+
+    def run(self):
+        try:
+            res = AudioMasteringEngine.mix_human_vocal_over_backing(
+                backing_path=self.backing_path,
+                vocal_path=self.vocal_path,
+                output_path=self.output_path,
+                vocal_gain_db=self.vocal_gain_db,
+                backing_gain_db=self.backing_gain_db,
+                vocal_offset_ms=self.vocal_offset_ms,
+                reduce_orig_vocal=self.reduce_orig_vocal,
+                metadata=self.metadata,
+            )
+            self.mix_completed.emit(res)
+        except Exception as e:
+            self.mix_failed.emit(str(e))
+
+
 class AudioMasteringView(QWidget):
     """Pro Mastering Studio & Suno Audio Fixer View (Mode 6)."""
 
@@ -205,6 +248,9 @@ class AudioMasteringView(QWidget):
 
         # Background Worker & Batch Queue
         self.worker: Optional[MasterWorker] = None
+        self.vocal_mix_worker: Optional[VocalMixWorker] = None
+        self.human_vocal_stem_path: str = ""
+        self._live_vocal_recorder = None
         self.batch_running: bool = False
         self.batch_queue_indices: List[int] = []
 
@@ -1539,6 +1585,63 @@ class AudioMasteringView(QWidget):
         self.btn_exp_inst_wav.clicked.connect(self._export_instrumental_backing_wav)
         l_exp.addWidget(self.btn_exp_inst_wav)
 
+        # Hybrid Live Human Vocal Recording & Overlay Mixdown Strip
+        vox_row1 = QHBoxLayout()
+        vox_row1.setSpacing(4)
+        self.btn_rec_live_vocal = QPushButton("🎙️ Record Live Vocal")
+        self.btn_rec_live_vocal.setCheckable(True)
+        self.btn_rec_live_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_rec_live_vocal.setToolTip("Record your own live vocal via microphone while monitoring the backing track on headphones")
+        self.btn_rec_live_vocal.setStyleSheet("background: #dc2626; color: white; font-weight: 800; font-size: 9px; padding: 4px 6px; border-radius: 4px;")
+        self.btn_rec_live_vocal.clicked.connect(self._toggle_record_live_vocal)
+
+        self.btn_load_vocal_stem = QPushButton("📂 Load Vocal Stem")
+        self.btn_load_vocal_stem.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_load_vocal_stem.setToolTip("Import a recorded human vocal .wav/.mp3 stem from your DAW or phone")
+        self.btn_load_vocal_stem.setStyleSheet("font-weight: 800; font-size: 9px; padding: 4px 6px;")
+        self.btn_load_vocal_stem.clicked.connect(self._load_human_vocal_stem)
+
+        self.btn_mix_human_vocal = QPushButton("🎛️ Mix Vocal -> Master")
+        self.btn_mix_human_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mix_human_vocal.setEnabled(False)
+        self.btn_mix_human_vocal.setToolTip("Mix your recorded/imported human vocal over the backing track with studio U47/LA-2A chain & load into Master queue")
+        self.btn_mix_human_vocal.setStyleSheet("background: #0f766e; color: white; font-weight: 800; font-size: 9px; padding: 4px 6px; border-radius: 4px;")
+        self.btn_mix_human_vocal.clicked.connect(self._mix_human_vocal_and_load)
+
+        vox_row1.addWidget(self.btn_rec_live_vocal)
+        vox_row1.addWidget(self.btn_load_vocal_stem)
+        vox_row1.addWidget(self.btn_mix_human_vocal)
+        l_exp.addLayout(vox_row1)
+
+        vox_row2 = QHBoxLayout()
+        vox_row2.setSpacing(4)
+        vox_row2.addWidget(QLabel("Vocal dB:"))
+        self.spin_vocal_gain_db = QDoubleSpinBox()
+        self.spin_vocal_gain_db.setRange(-12.0, 12.0)
+        self.spin_vocal_gain_db.setSingleStep(0.5)
+        self.spin_vocal_gain_db.setValue(1.0)
+        self.spin_vocal_gain_db.setFixedWidth(58)
+        vox_row2.addWidget(self.spin_vocal_gain_db)
+
+        vox_row2.addWidget(QLabel("Offset ms:"))
+        self.spin_vocal_offset_ms = QSpinBox()
+        self.spin_vocal_offset_ms.setRange(-2000, 2000)
+        self.spin_vocal_offset_ms.setSingleStep(10)
+        self.spin_vocal_offset_ms.setValue(0)
+        self.spin_vocal_offset_ms.setFixedWidth(64)
+        vox_row2.addWidget(self.spin_vocal_offset_ms)
+
+        self.chk_reduce_orig_vocal = QCheckBox("Carve Backing Vocal")
+        self.chk_reduce_orig_vocal.setChecked(True)
+        self.chk_reduce_orig_vocal.setToolTip("Reduce original center vocal in the backing track before overlaying your human vocal")
+        vox_row2.addWidget(self.chk_reduce_orig_vocal)
+        vox_row2.addStretch(1)
+        l_exp.addLayout(vox_row2)
+
+        self.lbl_human_vocal_status = QLabel("Hybrid Human Vocal: No live vocal stem loaded yet")
+        self.lbl_human_vocal_status.setStyleSheet("font-size: 8.5px; color: #64748b; font-weight: 600;")
+        l_exp.addWidget(self.lbl_human_vocal_status)
+
         btn_bridge_editor = QPushButton("✍️ Send Mastered Audio to Lyric Editor Stem Player")
         btn_bridge_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_bridge_editor.setStyleSheet("font-weight: 800; font-size: 10px; padding: 6px 10px;")
@@ -2731,6 +2834,108 @@ class AudioMasteringView(QWidget):
         )
         self.worker.master_failed.connect(self._on_master_failed)
         self.worker.start()
+
+    def _toggle_record_live_vocal(self, checked: bool):
+        """Record a live human vocal take via Windows MCI MelodyRecorder while monitoring backing."""
+        if self._live_vocal_recorder is None:
+            from app.melody_recorder import MelodyRecorder
+            self._live_vocal_recorder = MelodyRecorder(self)
+            self._live_vocal_recorder.recording_tick.connect(
+                lambda sec: self.lbl_human_vocal_status.setText(f"🔴 Recording Live Vocal... {sec // 60:02d}:{sec % 60:02d}")
+            )
+            self._live_vocal_recorder.error_occurred.connect(
+                lambda err: (
+                    self.btn_rec_live_vocal.setChecked(False),
+                    self.btn_rec_live_vocal.setText("🎙️ Record Live Vocal"),
+                    self.lbl_human_vocal_status.setText(f"⚠️ Mic error: {err}"),
+                )
+            )
+
+        if checked:
+            if self._live_vocal_recorder.start_recording():
+                self.btn_rec_live_vocal.setText("⏹ Stop Vocal Take")
+                self.lbl_human_vocal_status.setText("🔴 Recording Live Vocal... (use headphones for clean backing monitor)")
+                if self.current_input_path and Path(self.current_input_path).exists():
+                    try:
+                        self.player.setSource(QUrl.fromLocalFile(self.current_input_path))
+                        self.player.play()
+                    except Exception:
+                        pass
+            else:
+                self.btn_rec_live_vocal.setChecked(False)
+        else:
+            try:
+                self.player.stop()
+            except Exception:
+                pass
+            title = self.txt_active_title.text().strip() or "LiveVocal"
+            saved_wav = self._live_vocal_recorder.stop_recording(song_title=title)
+            self.btn_rec_live_vocal.setText("🎙️ Record Live Vocal")
+            if saved_wav and Path(saved_wav).exists():
+                self.human_vocal_stem_path = saved_wav
+                self.btn_mix_human_vocal.setEnabled(True)
+                self.lbl_human_vocal_status.setText(f"✅ Captured Live Vocal: {Path(saved_wav).name} — click 'Mix Vocal -> Master'")
+            else:
+                self.lbl_human_vocal_status.setText("⚠️ No vocal take saved.")
+
+    def _load_human_vocal_stem(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Recorded Human Vocal Stem", "", "Audio Files (*.wav *.mp3 *.flac *.m4a)"
+        )
+        if path and Path(path).exists():
+            self.human_vocal_stem_path = path
+            self.btn_mix_human_vocal.setEnabled(True)
+            self.lbl_human_vocal_status.setText(f"🎤 Vocal Stem Ready: {Path(path).name}")
+
+    def _mix_human_vocal_and_load(self):
+        if not self.current_input_path or not Path(self.current_input_path).exists():
+            self.lbl_status.setText("⚠️ Please load a backing/instrumental track in Mode 6 first.")
+            return
+        if not self.human_vocal_stem_path or not Path(self.human_vocal_stem_path).exists():
+            self.lbl_status.setText("⚠️ Record or load a human vocal stem first.")
+            return
+
+        out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        title = self.txt_active_title.text().strip() or Path(self.current_input_path).stem
+        safe = "".join(c if (c.isalnum() or c in " _-") else "_" for c in title).strip().replace(" ", "_") or "Track"
+        out_path = out_dir / f"{safe}_HumanVocal_Mix_24bit.wav"
+
+        if hasattr(self, "combo_dist_ai_disclosure"):
+            self.combo_dist_ai_disclosure.setCurrentText("Human Vocal + AI Instrumental (Hybrid)")
+
+        meta = dict(self._collect_dsp_params().get("metadata") or {})
+        meta["title"] = title
+        meta["ai_disclosure"] = "Human Vocal + AI Instrumental (Hybrid)"
+
+        self.btn_mix_human_vocal.setEnabled(False)
+        self.lbl_status.setText(f"🎛️ Mixing Human Vocal over backing -> {out_path.name}...")
+        self.vocal_mix_worker = VocalMixWorker(
+            backing_path=self.current_input_path,
+            vocal_path=self.human_vocal_stem_path,
+            output_path=str(out_path),
+            vocal_gain_db=float(self.spin_vocal_gain_db.value()),
+            backing_gain_db=-1.5,
+            vocal_offset_ms=float(self.spin_vocal_offset_ms.value()),
+            reduce_orig_vocal=self.chk_reduce_orig_vocal.isChecked(),
+            metadata=meta,
+        )
+        self.vocal_mix_worker.mix_completed.connect(self._on_vocal_mix_done)
+        self.vocal_mix_worker.mix_failed.connect(
+            lambda err: (
+                self.btn_mix_human_vocal.setEnabled(True),
+                self.lbl_status.setText(f"⚠️ Vocal mix error: {err}"),
+            )
+        )
+        self.vocal_mix_worker.start()
+
+    def _on_vocal_mix_done(self, res: dict):
+        self.btn_mix_human_vocal.setEnabled(True)
+        out_p = str(res.get("output_path") or "")
+        if out_p and Path(out_p).exists():
+            self.add_track_file(out_p, auto_select=True)
+            self.lbl_human_vocal_status.setText(f"✅ Hybrid Mix Loaded: {Path(out_p).name} — Ready to Master!")
+            self.lbl_status.setText(f"✅ Mixed Human Vocal + Backing ({res.get('lufs', -16.0):.1f} LUFS). Click '1-CLICK AUTO ALL' to finalize master.")
 
     def _browse_output_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Mastering Output Directory", self.txt_output_dir.text())

@@ -2096,6 +2096,102 @@ class AudioMasteringEngine:
             "qc": qc,
         }
 
+    @staticmethod
+    def mix_human_vocal_over_backing(
+        backing_path: str | Path,
+        vocal_path: str | Path,
+        output_path: str | Path,
+        vocal_gain_db: float = 1.0,
+        backing_gain_db: float = -1.5,
+        vocal_offset_ms: float = 0.0,
+        reduce_orig_vocal: bool = True,
+        metadata: Optional[Dict] = None,
+    ) -> Dict:
+        """
+        Mixes a genuine live-recorded or DAW human vocal stem cleanly over an instrumental
+        or backing track:
+        - Resamples vocal to match backing sample rate if needed
+        - Optionally carves center vocal pocket on backing (-9.5 dB @ 1.8kHz Mid)
+        - Applies 85Hz HPF rumble cut, dynamic de-esser, U47/LA-2A human vocal booth chain,
+          and Haas-safe stereo side booth air strictly on the human vocal stem
+        - Aligns latency offset (ms), balances headroom, and exports a tagged 24-bit WAV
+        """
+        back, sr = AudioMasteringEngine.load_audio(backing_path)
+        vox, v_sr = AudioMasteringEngine.load_audio(vocal_path)
+
+        # Ensure stereo backing
+        if back.ndim == 1:
+            back = np.column_stack([back, back])
+        elif back.shape[1] > 2:
+            back = back[:, :2]
+        back = back.astype(np.float32)
+
+        # Collapse vocal stem to phase-pure mono lead
+        vox_mono = np.mean(vox[:, :2], axis=1).astype(np.float32) if vox.ndim == 2 else vox.astype(np.float32)
+
+        # Resample vocal if sample rate differs
+        if v_sr != sr and len(vox_mono) > 2:
+            new_len = max(1, int(round(len(vox_mono) * (float(sr) / float(v_sr)))))
+            src_idx = np.linspace(0.0, len(vox_mono) - 1.0, new_len)
+            vox_mono = np.interp(src_idx, np.arange(len(vox_mono), dtype=np.float64), vox_mono).astype(np.float32)
+
+        # Optional center vocal pocket reduction on backing track
+        if reduce_orig_vocal and len(back) > 64:
+            b_mid = (back[:, 0] + back[:, 1]) * 0.70710678
+            b_side = (back[:, 0] - back[:, 1]) * 0.70710678
+            b_mid = AudioBiquadFilter("peaking", 1800.0, float(sr), q=0.65, gain_db=-9.5).process(b_mid)
+            back = np.column_stack([(b_mid + b_side) * 0.70710678, (b_mid - b_side) * 0.70710678]).astype(np.float32)
+
+        # Studio Human Vocal Chain on recorded lead vocal stem
+        if len(vox_mono) > 128:
+            vox_mono = AudioBiquadFilter("high_pass", 85.0, float(sr), q=0.707).process(vox_mono)
+            vox_mono = AudioMasteringEngine.apply_dynamic_deesser(vox_mono, sr, amount_pct=55.0)
+            vox_mono = AudioMasteringEngine.apply_human_vocal_booth_chain(
+                vox_mono, sr, warmth_pct=75.0, demetal_pct=45.0, tube_pct=42.0
+            )
+        vox_side = AudioMasteringEngine.apply_side_vocal_booth_air(
+            vox_mono, np.zeros_like(vox_mono), sr, warmth_pct=70.0
+        )
+        vox_stereo = np.column_stack([
+            (vox_mono + vox_side) * 0.70710678,
+            (vox_mono - vox_side) * 0.70710678,
+        ]).astype(np.float32)
+
+        # Align vocal offset in ms relative to backing start
+        n_out = len(back)
+        offset_samp = int(round((float(vocal_offset_ms) / 1000.0) * sr))
+        aligned_vox = np.zeros((n_out, 2), dtype=np.float32)
+        if offset_samp >= 0:
+            copy_n = min(len(vox_stereo), max(0, n_out - offset_samp))
+            if copy_n > 0:
+                aligned_vox[offset_samp:offset_samp + copy_n] = vox_stereo[:copy_n]
+        else:
+            start_v = -offset_samp
+            copy_n = min(max(0, len(vox_stereo) - start_v), n_out)
+            if copy_n > 0:
+                aligned_vox[:copy_n] = vox_stereo[start_v:start_v + copy_n]
+
+        # Gain staging & headroom-safe pre-master mixdown
+        v_lin = 10.0 ** (float(vocal_gain_db) / 20.0)
+        b_lin = 10.0 ** (float(backing_gain_db) / 20.0)
+        mixed = (back * b_lin + aligned_vox * v_lin).astype(np.float32)
+        peak = float(np.max(np.abs(mixed))) if len(mixed) > 0 else 0.0
+        target_peak = 10.0 ** (-1.5 / 20.0)  # Leave 1.5 dBFS headroom for final mastering
+        if peak > target_peak and peak > 1e-6:
+            mixed = (mixed * (target_peak / peak)).astype(np.float32)
+
+        mix_meta = dict(metadata or {})
+        mix_meta.setdefault("ai_disclosure", "Human Vocal + AI Instrumental (Hybrid)")
+        out_p = Path(output_path)
+        AudioMasteringEngine.export_master_wav(mixed, sr, out_p, bit_depth="24-bit", metadata=mix_meta)
+        return {
+            "output_path": str(out_p),
+            "sample_rate": sr,
+            "duration": len(mixed) / float(sr),
+            "lufs": AudioMasteringEngine.measure_lufs(mixed, sr),
+            "true_peak": AudioMasteringEngine.measure_true_peak(mixed),
+        }
+
     # ── Export Helpers ──
 
     @staticmethod
