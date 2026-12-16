@@ -601,8 +601,9 @@ class MainWindow(QMainWindow):
         self.btn_export.setToolTip("Export lyrics, sheet music, media and release kits [Ctrl+E]")
         self.export_menu = QMenu(self)
         m_lyrics = self.export_menu.addMenu("📄 Lyrics && Lead Sheets")
-        m_lyrics.addAction("Subtitles (.srt) for YouTube / TikTok", lambda: self._export("srt"))
-        m_lyrics.addAction("Timed Karaoke (.lrc)", lambda: self._export("lrc"))
+        m_lyrics.addAction("🎯 Synced Lyrics from Audio (.lrc / .srt)…", self._open_lyric_sync)
+        m_lyrics.addAction("Subtitles (.srt), estimated from BPM", lambda: self._export("srt"))
+        m_lyrics.addAction("Karaoke (.lrc), estimated from BPM", lambda: self._export("lrc"))
         m_lyrics.addAction("Singer Sheet, vocals only (.txt)", lambda: self._export("vocal"))
         m_lyrics.addAction("ChordPro Lead Sheet (.cho)", lambda: self._export("chordpro"))
         m_lyrics.addSeparator()
@@ -1898,6 +1899,24 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage(f"📂 Loaded studio project: {project.title} ({p.name})", 4500)
         except Exception as e:
             QMessageBox.critical(self, "Error Loading File", str(e))
+
+    def _open_lyric_sync(self):
+        """Synced lyrics: editor lyrics timed to the Master's current track (or any chosen audio)."""
+        from app.ui.lyric_sync_dialog import LyricSyncDialog
+
+        lyrics = self.editor_panel.get_lyrics()
+        title = self.editor_panel.get_title()
+        audio = ""
+        mv = getattr(self, "master_view", None)
+        if mv is not None and 0 <= mv.current_track_idx < len(mv.tracks):
+            tr = mv.tracks[mv.current_track_idx]
+            for cand in (tr.get("master_path"), tr.get("path")):
+                if cand and Path(str(cand)).is_file():
+                    audio = str(cand)
+                    break
+            if not lyrics.strip():
+                lyrics = str(tr.get("lyrics") or "")
+        LyricSyncDialog(self, audio_path=audio, lyrics=lyrics, title=title).show()
 
     def _export(self, fmt: str):
         title = self.editor_panel.get_title()

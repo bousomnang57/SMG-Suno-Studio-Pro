@@ -1881,6 +1881,7 @@ class AudioMasteringView(QWidget):
         tm.addAction("Export Mastering Report (.csv)", self._export_batch_quality_report)
         tm.addAction("Open Output Folder", self._open_output_folder)
         tm.addSeparator()
+        tm.addAction("🎯 Sync Lyrics to This Track…", self._open_lyric_sync_for_track)
         tm.addAction("Pull Lyrics / Theme from Editor", self._pull_theme_from_studio_editor)
         tm.addAction("Send Master to Editor Player", self._send_to_lyric_editor)
         tm.addAction("Open Suno Browser", self.switch_to_suno_requested.emit)
@@ -3276,6 +3277,27 @@ class AudioMasteringView(QWidget):
         nv_lay = QVBoxLayout(self.new_voice_window)
         nv_lay.setContentsMargins(0, 0, 0, 0)
         nv_lay.addWidget(self._wrap_scroll(self._create_new_voice_tab(), h_scroll=False, v_scroll=True))
+
+    def _open_lyric_sync_for_track(self):
+        """Time the selected track's lyrics to its audio (mastered file when there is one)."""
+        from app.ui.lyric_sync_dialog import LyricSyncDialog
+
+        tr = self.tracks[self.current_track_idx] if 0 <= self.current_track_idx < len(self.tracks) else {}
+        audio = str(tr.get("master_path") or tr.get("path") or "")
+        if audio and not Path(audio).is_file():
+            audio = str(tr.get("path") or "")
+        lyrics = str(tr.get("lyrics") or "")
+        win = self.window()
+        if not lyrics.strip() and hasattr(win, "editor_panel"):
+            lyrics = win.editor_panel.get_lyrics()
+        dlg = LyricSyncDialog(self, audio_path=audio, lyrics=lyrics, title=str(tr.get("title") or ""))
+
+        def _remember(path: str, track=tr):
+            if track:
+                track["lrc_path"] = path
+                self.save_queue_state()
+        dlg.synced_file_saved.connect(_remember)
+        dlg.show()
 
     def _open_release_panel(self):
         """Show the Release page: Mode 8 step '6.Master' in the app, or a small window when standalone."""

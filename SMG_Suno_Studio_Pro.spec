@@ -25,7 +25,7 @@ datas = [
     (str(base_dir / 'version.json'), '.'),
 ]
 
-for pkg in ('certifi', 'fpdf', 'imageio_ffmpeg', '_soundfile_data'):
+for pkg in ('certifi', 'fpdf', 'imageio_ffmpeg', '_soundfile_data', 'faster_whisper'):
     try:
         datas.extend(collect_data_files(pkg))
     except Exception:
@@ -67,7 +67,7 @@ for dll_name in _dll_names:
             _added_dlls.add(dll_name.lower())
             break
 
-for dyn_pkg in ('PIL', 'numpy', 'scipy', '_soundfile_data'):
+for dyn_pkg in ('PIL', 'numpy', 'scipy', '_soundfile_data', 'ctranslate2', 'tokenizers', 'av'):
     try:
         binaries.extend(collect_dynamic_libs(dyn_pkg))
     except Exception:
@@ -161,6 +161,11 @@ hiddenimports = [
     'numpy',
     'scipy',
     'scipy.signal',
+    # Synced Lyrics (Export ▸ Lyrics ▸ Synced Lyrics from Audio): imported lazily
+    'app.lyric_sync_engine',
+    'app.ui.lyric_sync_dialog',
+    'faster_whisper', 'faster_whisper.transcribe', 'faster_whisper.utils',
+    'ctranslate2', 'tokenizers', 'huggingface_hub', 'av',
     'scipy.ndimage',
     'scipy.fft',
     'scipy.interpolate',
