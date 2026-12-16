@@ -102,7 +102,7 @@ def test_mastering_pro_suite_v29():
             assert mv.slider_chorus_lift.value() >= 30
             assert mv.combo_monitor_mode.findText("🟢 Spotify -14 Ogg") >= 0
             assert mv.combo_monitor_mode.findText("🍎 Apple -16 AAC") >= 0
-            assert mv.combo_monitor_mode.findText("📱 TikTok -11 AAC") >= 0
+            assert mv.combo_monitor_mode.findText("📱 TikTok AAC (as uploaded)") >= 0
 
             # Test UI button actions directly
             mv._match_reference_track(str(ref_song))

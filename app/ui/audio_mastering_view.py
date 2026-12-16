@@ -59,6 +59,7 @@ from app.audio_mastering_engine import (
 )
 from app.voice_replacer_engine import VoiceReplacerEngine, NEW_VOICE_PROFILES
 from app.mastering_pro_suite import MasteringProSuite
+from app import platform_preview
 from app.fl_deep_mastering_dsp import EMPHASIS_LIMITER_MODES, MS_EQ_PRESETS
 from app.ui.waveform_widget import (
     WaveformEditorPane,
@@ -1476,13 +1477,15 @@ class AudioMasteringView(QWidget):
         self.combo_monitor_mode.addItems([
             "Stereo", "Mid (Vocal)", "Side", "Mono (Sum)",
             "📱 Phone / NS-10", "🚗 Car Sub", "Delta (B-A)",
-            "🟢 Spotify -14 Ogg", "🍎 Apple -16 AAC", "🟥 YouTube -14 Opus", "📱 TikTok -11 AAC",
+            *[p.monitor_mode for p in platform_preview.PLATFORMS],
         ])
         self.combo_monitor_mode.setFixedHeight(24)
         self.combo_monitor_mode.setFixedWidth(112)
         self.combo_monitor_mode.setToolTip(
-            "Studio Monitor Translation & Streaming Codec Audition:\n"
-            "Stereo | Mid | Side | Mono | Phone/NS-10 | Car Sub | Delta (B-A) | Spotify -14 Ogg | Apple -16 AAC | YouTube -14 Opus | TikTok -11 AAC"
+            "Listen as: Stereo · Mid · Side · Mono · Phone/NS-10 · Car Sub · Delta (B-A)\n"
+            "Platform modes play the track the way that platform does: its codec plus its loudness rule\n"
+            "(loud songs are turned down; YouTube, Amazon and Tidal never turn quiet songs up).\n"
+            "Tools ▾ → Platform Loudness Preview shows the numbers."
         )
         self.combo_monitor_mode.currentTextChanged.connect(self._on_monitor_mode_changed)
         wf_head.addWidget(self.combo_monitor_mode)
@@ -1871,6 +1874,7 @@ class AudioMasteringView(QWidget):
         tm.addAction("Generate AI Titles", self._generate_ai_titles)
         tm.addAction("Auto Trim Silence", self._auto_trim_current)
         tm.addAction("Match Reference Song…", self._match_reference_track)
+        tm.addAction("📡 Platform Loudness Preview…", self._open_platform_preview)
         tm.addSeparator()
         tm.addAction("4-Stem Mixer", self._open_4stem_mixer_panel)
         tm.addAction("New Voice Studio", self._open_new_voice_window)
@@ -2000,6 +2004,13 @@ class AudioMasteringView(QWidget):
         if getattr(self, "export_more_menu", None) is not None:
             self.btn_simple_export.setMenu(self.export_more_menu)
         btn_row.addWidget(self.btn_simple_export)
+
+        self.btn_simple_platforms = QPushButton("📡 How it plays")
+        self.btn_simple_platforms.setFixedHeight(34)
+        self.btn_simple_platforms.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_simple_platforms.setToolTip("See and hear what Spotify, Apple Music, YouTube, Amazon, Tidal and TikTok do to this master's loudness")
+        self.btn_simple_platforms.clicked.connect(self._open_platform_preview)
+        btn_row.addWidget(self.btn_simple_platforms)
         btn_row.addStretch(1)
 
         btn_more = QPushButton("All controls in Pro ›")
@@ -3298,6 +3309,41 @@ class AudioMasteringView(QWidget):
                 self.save_queue_state()
         dlg.synced_file_saved.connect(_remember)
         dlg.show()
+
+    def _open_platform_preview(self):
+        """Show what each streaming platform does to the current master's (and original's) loudness."""
+        from app.ui.platform_preview_dialog import PlatformPreviewDialog
+
+        master = self.current_master_path if (self.current_master_path and Path(self.current_master_path).is_file()) else ""
+        original = self.current_input_path if (self.current_input_path and Path(self.current_input_path).is_file()) else ""
+        if not (master or original):
+            self.lbl_status.setText("📡 Load a track first, then open Platform Loudness Preview.")
+            return
+        if not master:
+            self.lbl_status.setText("📡 No master yet: showing how the original plays. Press ⚡ Master to compare.")
+        tr = self.tracks[self.current_track_idx] if 0 <= self.current_track_idx < len(self.tracks) else {}
+        self.platform_preview_dialog = PlatformPreviewDialog(
+            self, master_path=master or original, original_path=original if master else None,
+            listen=self._listen_on_platform, track_title=str(tr.get("title") or ""),
+        )
+        self.platform_preview_dialog.show()
+
+    def _listen_on_platform(self, platform_key: str, mastered: bool):
+        """Play the master (B) or original (A) through a platform's codec and loudness rule."""
+        plat = platform_preview.PLATFORM_BY_KEY.get(platform_key)
+        if plat is None:
+            return
+        self.combo_monitor_mode.blockSignals(True)
+        self.combo_monitor_mode.setCurrentText(plat.monitor_mode)
+        self.combo_monitor_mode.blockSignals(False)
+        self.lbl_status.setText(f"🎧 Preparing {('master' if mastered else 'original')} as heard on {plat.name}…")
+        QApplication.processEvents()
+        self._set_ab_mode(mastered)
+        self.player.play()
+        self.lbl_status.setText(
+            f"🎧 {('B: Master' if self.is_ab_mastered else 'A: Original')} as heard on {plat.name} "
+            f"({plat.codec_label}, {platform_preview.RULE_TEXT[plat.rule]}). Monitor ▾ → Stereo to go back."
+        )
 
     def _open_release_panel(self):
         """Show the Release page: Mode 8 step '6.Master' in the app, or a small window when standalone."""
@@ -6429,8 +6475,9 @@ class AudioMasteringView(QWidget):
             safe_m = "".join(c if c.isalnum() else "_" for c in mode)
             prev_wav = mon_dir / f"mon_{safe_m}_{'B' if is_mastered else 'A'}.wav"
             self._release_player_source()
-            if any(k in mode for k in ("Spotify", "Apple", "TikTok", "YouTube")):
-                return MasteringProSuite.render_codec_audition_wav(base_file, mode, prev_wav)
+            plat = platform_preview.platform_for_monitor_mode(mode)
+            if plat is not None:
+                return platform_preview.render_preview(base_file, plat, prev_wav)
             return AudioMasteringEngine.render_monitor_preview(
                 input_path=self.current_input_path,
                 master_path=self.current_master_path,
@@ -6452,6 +6499,11 @@ class AudioMasteringView(QWidget):
 
     def _apply_loudness_match_volume(self):
         base_vol = self.slider_vol.value() / 100.0
+        mode = self.combo_monitor_mode.currentText() if hasattr(self, "combo_monitor_mode") else ""
+        if platform_preview.platform_for_monitor_mode(mode) is not None:
+            # The platform's own loudness rule sets the level, exactly as listeners will hear it.
+            self.audio_output.setVolume(base_vol)
+            return
         if not (getattr(self, "chk_loudness_match_ab", None) and self.chk_loudness_match_ab.isChecked()):
             self.audio_output.setVolume(base_vol)
             return

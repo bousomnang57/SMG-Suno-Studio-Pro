@@ -309,23 +309,12 @@ class MasteringProSuite:
         mode: str,
         out_wav_path: str | Path,
     ) -> str:
-        """Renders loudness-normalized streaming codec audition WAV for Mode 6 A/B Monitor."""
-        m_low = str(mode or "").lower()
-        if "youtube" in m_low:
-            key = "youtube_music_opus" if "music" in m_low else "youtube_opus"
-            tgt_lufs = -14.0
-        elif "spotify" in m_low:
-            key, tgt_lufs = "spotify_ogg", -14.0
-        elif "apple" in m_low:
-            key, tgt_lufs = "apple_aac", -16.0
-        else:
-            key, tgt_lufs = "tiktok_aac", -11.0
-        arr, sr, _ = MasteringProSuite._roundtrip_codec_array(input_path, key, normalize_lufs=tgt_lufs)
-        arr = np.clip(arr, -0.995, 0.995).astype(np.float32)
-        out_p = Path(out_wav_path)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(out_p), arr, sr, subtype="PCM_24")
-        return str(out_p)
+        """Streaming audition WAV for the Master A/B monitor: the platform's codec plus its
+        real loudness rule (see app.platform_preview)."""
+        from app import platform_preview
+
+        plat = platform_preview.platform_for_monitor_mode(mode) or platform_preview.PLATFORM_BY_KEY["tiktok"]
+        return platform_preview.render_preview(input_path, plat, out_wav_path)
 
     # ── 3. True Album Continuity Mastering & 30s Social Hook Export ──
 
