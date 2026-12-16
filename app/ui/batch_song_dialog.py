@@ -5,13 +5,11 @@ Provides a dedicated, distraction-free popup window when inspecting or editing a
 from the Batch Pro grid, freeing up 100% of the screen height for the multi-song cards.
 """
 
-import re
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QFrame, QApplication, QWidget, QMenu
+    QTextEdit, QFrame, QApplication, QMenu
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont, QColor
 from app.gemini_client import DeepenLyricWorker
 from app.ui.styles import get_theme
 
@@ -109,7 +107,7 @@ class StudioSongInspectorDialog(QDialog):
             border: 1px solid #059669;
             border-radius: 3px;
             padding: 1px 5px;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 800;
             font-family: 'Cascadia Code', monospace;
         """)
@@ -122,7 +120,7 @@ class StudioSongInspectorDialog(QDialog):
             border: 1px solid #a855f7;
             border-radius: 3px;
             padding: 1px 5px;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 700;
         """)
         meta_sub_row.addWidget(self.lbl_role)
@@ -135,7 +133,7 @@ class StudioSongInspectorDialog(QDialog):
             border: 1px solid #059669;
             border-radius: 3px;
             padding: 1px 6px;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 800;
             font-family: 'Cascadia Code', monospace;
         """)
@@ -382,7 +380,7 @@ class StudioSongInspectorDialog(QDialog):
         self.lbl_style_chars.setFixedHeight(20)
         self.lbl_style_chars.setStyleSheet("""
             color: #38bdf8;
-            font-size: 9.5px;
+            font-size: 11px;
             font-weight: 800;
             background: #0c2d48;
             padding: 1px 6px;
@@ -409,7 +407,7 @@ class StudioSongInspectorDialog(QDialog):
 
         # Quick Descriptor Injection Pills
         desc_lbl = QLabel("QUICK DESCRIPTORS:")
-        desc_lbl.setStyleSheet("font-size: 8.5px; font-weight: 800; color: #64748b; letter-spacing: 0.5px;")
+        desc_lbl.setStyleSheet("font-size: 11px; font-weight: 800; color: #64748b; letter-spacing: 0.5px;")
         style_layout.addWidget(desc_lbl)
 
         quick_desc_row = QHBoxLayout()
@@ -425,7 +423,7 @@ class StudioSongInspectorDialog(QDialog):
                     border: 1px solid #233052;
                     border-radius: 4px;
                     padding: 1px 4px;
-                    font-size: 9px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
                 QPushButton:hover {
@@ -463,7 +461,7 @@ class StudioSongInspectorDialog(QDialog):
                     color: #c084fc;
                     border: 1px solid #4338ca;
                     border-radius: 4px;
-                    font-size: 9px;
+                    font-size: 11px;
                     padding: 1px 5px;
                     font-weight: 700;
                 }
@@ -628,10 +626,10 @@ class StudioSongInspectorDialog(QDialog):
             h_score = song.get("human_score", 95)
             if song.get("human_certified"):
                 self.lbl_human_badge.setText("👤 100% Human Certified")
-                self.lbl_human_badge.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; border-radius: 3px; padding: 1px 6px; font-size: 9px; font-weight: 800; font-family: 'Cascadia Code', monospace;")
+                self.lbl_human_badge.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; border-radius: 3px; padding: 1px 6px; font-size: 11px; font-weight: 800; font-family: 'Cascadia Code', monospace;")
             else:
                 self.lbl_human_badge.setText(f"👤 {h_score}% Human")
-                self.lbl_human_badge.setStyleSheet("background-color: #064e3b; color: #6ee7b7; border: 1px solid #059669; border-radius: 3px; padding: 1px 6px; font-size: 9px; font-weight: 800; font-family: 'Cascadia Code', monospace;")
+                self.lbl_human_badge.setStyleSheet("background-color: #064e3b; color: #6ee7b7; border: 1px solid #059669; border-radius: 3px; padding: 1px 6px; font-size: 11px; font-weight: 800; font-family: 'Cascadia Code', monospace;")
 
         # Update Content
         self.txt_style.blockSignals(True)
@@ -654,11 +652,11 @@ class StudioSongInspectorDialog(QDialog):
         count = len(txt)
         self.lbl_style_chars.setText(f"{count} / {self.style_limit} chars")
         if count > self.style_limit:
-            self.lbl_style_chars.setStyleSheet("color: #ef4444; font-size: 9.5px; font-weight: 800; background: #450a0a; padding: 1px 6px; border-radius: 4px; border: 1px solid #b91c1c; font-family: 'Cascadia Code', monospace;")
+            self.lbl_style_chars.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 800; background: #450a0a; padding: 1px 6px; border-radius: 4px; border: 1px solid #b91c1c; font-family: 'Cascadia Code', monospace;")
         elif count > self.style_limit - 20:
-            self.lbl_style_chars.setStyleSheet("color: #f59e0b; font-size: 9.5px; font-weight: 800; background: #451a03; padding: 1px 6px; border-radius: 4px; border: 1px solid #d97706; font-family: 'Cascadia Code', monospace;")
+            self.lbl_style_chars.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 800; background: #451a03; padding: 1px 6px; border-radius: 4px; border: 1px solid #d97706; font-family: 'Cascadia Code', monospace;")
         else:
-            self.lbl_style_chars.setStyleSheet("color: #38bdf8; font-size: 9.5px; font-weight: 800; background: #0c2d48; padding: 1px 6px; border-radius: 4px; border: 1px solid #0284c7; font-family: 'Cascadia Code', monospace;")
+            self.lbl_style_chars.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; background: #0c2d48; padding: 1px 6px; border-radius: 4px; border: 1px solid #0284c7; font-family: 'Cascadia Code', monospace;")
 
     def _on_style_edited(self):
         txt = self.txt_style.toPlainText()

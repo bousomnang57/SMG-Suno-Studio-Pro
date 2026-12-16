@@ -14,8 +14,37 @@ _BOOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BOOT_DIR not in sys.path:
     sys.path.insert(0, _BOOT_DIR)
 
-# Force UTF-8 I/O & configure bundled SSL CA certificates before any network/AI imports
+# Force UTF-8 I/O, null GUI stream guard (console=False), & bundled SSL CA certificates before any network/AI imports
 os.environ.setdefault("PYTHONUTF8", "1")
+if sys.stdout is None:
+    try:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="ignore")
+    except Exception:
+        pass
+if sys.stderr is None:
+    try:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="ignore")
+    except Exception:
+        pass
+
+if getattr(sys, "frozen", False):
+    _dll_dirs = [
+        Path(sys.executable).parent,
+        Path(sys.executable).parent / "_internal",
+        Path(sys.executable).parent / "_internal" / "PyQt6" / "Qt6" / "bin",
+    ]
+    if hasattr(sys, "_MEIPASS"):
+        _mp = Path(sys._MEIPASS)
+        _dll_dirs.extend([_mp, _mp / "PyQt6" / "Qt6" / "bin"])
+    for _dd in _dll_dirs:
+        if _dd.exists():
+            try:
+                os.add_dll_directory(str(_dd))
+            except Exception:
+                pass
+            if str(_dd) not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = str(_dd) + os.pathsep + os.environ.get("PATH", "")
+
 try:
     import certifi
     _CA_PATH = certifi.where()
@@ -42,6 +71,8 @@ def _install_crash_logger():
                 f.write(trace_txt)
         except Exception:
             pass
+        if "--smoke-test" in sys.argv:
+            os._exit(1)
         try:
             from PyQt6.QtWidgets import QApplication, QMessageBox
             if QApplication.instance():
@@ -60,17 +91,72 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import Qt, QCoreApplication
 from PyQt6.QtGui import QFont, QIcon, QFontDatabase
 
+# Ensure persistent 3rd-party auth cookies (Clerk / Google OAuth on Suno, DistroKid, TuneCore)
+# survive across app restarts in Chromium 130+ / Qt 6.11 WebEngine!
+_BASE_CHROMIUM_FLAGS = "--disable-features=ThirdPartyStoragePartitioning,TrackingProtection3pcd"
+if getattr(sys, "frozen", False):
+    os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    os.environ.setdefault(
+        "QTWEBENGINE_CHROMIUM_FLAGS",
+        f"--disable-gpu-sandbox --no-sandbox --ignore-gpu-blocklist {_BASE_CHROMIUM_FLAGS}",
+    )
+else:
+    _cur_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if "ThirdPartyStoragePartitioning" not in _cur_flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{_cur_flags} {_BASE_CHROMIUM_FLAGS}".strip()
+
+# Preload QtWebEngineProcess.exe & resources BEFORE importing QtWebEngineWidgets in frozen builds
+if getattr(sys, "frozen", False):
+    _early_roots = [
+        Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)),
+        Path(sys.executable).parent,
+        Path(sys.executable).parent / "_internal",
+    ]
+    for _er in _early_roots:
+        if not _er.exists():
+            continue
+        for _rel in (
+            Path("PyQt6") / "Qt6" / "bin" / "QtWebEngineProcess.exe",
+            Path("Qt6") / "bin" / "QtWebEngineProcess.exe",
+            Path("QtWebEngineProcess.exe"),
+        ):
+            _p = _er / _rel
+            if _p.exists():
+                os.environ.setdefault("QTWEBENGINEPROCESS_PATH", str(_p))
+                break
+        for _res_rel in (
+            Path("PyQt6") / "Qt6" / "resources",
+            Path("Qt6") / "resources",
+            Path("resources"),
+        ):
+            _r = _er / _res_rel
+            if _r.exists() and (_r / "icudtl.dat").exists():
+                os.environ.setdefault("QTWEBENGINE_RESOURCES_PATH", str(_r))
+                break
+        for _loc_rel in (
+            Path("PyQt6") / "Qt6" / "translations" / "qtwebengine_locales",
+            Path("Qt6") / "translations" / "qtwebengine_locales",
+        ):
+            _l = _er / _loc_rel
+            if _l.exists():
+                os.environ.setdefault("QTWEBENGINE_LOCALES_PATH", str(_l))
+                break
+
 # Preload Chromium WebEngine OpenGL context sharing BEFORE any QApplication or Qt widget creation
 # Crucial on Windows to prevent "QtWebEngineWidgets must be imported or Qt.AA_ShareOpenGLContexts must be set before a QCoreApplication instance is created"
 try:
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
 except Exception:
     pass
 
-from app.config import config_manager, get_asset_path, get_resource_dir, APP_NAME, APP_VERSION
-from app.ui.styles import get_theme
+from app.config import (
+    ensure_first_run_bootstrap,
+    get_asset_path,
+    get_resource_dir,
+    APP_NAME,
+    APP_VERSION,
+)
 from app.ui.select_only_guard import install_select_only_guard
 from app.ui.main_window import MainWindow
 
@@ -113,19 +199,52 @@ def main():
     except Exception:
         pass
 
+    # Improve Chromium WebEngine & Qt stability across diverse Windows 10/11 PCs, GPUs & non-admin installs
+    if getattr(sys, "frozen", False):
+        # Explicitly locate bundled QtWebEngineProcess.exe and resources so WebEngine never opens blank on other PCs
+        _bundle_roots = [get_resource_dir(), Path(sys.executable).parent, Path(sys.executable).parent / "_internal"]
+        for _root in _bundle_roots:
+            if not _root.exists():
+                continue
+            for _rel in (
+                Path("PyQt6") / "Qt6" / "bin" / "QtWebEngineProcess.exe",
+                Path("Qt6") / "bin" / "QtWebEngineProcess.exe",
+                Path("QtWebEngineProcess.exe"),
+            ):
+                _proc = _root / _rel
+                if _proc.exists():
+                    os.environ.setdefault("QTWEBENGINEPROCESS_PATH", str(_proc))
+                    break
+            for _res_rel in (
+                Path("PyQt6") / "Qt6" / "resources",
+                Path("Qt6") / "resources",
+                Path("resources"),
+            ):
+                _rdir = _root / _res_rel
+                if _rdir.exists() and (_rdir / "icudtl.dat").exists():
+                    os.environ.setdefault("QTWEBENGINE_RESOURCES_PATH", str(_rdir))
+                    break
+            for _loc_rel in (
+                Path("PyQt6") / "Qt6" / "translations" / "qtwebengine_locales",
+                Path("Qt6") / "translations" / "qtwebengine_locales",
+            ):
+                _ldir = _root / _loc_rel
+                if _ldir.exists():
+                    os.environ.setdefault("QTWEBENGINE_LOCALES_PATH", str(_ldir))
+                    break
+
+    # First-run / new-version directory & config bootstrap (zero-error clean PC start)
+    is_first_new_version = False
+    if not smoke_test:
+        try:
+            is_first_new_version = ensure_first_run_bootstrap()
+        except Exception:
+            pass
+
     # Enable High DPI and Modern Scaling
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
-
-    # Enable Chromium WebEngine OpenGL context sharing and preload widgets BEFORE QApplication creation
-    # Required by QtWebEngine on Windows to prevent "QtWebEngineWidgets must be imported or Qt.AA_ShareOpenGLContexts must be set"
-    try:
-        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-        from PyQt6.QtWebEngineWidgets import QWebEngineView  # Preloads Chromium OpenGL hooks
-    except Exception:
-        pass
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -155,15 +274,16 @@ def main():
     font.setPointSize(10)
     app.setFont(font)
 
-    # Apply saved or default modern studio stylesheet
-    saved_theme = config_manager.get("theme", "obsidian")
-    t_data = get_theme(saved_theme)
-    app.setStyleSheet(t_data["qss"])
-
+    # MainWindow._apply_all_themes() applies the active studio stylesheet in a single pass
     window = MainWindow()
     install_select_only_guard(app, window)
     if logo_path.exists():
         window.setWindowIcon(QIcon(str(logo_path)))
+    if is_first_new_version and hasattr(window, "statusBar") and window.statusBar():
+        window.statusBar().showMessage(
+            f"✨ Welcome to {APP_NAME} v{APP_VERSION} — First Launch Ready Across All 8 Studio Modes!",
+            9000,
+        )
 
     # If launched by double-clicking a .smgsong or lyric file, open it directly into the studio
     if initial_project_file is not None:
@@ -179,12 +299,63 @@ def main():
             pass
 
     if smoke_test:
-        # Automated frozen-EXE health verification for release builds across all 6 studio modes
-        for idx in range(6):
+        # Automated frozen-EXE health verification across all 8 Studio Modes + core DSP/AI/WebEngine runtimes
+        import numpy as _np
+        import scipy.signal as _sp_sig
+        import scipy.ndimage as _sp_ndi
+        import soundfile as _sf
+        import imageio_ffmpeg as _iio_ff
+        import requests as _req
+        from app.config import (
+            AI_MODELS as _AIM,
+            CLAUDE_MODELS as _CLM,
+            OPENAI_PROVIDER_PRESETS as _OAI_PRESETS,
+            detect_provider_from_key as _dpk,
+            is_claude_model as _is_cl,
+            is_openai_model as _is_oai,
+        )
+        from app.gemini_client import (
+            _filter_and_rank_chat_models as _rank_m,
+            has_cloud_ai_for_model as _has_ai,
+        )
+        from app.audio_mastering_engine import AudioMasteringEngine as _AME
+        from app.voice_replacer_engine import VoiceReplacerEngine as _VRE
+        from app.mastering_pro_suite import MasteringProSuite as _MPS
+        from app.account_profile_manager import AccountProfileStore as _APS
+        from app.release_disclosure import ReleaseDisclosureManager as _RDM
+        from app.daw_session_pack import DAWSessionPackExporter as _DAWE
+        from app.dsp_fast_kernels import HAS_NUMBA as _HN
+        from app.ui.settings_dialog import SettingsDialog as _SDlg
+
+        _t = _np.zeros((2048, 2), dtype=_np.float32)
+        _ = _VRE.apply_studio_vocal_silk_chain(_t.astype(_np.float64), 44100, smoothness_pct=80.0)
+        _wm = _AME.apply_watermark_phase_scrambler(_t, 44100, amount_pct=65.0)
+        assert _wm.shape == _t.shape and _np.isfinite(_wm).all()
+        _risk = _AME.scan_ai_distribution_risk(_wm, 44100)
+        assert "hf_watermark_score" in _risk and "phase_rigidity_score" in _risk
+        _ = _sp_ndi.gaussian_filter(_np.ones((8, 8)), sigma=1.0)
+        assert _sp_sig.butter(2, 0.1, output="sos") is not None
+        assert _iio_ff.get_ffmpeg_exe()
+        assert "gpt-4.1-mini" in _AIM and "claude-sonnet-5-5" in _CLM
+        assert _is_oai("gpt-4o") and _is_cl("claude-sonnet-5-5") and len(_OAI_PRESETS) >= 7
+        assert _dpk("sk-ant-test1234567890123456")["provider"] == "claude"
+        assert "gpt-4.1-mini" in _rank_m(["whisper-1", "gpt-4.1-mini"], "openai")
+        assert isinstance(_has_ai("gpt-4.1-mini"), tuple) and isinstance(_HN, bool)
+        assert _sf is not None and _req is not None and _MPS is not None and _APS is not None
+        assert _RDM is not None and _DAWE is not None
+        _sd = _SDlg(window, is_dark=True)
+        assert hasattr(_sd, "openai_preset_combo") and hasattr(_sd, "claude_key_input") and hasattr(_sd, "btn_detect_models")
+        assert _sd.settings_tabs.count() == 3
+
+        for idx in range(window.stack.count()):
             window._set_studio_mode(idx)
-        window.close()
-        app.quit()
-        sys.exit(0)
+        window.hide()
+        app.processEvents()
+        if sys.stdout is not None:
+            sys.stdout.flush()
+        if sys.stderr is not None:
+            sys.stderr.flush()
+        os._exit(0)
 
     window.show()
     sys.exit(app.exec())

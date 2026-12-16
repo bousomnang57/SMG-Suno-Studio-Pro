@@ -1,9 +1,10 @@
 ; Script generated for Inno Setup 7
-; SMG Suno Studio Pro v2.4.0 — Global Music Studio Windows Installer
-; Optimized for all Windows 10/11 (x64) PCs with built-in Khmer Fonts, WebEngine & .smgsong Association
+; SMG Suno Studio Pro v3.0.0 — Global Music Studio Windows Installer
+; Hardened for zero-error installation & upgrade on ANY Windows 10/11 (x64) PC
+; Includes bundled VC++ DLLs, SciPy/NumPy/SoundFile/FFmpeg, Chromium WebEngine, Khmer Fonts & .smgsong Association
 
 #define MyAppName "SMG Suno Studio Pro"
-#define MyAppVersion "2.4.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "SMG Studio"
 #define MyAppExeName "SMG Suno Studio Pro.exe"
 #define MyAppId "{{C287895A-8E41-432D-8C56-9D3A4B8E17F0}"
@@ -17,24 +18,32 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoDescription={#MyAppName} v{#MyAppVersion} Standalone Installer
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=dist_installer
-OutputBaseFilename=SMG_Suno_Studio_Pro_v2.4.0_Setup
+OutputBaseFilename=SMG_Suno_Studio_Pro_v3.0.0_Setup
 SetupIconFile=assets\logo.ico
 UninstallDisplayIcon={app}\assets\logo.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
+LZMAUseSeparateProcess=yes
+SetupLogging=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+MinVersion=10.0.17763
 DisableProgramGroupPage=auto
 ChangesAssociations=yes
 CloseApplications=force
+CloseApplicationsFilter=SMG Suno Studio Pro.exe,QtWebEngineProcess.exe
 RestartApplications=no
 
 [Languages]
@@ -45,8 +54,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "installfonts"; Description: "Install Khmer & Modern Studio Typography (Khmer OS Battambang, Content, Siemreap, Noto Sans Khmer)"; GroupDescription: "Typography & Display Quality:"; Flags: checkedonce
 Name: "associateproject"; Description: "Associate .smgsong Studio Project files with {#MyAppName}"; GroupDescription: "File Associations:"; Flags: checkedonce
 
+[InstallDelete]
+; Clean stale runtime DLLs/modules/assets from previous installs so upgrades never conflict (user data in %USERPROFILE%\.lyric_ai_writer is untouched!)
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\assets"
+Type: files; Name: "{app}\version.json"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.pyd"
+Type: files; Name: "{app}\*.exe"
+
 [Files]
-; Main Application Binary, Bundled Runtimes, VC++ DLLs, Assets & Fonts
+; Main Application Binary, Bundled Runtimes, VC++ DLLs, SciPy/NumPy/FFmpeg/WebEngine, Assets & Fonts
 Source: "dist\SMG Suno Studio Pro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Bundled Khmer Fonts Registered System-Wide / Per-User
@@ -71,4 +89,15 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; 
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\logo.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#MyAppName}} v{#MyAppVersion}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Result := '';
+  { Ensure no background Chromium QtWebEngineProcess or older app instance locks DLLs during upgrade on other PCs }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "SMG Suno Studio Pro.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "QtWebEngineProcess.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;

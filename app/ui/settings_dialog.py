@@ -6,25 +6,27 @@ Engineered for clean UI fit, high contrast, responsive feedback, and seamless Li
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QGroupBox, QMessageBox, QFrame, QCheckBox,
-    QScrollArea, QTabWidget, QWidget, QSpinBox
+    QTabWidget, QWidget, QSpinBox
 )
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QIcon
 from app.config import (
-    config_manager, GEMINI_MODELS, SUNO_PLANS, SUNO_ENGINES,
-    get_asset_path, APP_VERSION, APP_NAME, DEFAULT_UPDATE_URL
+    config_manager, OPENAI_PROVIDER_PRESETS, AI_MODELS, SUNO_PLANS, SUNO_ENGINES, DEFAULT_OPENAI_BASE_URL, DEFAULT_CLAUDE_BASE_URL, detect_provider_from_key,
+    is_claude_model, is_local_openai_base, is_openai_model,
+    parse_claude_keys, parse_openai_keys, get_asset_path, APP_VERSION, APP_NAME,
+    DEFAULT_UPDATE_URL
 )
 from app.ui.styles import STUDIO_THEMES, get_theme
-from app.gemini_client import ConnectionTestWorker
-from app.ui.multi_key_dialog import MultiKeyDialog
+from app.gemini_client import ModelDetectWorker
+from app.ui.select_only_guard import enforce_select_only_on_tree
 from app.license_manager import license_manager
 
 class SettingsDialog(QDialog):
     def __init__(self, parent=None, is_dark: bool = None):
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} — Settings")
-        self.resize(640, 700)
-        self.setMinimumSize(600, 560)
+        self.resize(660, 760)
+        self.setMinimumSize(610, 620)
         self.setModal(True)
         self.update_worker = None
 
@@ -69,8 +71,8 @@ class SettingsDialog(QDialog):
 
         tab_ai = QWidget()
         layout = QVBoxLayout(tab_ai)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(10)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(6)
 
         tab_theme_suno = QWidget()
         layout_ts = QVBoxLayout(tab_theme_suno)
@@ -91,8 +93,8 @@ class SettingsDialog(QDialog):
         # Gemini API Box Card
         self.api_group = QGroupBox("Google Gemini API Configuration")
         g_layout = QVBoxLayout(self.api_group)
-        g_layout.setContentsMargins(14, 16, 14, 14)
-        g_layout.setSpacing(9)
+        g_layout.setContentsMargins(10, 8, 10, 6)
+        g_layout.setSpacing(4)
 
         self.lbl_key_title = QLabel("Gemini API Key (Single or Multi-Key Pool):")
         self.lbl_key_title.setStyleSheet("font-weight: 700; font-size: 11px;")
@@ -109,7 +111,7 @@ class SettingsDialog(QDialog):
         key_row.addWidget(self.key_input, stretch=1)
 
         self.btn_toggle_key = QPushButton("👁")
-        self.btn_toggle_key.setFixedSize(36, 30)
+        self.btn_toggle_key.setFixedSize(36, 28)
         self.btn_toggle_key.setCheckable(True)
         self.btn_toggle_key.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_key.setToolTip("Show / Hide API Key")
@@ -117,8 +119,8 @@ class SettingsDialog(QDialog):
         key_row.addWidget(self.btn_toggle_key)
 
         self.btn_pool = QPushButton("📋 Pool")
-        self.btn_pool.setFixedWidth(92)
-        self.btn_pool.setFixedHeight(30)
+        self.btn_pool.setFixedWidth(88)
+        self.btn_pool.setFixedHeight(28)
         self.btn_pool.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pool.setToolTip("Manage multi-key rotation pool for high-volume batch generations")
         self.btn_pool.clicked.connect(self._open_key_pool)
@@ -126,60 +128,195 @@ class SettingsDialog(QDialog):
 
         g_layout.addLayout(key_row)
 
-        # Live Status Badge Capsule
+        gem_badge_row = QHBoxLayout()
+        gem_badge_row.setSpacing(8)
         self.lbl_key_badge = QLabel()
-        self._update_badge_style()
-        g_layout.addWidget(self.lbl_key_badge)
-
-        # Link to Google AI Studio
-        self.link_btn = QPushButton("🔑 Get Gemini API Key (Google AI Studio)")
+        gem_badge_row.addWidget(self.lbl_key_badge, stretch=1)
+        self.link_btn = QPushButton("🔑 Get Gemini Key")
         self.link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey")))
-        g_layout.addWidget(self.link_btn)
+        gem_badge_row.addWidget(self.link_btn)
+        g_layout.addLayout(gem_badge_row)
+        layout.addWidget(self.api_group)
 
-        # Model Selector
-        self.lbl_model_title = QLabel("AI Model Engine:")
+        # OpenAI API Box Card
+        self.openai_group = QGroupBox("OpenAI & Multi-Provider API (Paid & Free: GPT / OpenRouter / GitHub / Groq / Ollama)")
+        o_layout = QVBoxLayout(self.openai_group)
+        o_layout.setContentsMargins(10, 8, 10, 6)
+        o_layout.setSpacing(4)
+
+        self.lbl_openai_title = QLabel("OpenAI / Compatible Key (Paid sk-... or Free GitHub / OpenRouter / Groq):")
+        self.lbl_openai_title.setStyleSheet("font-weight: 700; font-size: 10.5px;")
+        o_layout.addWidget(self.lbl_openai_title)
+
+        oai_row = QHBoxLayout()
+        oai_row.setSpacing(6)
+
+        self.openai_key_input = QLineEdit()
+        self.openai_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openai_key_input.setPlaceholderText("Paste OpenAI Paid/Free Key (sk-..., github_pat_..., sk-or-..., gsk_...)")
+        self.openai_key_input.setText(config_manager.get("openai_api_key", ""))
+        self.openai_key_input.textChanged.connect(self._on_key_text_changed)
+        oai_row.addWidget(self.openai_key_input, stretch=1)
+
+        self.btn_toggle_openai_key = QPushButton("👁")
+        self.btn_toggle_openai_key.setFixedSize(36, 28)
+        self.btn_toggle_openai_key.setCheckable(True)
+        self.btn_toggle_openai_key.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_openai_key.setToolTip("Show / Hide OpenAI API Key")
+        self.btn_toggle_openai_key.clicked.connect(self._toggle_openai_key_visibility)
+        oai_row.addWidget(self.btn_toggle_openai_key)
+
+        self.btn_test_openai = QPushButton("⚡ Test OpenAI")
+        self.btn_test_openai.setFixedWidth(102)
+        self.btn_test_openai.setFixedHeight(28)
+        self.btn_test_openai.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_test_openai.setToolTip("Test OpenAI Paid or Free Endpoint Chat Completions connection cleanly")
+        self.btn_test_openai.clicked.connect(lambda: self._test_connection(provider="openai"))
+        oai_row.addWidget(self.btn_test_openai)
+        o_layout.addLayout(oai_row)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        self.lbl_openai_preset = QLabel("Tier / Mode:")
+        self.lbl_openai_preset.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        preset_row.addWidget(self.lbl_openai_preset)
+
+        self.openai_preset_combo = QComboBox()
+        self.openai_preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.openai_preset_combo.setMinimumContentsLength(14)
+        self.openai_preset_combo.addItems(list(OPENAI_PROVIDER_PRESETS.keys()) + ["Custom OpenAI-Compatible"])
+        saved_base = config_manager.get_openai_base_url()
+        self._openai_key_url = "https://platform.openai.com/api-keys"
+        matched_preset = "Custom OpenAI-Compatible"
+        for p_name, p_info in OPENAI_PROVIDER_PRESETS.items():
+            if saved_base.rstrip("/") == p_info["base_url"].rstrip("/"):
+                matched_preset = p_name
+                self._openai_key_url = p_info["key_url"]
+                break
+        if matched_preset == "OpenAI Paid / Platform (api.openai.com)" and str(config_manager.get("gemini_model", "")).lower() == "gpt-4.1-nano":
+            matched_preset = "OpenAI Free / Mini Tier (api.openai.com)"
+        self.openai_preset_combo.setCurrentText(matched_preset)
+        self.openai_preset_combo.currentTextChanged.connect(self._on_openai_preset_changed)
+        preset_row.addWidget(self.openai_preset_combo, stretch=1)
+
+        self.openai_link_btn = QPushButton("🔑 Get Key")
+        self.openai_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.openai_link_btn.setToolTip("Open API key page for the selected OpenAI Paid or Free tier")
+        self.openai_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(getattr(self, "_openai_key_url", "https://platform.openai.com/api-keys"))))
+        preset_row.addWidget(self.openai_link_btn)
+        o_layout.addLayout(preset_row)
+
+        base_row = QHBoxLayout()
+        base_row.setSpacing(6)
+        self.lbl_openai_base = QLabel("Base URL:")
+        self.lbl_openai_base.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        base_row.addWidget(self.lbl_openai_base)
+        self.openai_base_url_input = QLineEdit()
+        self.openai_base_url_input.setPlaceholderText(DEFAULT_OPENAI_BASE_URL)
+        self.openai_base_url_input.setText(saved_base)
+        self.openai_base_url_input.textChanged.connect(lambda _: self._update_badge_style())
+        base_row.addWidget(self.openai_base_url_input, stretch=1)
+        o_layout.addLayout(base_row)
+
+        self.lbl_openai_badge = QLabel()
+        o_layout.addWidget(self.lbl_openai_badge)
+        layout.addWidget(self.openai_group)
+
+        # Anthropic Claude API Box Card
+        self.claude_group = QGroupBox("Claude / Anthropic API (Paid sk-ant-... | or OpenRouter Paid/Free above)")
+        c_layout = QVBoxLayout(self.claude_group)
+        c_layout.setContentsMargins(10, 8, 10, 6)
+        c_layout.setSpacing(4)
+
+        self.lbl_claude_title = QLabel("Anthropic Claude API Key (Single or Pool — sk-ant-api03-...):")
+        self.lbl_claude_title.setStyleSheet("font-weight: 700; font-size: 10.5px;")
+        c_layout.addWidget(self.lbl_claude_title)
+
+        cl_row = QHBoxLayout()
+        cl_row.setSpacing(6)
+        self.claude_key_input = QLineEdit()
+        self.claude_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.claude_key_input.setPlaceholderText("Paste Claude API Key (sk-ant-...)")
+        self.claude_key_input.setText(config_manager.get("claude_api_key", ""))
+        self.claude_key_input.textChanged.connect(self._on_key_text_changed)
+        cl_row.addWidget(self.claude_key_input, stretch=1)
+
+        self.btn_toggle_claude_key = QPushButton("👁")
+        self.btn_toggle_claude_key.setFixedSize(36, 28)
+        self.btn_toggle_claude_key.setCheckable(True)
+        self.btn_toggle_claude_key.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_claude_key.setToolTip("Show / Hide Claude API Key")
+        self.btn_toggle_claude_key.clicked.connect(self._toggle_claude_key_visibility)
+        cl_row.addWidget(self.btn_toggle_claude_key)
+
+        self.btn_test_claude = QPushButton("⚡ Test Claude")
+        self.btn_test_claude.setFixedWidth(102)
+        self.btn_test_claude.setFixedHeight(28)
+        self.btn_test_claude.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_test_claude.setToolTip("Test Anthropic Claude Messages API & auto-detect active Claude models")
+        self.btn_test_claude.clicked.connect(lambda: self._test_connection(provider="claude"))
+        cl_row.addWidget(self.btn_test_claude)
+        c_layout.addLayout(cl_row)
+
+        cl_badge_row = QHBoxLayout()
+        cl_badge_row.setSpacing(8)
+        self.lbl_claude_badge = QLabel()
+        cl_badge_row.addWidget(self.lbl_claude_badge, stretch=1)
+        self.claude_link_btn = QPushButton("🔑 Get Claude Key")
+        self.claude_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.claude_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://console.anthropic.com/settings/keys")))
+        cl_badge_row.addWidget(self.claude_link_btn)
+        c_layout.addLayout(cl_badge_row)
+        layout.addWidget(self.claude_group)
+
+        # Shared Model Engine & Connection Test Footer inside Tab 1
+        self.lbl_model_title = QLabel("Active AI Model Engine (Gemini + OpenAI GPT + Anthropic Claude + Local):")
         self.lbl_model_title.setStyleSheet("font-weight: 700; font-size: 11px;")
-        g_layout.addWidget(self.lbl_model_title)
+        layout.addWidget(self.lbl_model_title)
 
+        model_row = QHBoxLayout()
+        model_row.setSpacing(6)
         self.model_combo = QComboBox()
-        self.model_combo.addItems(GEMINI_MODELS)
+        self.model_combo.addItems(AI_MODELS)
         current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.model_combo.findText(current_model)
         if idx >= 0:
             self.model_combo.setCurrentIndex(idx)
         else:
+            self.model_combo.addItem(current_model)
             self.model_combo.setCurrentText(current_model)
-        g_layout.addWidget(self.model_combo)
+        model_row.addWidget(self.model_combo, stretch=1)
+
+        self.btn_detect_models = QPushButton("🔍 Detect Models")
+        self.btn_detect_models.setFixedWidth(128)
+        self.btn_detect_models.setFixedHeight(28)
+        self.btn_detect_models.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_detect_models.setToolTip("Probe active key & endpoint to detect live models and Free vs Paid status")
+        self.btn_detect_models.clicked.connect(self._detect_models_and_tier)
+        model_row.addWidget(self.btn_detect_models)
+        layout.addLayout(model_row)
 
         self.tip_lbl = QLabel(
-            "⚡ 'gemini-flash-lite-latest' & 'gemini-3.1-flash-lite': Ultra-fast (~1s) response, high quota.\n"
-            "🌟 'gemini-flash-latest' / 'gemini-3-flash-preview' / 'gemini-pro-latest': Studio-grade lyrical nuance.\n"
-            "💻 'local-code-engine': Built-in offline engine (100% working even without an API key or on 403)."
+            "⚡ Gemini ('gemini-4-hydrogen' / 'gemini-3.8-flash' Free, 'gemini-4-neon' Paid), OpenAI ('gpt-4.1-mini'/'gpt-5'), & Claude ('claude-sonnet-5-5').\n"
+            "💡 Use '🔍 Detect Models' to auto-fetch live models & verify Free vs. Paid credits on any key."
         )
         self.tip_lbl.setWordWrap(True)
-        g_layout.addWidget(self.tip_lbl)
-
-        # Test Connection Button & Live Status
-        test_box = QVBoxLayout()
-        test_box.setSpacing(4)
+        layout.addWidget(self.tip_lbl)
 
         t_btn_row = QHBoxLayout()
         t_btn_row.setSpacing(8)
-
-        self.btn_test = QPushButton("⚡ Test Connection")
+        self.btn_test = QPushButton("⚡ Test Active Model")
         self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_test.setFixedHeight(32)
-        self.btn_test.clicked.connect(self._test_connection)
+        self.btn_test.setFixedHeight(30)
+        self.btn_test.clicked.connect(lambda: self._test_connection(provider="auto"))
         t_btn_row.addWidget(self.btn_test)
 
         self.lbl_test_status = QLabel("⚪ Click to test connection")
         t_btn_row.addWidget(self.lbl_test_status, stretch=1)
-        test_box.addLayout(t_btn_row)
-
-        g_layout.addLayout(test_box)
-        layout.addWidget(self.api_group)
+        layout.addLayout(t_btn_row)
         layout.addStretch(1)
+        self._update_badge_style()
 
         # 🎨 Studio Theme & Appearance Group
         self.theme_group = QGroupBox("🎨 Studio Theme && Appearance (5 Modern Clean Palettes)")
@@ -357,6 +494,7 @@ class SettingsDialog(QDialog):
         btn_box.addWidget(self.btn_save)
 
         self._outer_layout.addLayout(btn_box)
+        enforce_select_only_on_tree(self)
 
     def _on_suno_plan_changed(self, plan_text: str):
         if not hasattr(self, "lbl_suno_rights"):
@@ -438,8 +576,8 @@ class SettingsDialog(QDialog):
                     background-color: {t['bg_card']};
                     border: 1px solid {t['border']};
                     border-radius: 8px;
-                    margin-top: 14px;
-                    padding: 16px 14px 14px 14px;
+                    margin-top: 10px;
+                    padding: 12px 12px 10px 12px;
                     font-weight: 700;
                     font-size: 11px;
                     color: {t['text_secondary']};
@@ -453,6 +591,164 @@ class SettingsDialog(QDialog):
                     color: {t['text_accent']};
                 }}
             """)
+            if hasattr(self, "openai_group"):
+                self.openai_group.setStyleSheet(f"""
+                    QGroupBox {{
+                        background-color: {t['bg_card']};
+                        border: 1px solid {t['border']};
+                        border-radius: 8px;
+                        margin-top: 10px;
+                        padding: 12px 12px 10px 12px;
+                        font-weight: 700;
+                        font-size: 11px;
+                        color: {t['text_secondary']};
+                    }}
+                    QGroupBox::title {{
+                        subcontrol-origin: margin;
+                        subcontrol-position: top left;
+                        left: 10px;
+                        padding: 0 6px;
+                        background-color: {t['bg_card']};
+                        color: #34d399;
+                    }}
+                """)
+                self.lbl_openai_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
+                if hasattr(self, "lbl_openai_preset"):
+                    self.lbl_openai_preset.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
+                self.lbl_openai_base.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
+                oai_inp_qss = f"""
+                    QLineEdit {{
+                        background-color: {t['bg_input']};
+                        border: 1px solid {t['border']};
+                        border-radius: 6px;
+                        padding: 5px 9px;
+                        color: {t['text_primary']};
+                        font-family: Consolas, 'Fira Code', monospace;
+                        font-size: 11px;
+                    }}
+                    QLineEdit:focus {{ border-color: #10b981; }}
+                """
+                self.openai_key_input.setStyleSheet(oai_inp_qss)
+                self.openai_base_url_input.setStyleSheet(oai_inp_qss)
+                self.btn_toggle_openai_key.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {t['bg_card_alt']};
+                        color: {t['text_secondary']};
+                        border: 1px solid {t['border']};
+                        border-radius: 5px;
+                        font-size: 13px;
+                    }}
+                    QPushButton:hover {{ background-color: {t['border']}; color: #ffffff; border-color: #10b981; }}
+                    QPushButton:checked {{ background-color: #064e3b; color: #34d399; border-color: #10b981; }}
+                """)
+                self.btn_test_openai.setStyleSheet("""
+                    QPushButton {
+                        background-color: #064e3b;
+                        color: #34d399;
+                        border: 1px solid #059669;
+                        border-radius: 5px;
+                        font-weight: 700;
+                        font-size: 10.5px;
+                        padding: 3px 6px;
+                    }
+                    QPushButton:hover { background-color: #059669; color: #ffffff; }
+                """)
+                self.openai_link_btn.setStyleSheet("""
+                    QPushButton {
+                        color: #34d399;
+                        text-decoration: underline;
+                        background: transparent;
+                        border: none;
+                        text-align: left;
+                        padding: 1px 0;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    QPushButton:hover { color: #6ee7b7; }
+                """)
+            if hasattr(self, "claude_group"):
+                self.claude_group.setStyleSheet(f"""
+                    QGroupBox {{
+                        background-color: {t['bg_card']};
+                        border: 1px solid {t['border']};
+                        border-radius: 8px;
+                        margin-top: 8px;
+                        padding: 10px 10px 8px 10px;
+                        font-weight: 700;
+                        font-size: 11px;
+                        color: {t['text_secondary']};
+                    }}
+                    QGroupBox::title {{
+                        subcontrol-origin: margin;
+                        subcontrol-position: top left;
+                        left: 10px;
+                        padding: 0 6px;
+                        background-color: {t['bg_card']};
+                        color: #fbbf24;
+                    }}
+                """)
+                self.lbl_claude_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
+                self.claude_key_input.setStyleSheet(f"""
+                    QLineEdit {{
+                        background-color: {t['bg_input']};
+                        border: 1px solid {t['border']};
+                        border-radius: 6px;
+                        padding: 5px 9px;
+                        color: {t['text_primary']};
+                        font-family: Consolas, 'Fira Code', monospace;
+                        font-size: 11px;
+                    }}
+                    QLineEdit:focus {{ border-color: #f59e0b; }}
+                """)
+                self.btn_toggle_claude_key.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {t['bg_card_alt']};
+                        color: {t['text_secondary']};
+                        border: 1px solid {t['border']};
+                        border-radius: 5px;
+                        font-size: 13px;
+                    }}
+                    QPushButton:hover {{ background-color: {t['border']}; color: #ffffff; border-color: #f59e0b; }}
+                    QPushButton:checked {{ background-color: #451a03; color: #fbbf24; border-color: #f59e0b; }}
+                """)
+                self.btn_test_claude.setStyleSheet("""
+                    QPushButton {
+                        background-color: #451a03;
+                        color: #fbbf24;
+                        border: 1px solid #d97706;
+                        border-radius: 5px;
+                        font-weight: 700;
+                        font-size: 10.5px;
+                        padding: 3px 6px;
+                    }
+                    QPushButton:hover { background-color: #d97706; color: #ffffff; }
+                """)
+                self.claude_link_btn.setStyleSheet("""
+                    QPushButton {
+                        color: #fbbf24;
+                        text-decoration: underline;
+                        background: transparent;
+                        border: none;
+                        text-align: left;
+                        padding: 1px 0;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    QPushButton:hover { color: #fde68a; }
+                """)
+            if hasattr(self, "btn_detect_models"):
+                self.btn_detect_models.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {t['subtle_pill_bg']};
+                        color: {t['text_accent']};
+                        border: 1px solid {t['border_accent']};
+                        border-radius: 6px;
+                        font-weight: 700;
+                        font-size: 10.5px;
+                        padding: 4px 8px;
+                    }}
+                    QPushButton:hover {{ background-color: {t['border_accent']}; color: #ffffff; }}
+                """)
             if hasattr(self, "theme_group"):
                 self.theme_group.setStyleSheet(f"""
                     QGroupBox {{
@@ -745,8 +1041,8 @@ class SettingsDialog(QDialog):
                     background-color: #ffffff;
                     border: 1px solid #cbd5e1;
                     border-radius: 8px;
-                    margin-top: 14px;
-                    padding: 16px 14px 14px 14px;
+                    margin-top: 10px;
+                    padding: 12px 12px 10px 12px;
                     font-weight: 700;
                     font-size: 11px;
                     color: #0f172a;
@@ -760,6 +1056,119 @@ class SettingsDialog(QDialog):
                     color: #1d4ed8;
                 }
             """)
+            if hasattr(self, "openai_group"):
+                self.openai_group.setStyleSheet("""
+                    QGroupBox {
+                        background-color: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 8px;
+                        margin-top: 10px;
+                        padding: 12px 12px 10px 12px;
+                        font-weight: 700;
+                        font-size: 11px;
+                        color: #0f172a;
+                    }
+                    QGroupBox::title {
+                        subcontrol-origin: margin;
+                        subcontrol-position: top left;
+                        left: 10px;
+                        padding: 0 6px;
+                        background-color: #ffffff;
+                        color: #047857;
+                    }
+                """)
+                self.lbl_openai_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 10.5px; background: transparent;")
+                if hasattr(self, "lbl_openai_preset"):
+                    self.lbl_openai_preset.setStyleSheet("color: #334155; font-weight: 700; font-size: 10.5px; background: transparent;")
+                self.lbl_openai_base.setStyleSheet("color: #334155; font-weight: 700; font-size: 10.5px; background: transparent;")
+                oai_l_qss = """
+                    QLineEdit {
+                        background-color: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 6px;
+                        padding: 5px 9px;
+                        color: #0f172a;
+                        font-family: Consolas, 'Fira Code', monospace;
+                        font-size: 11px;
+                    }
+                    QLineEdit:focus { border-color: #059669; }
+                """
+                self.openai_key_input.setStyleSheet(oai_l_qss)
+                self.openai_base_url_input.setStyleSheet(oai_l_qss)
+                self.btn_toggle_openai_key.setStyleSheet("""
+                    QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; }
+                    QPushButton:hover { background-color: #f1f5f9; color: #0f172a; border-color: #94a3b8; }
+                    QPushButton:checked { background-color: #ecfdf5; color: #047857; border-color: #10b981; }
+                """)
+                self.btn_test_openai.setStyleSheet("""
+                    QPushButton { background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; font-weight: 700; font-size: 10.5px; padding: 3px 6px; }
+                    QPushButton:hover { background-color: #d1fae5; border-color: #10b981; }
+                """)
+                self.openai_link_btn.setStyleSheet("""
+                    QPushButton { color: #047857; text-decoration: underline; background: transparent; border: none; text-align: left; padding: 1px 0; font-size: 11px; font-weight: 600; }
+                    QPushButton:hover { color: #065f46; }
+                """)
+            if hasattr(self, "claude_group"):
+                self.claude_group.setStyleSheet("""
+                    QGroupBox {
+                        background-color: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 8px;
+                        margin-top: 8px;
+                        padding: 10px 10px 8px 10px;
+                        font-weight: 700;
+                        font-size: 11px;
+                        color: #0f172a;
+                    }
+                    QGroupBox::title {
+                        subcontrol-origin: margin;
+                        subcontrol-position: top left;
+                        left: 10px;
+                        padding: 0 6px;
+                        background-color: #ffffff;
+                        color: #b45309;
+                    }
+                """)
+                self.lbl_claude_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 10.5px; background: transparent;")
+                cl_l_qss = """
+                    QLineEdit {
+                        background-color: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 6px;
+                        padding: 5px 9px;
+                        color: #0f172a;
+                        font-family: Consolas, 'Fira Code', monospace;
+                        font-size: 11px;
+                    }
+                    QLineEdit:focus { border-color: #d97706; }
+                """
+                self.claude_key_input.setStyleSheet(cl_l_qss)
+                self.btn_toggle_claude_key.setStyleSheet("""
+                    QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; }
+                    QPushButton:hover { background-color: #f1f5f9; color: #0f172a; border-color: #94a3b8; }
+                    QPushButton:checked { background-color: #fef3c7; color: #b45309; border-color: #f59e0b; }
+                """)
+                self.btn_test_claude.setStyleSheet("""
+                    QPushButton { background-color: #fef3c7; color: #b45309; border: 1px solid #fcd34d; border-radius: 5px; font-weight: 700; font-size: 10.5px; padding: 3px 6px; }
+                    QPushButton:hover { background-color: #fde68a; border-color: #f59e0b; }
+                """)
+                self.claude_link_btn.setStyleSheet("""
+                    QPushButton { color: #b45309; text-decoration: underline; background: transparent; border: none; text-align: left; padding: 1px 0; font-size: 11px; font-weight: 600; }
+                    QPushButton:hover { color: #92400e; }
+                """)
+            if hasattr(self, "btn_detect_models"):
+                self.btn_detect_models.setStyleSheet("""
+                    QPushButton {
+                        background-color: #eff6ff;
+                        color: #1d4ed8;
+                        border: 1px solid #bfdbfe;
+                        border-radius: 6px;
+                        font-weight: 700;
+                        font-size: 10.5px;
+                        padding: 4px 8px;
+                    }
+                    QPushButton:hover { background-color: #dbeafe; border-color: #60a5fa; }
+                """)
             if hasattr(self, "theme_group"):
                 self.theme_group.setStyleSheet("""
                     QGroupBox {
@@ -1111,26 +1520,230 @@ class SettingsDialog(QDialog):
                     font-weight: 700;
                 """)
 
+        if hasattr(self, "lbl_openai_badge") and hasattr(self, "openai_key_input"):
+            o_keys = parse_openai_keys(self.openai_key_input.text().strip())
+            o_cnt = len(o_keys)
+            cur_base = self.openai_base_url_input.text().strip() if hasattr(self, "openai_base_url_input") else DEFAULT_OPENAI_BASE_URL
+            fp_o = detect_provider_from_key(self.openai_key_input.text().strip(), cur_base)
+            is_local = is_local_openai_base(cur_base)
+            is_ollama_port = any(p in cur_base for p in (":11434", ":1234")) or any(k.lower() in {"ollama", "lm-studio", "local"} for k in o_keys)
+            is_free_cloud = any(h in cur_base.lower() for h in ("models.github.ai", "openrouter.ai", "api.groq.com"))
+            if o_cnt > 0:
+                if is_free_cloud:
+                    self.lbl_openai_badge.setText(f"✓ {fp_o['label']} ({fp_o['tier']}) — {o_cnt} key(s) active")
+                elif is_local and is_ollama_port:
+                    self.lbl_openai_badge.setText("✓ Local Ollama / LM Studio FREE Ready")
+                else:
+                    self.lbl_openai_badge.setText(f"✓ OpenAI API Ready — {o_cnt} key(s) active ({fp_o['tier']})")
+                self.lbl_openai_badge.setStyleSheet(
+                    "background-color: rgba(6, 78, 59, 0.45); color: #34d399; border: 1px solid #059669; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    if self.is_dark else
+                    "background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                )
+            elif is_local:
+                self.lbl_openai_badge.setText("✓ Local Ollama FREE Ready (No API Key required)")
+                self.lbl_openai_badge.setStyleSheet(
+                    "background-color: rgba(6, 78, 59, 0.45); color: #34d399; border: 1px solid #059669; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    if self.is_dark else
+                    "background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                )
+            else:
+                self.lbl_openai_badge.setText("⚪ Optional: Add Paid OpenAI Key (sk-...) or pick a FREE Tier preset above")
+                self.lbl_openai_badge.setStyleSheet(
+                    f"background-color: {t['bg_card_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    if self.is_dark else
+                    "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                )
+
+        if hasattr(self, "lbl_claude_badge") and hasattr(self, "claude_key_input"):
+            c_keys = parse_claude_keys(self.claude_key_input.text().strip())
+            c_cnt = len(c_keys)
+            if c_cnt > 0:
+                self.lbl_claude_badge.setText(f"✓ Anthropic Claude Ready — {c_cnt} key(s) active (Paid / Credits)")
+                self.lbl_claude_badge.setStyleSheet(
+                    "background-color: rgba(69, 26, 3, 0.55); color: #fbbf24; border: 1px solid #d97706; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    if self.is_dark else
+                    "background-color: #fffbeb; color: #b45309; border: 1px solid #fcd34d; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                )
+            else:
+                self.lbl_claude_badge.setText("⚪ Optional: Add Paid Claude Key (sk-ant-...) or pick OpenRouter above")
+                self.lbl_claude_badge.setStyleSheet(
+                    f"background-color: {t['bg_card_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    if self.is_dark else
+                    "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                )
+
+    def _on_openai_preset_changed(self, preset_name: str):
+        info = OPENAI_PROVIDER_PRESETS.get(preset_name)
+        if not info:
+            return
+        self._openai_key_url = info.get("key_url", "https://platform.openai.com/api-keys")
+        if info.get("provider") != "claude" and hasattr(self, "openai_base_url_input"):
+            self.openai_base_url_input.setText(info["base_url"])
+        if info.get("provider") != "claude" and hasattr(self, "openai_key_input"):
+            self.openai_key_input.setPlaceholderText(info.get("key_hint", "Paste API Key..."))
+        elif info.get("provider") == "claude" and hasattr(self, "claude_key_input"):
+            self.claude_key_input.setPlaceholderText(info.get("key_hint", "Paste Claude API Key (sk-ant-...)"))
+        def_m = info.get("default_model", "gpt-4.1-mini")
+        if hasattr(self, "model_combo") and def_m:
+            idx = self.model_combo.findText(def_m)
+            if idx < 0:
+                self.model_combo.addItem(def_m)
+                idx = self.model_combo.findText(def_m)
+            if idx >= 0:
+                self.model_combo.setCurrentIndex(idx)
+        self._update_badge_style()
+
     def _toggle_key_visibility(self, checked: bool):
         if checked:
             self.key_input.setEchoMode(QLineEdit.EchoMode.Normal)
         else:
             self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
 
-    def _test_connection(self):
-        from app.gemini_client import ConnectionTestWorker
-        key = self.key_input.text().strip()
-        if not key:
-            QMessageBox.warning(self, "Missing Key", "Please enter an API key before testing.")
+    def _toggle_openai_key_visibility(self, checked: bool):
+        if checked:
+            self.openai_key_input.setEchoMode(QLineEdit.EchoMode.Normal)
+        else:
+            self.openai_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+
+    def _toggle_claude_key_visibility(self, checked: bool):
+        if checked:
+            self.claude_key_input.setEchoMode(QLineEdit.EchoMode.Normal)
+        else:
+            self.claude_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+
+    def _detect_models_and_tier(self):
+        model = self.model_combo.currentText()
+        cl_key = self.claude_key_input.text().strip() if hasattr(self, "claude_key_input") else ""
+        oai_key = self.openai_key_input.text().strip() if hasattr(self, "openai_key_input") else ""
+        gem_key = self.key_input.text().strip() if hasattr(self, "key_input") else ""
+        oai_base = self.openai_base_url_input.text().strip() if hasattr(self, "openai_base_url_input") else DEFAULT_OPENAI_BASE_URL
+
+        if (is_claude_model(model) and cl_key) or (cl_key and not oai_key and not gem_key):
+            use_key, use_base, prov = cl_key, DEFAULT_CLAUDE_BASE_URL, "claude"
+        elif (is_openai_model(model) and (oai_key or is_local_openai_base(oai_base))) or ((oai_key or is_local_openai_base(oai_base)) and not gem_key):
+            use_key, use_base, prov = (oai_key or "ollama"), oai_base, "openai"
+        elif gem_key:
+            use_key, use_base, prov = gem_key, "", "gemini"
+        elif cl_key:
+            use_key, use_base, prov = cl_key, DEFAULT_CLAUDE_BASE_URL, "claude"
+        elif oai_key or is_local_openai_base(oai_base):
+            use_key, use_base, prov = (oai_key or "ollama"), oai_base, "openai"
+        else:
+            QMessageBox.warning(self, "Missing API Key", "Enter a Gemini, OpenAI/OpenRouter/GitHub/Groq, or Claude key (or select Local Ollama FREE) first.")
             return
 
-        self.btn_test.setText("⏳ Testing...")
-        self.btn_test.setEnabled(False)
-        self.lbl_test_status.setText("⏳ Connecting to Google Gemini API (timeout 10s)...")
-        self.lbl_test_status.setStyleSheet("color: #0284c7; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #38bdf8; font-weight: 600; font-size: 10.5px; background: transparent;")
+        if hasattr(self, "btn_detect_models"):
+            self.btn_detect_models.setEnabled(False)
+            self.btn_detect_models.setText("⏳ Probing...")
+        self.lbl_test_status.setText("🔍 Auto-detecting Free/Paid tier & live permitted models...")
+        self.detect_worker = ModelDetectWorker(key=use_key, base_url=use_base, provider=prov, preferred_model=model, parent=self)
+        self.detect_worker.finished_detect.connect(self._on_detect_models_finished)
+        self.detect_worker.start()
 
+    def _on_detect_models_finished(self, info: dict):
+        if hasattr(self, "btn_detect_models"):
+            self.btn_detect_models.setEnabled(True)
+            self.btn_detect_models.setText("🔍 Detect Models")
+
+        live_models = list(info.get("models") or [])
+        for m in reversed(live_models):
+            if m and self.model_combo.findText(m) < 0:
+                self.model_combo.insertItem(0, m)
+
+        work_m = str(info.get("working_model") or "").strip()
+        if work_m:
+            if self.model_combo.findText(work_m) < 0:
+                self.model_combo.insertItem(0, work_m)
+            self.model_combo.setCurrentText(work_m)
+
+        tier = str(info.get("tier") or "")
+        n_vis = len(live_models)
+        if info.get("ok"):
+            self.lbl_test_status.setText(f"✅ {tier} • {n_vis} model(s) • Active: {work_m}")
+            self.lbl_test_status.setStyleSheet("color: #059669; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 700; font-size: 10.5px; background: transparent;")
+        elif info.get("auth_valid"):
+            self.lbl_test_status.setText(f"🟡 {tier} • {n_vis} model(s) visible")
+            self.lbl_test_status.setStyleSheet("color: #d97706; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #fbbf24; font-weight: 700; font-size: 10.5px; background: transparent;")
+        else:
+            self.lbl_test_status.setText(f"❌ {tier}: {str(info.get('note') or '')[:90]}")
+            self.lbl_test_status.setStyleSheet("color: #dc2626; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #f87171; font-weight: 700; font-size: 10.5px; background: transparent;")
+
+    def _test_connection(self, provider: str = "auto"):
+        from app.gemini_client import ConnectionTestWorker
         model = self.model_combo.currentText()
-        self.test_worker = ConnectionTestWorker(key=key, model=model, parent=self)
+        use_claude = (provider == "claude") or (provider == "auto" and is_claude_model(model))
+        use_openai = (not use_claude) and ((provider == "openai") or (provider == "auto" and is_openai_model(model)))
+
+        if use_claude:
+            key = self.claude_key_input.text().strip() if hasattr(self, "claude_key_input") else ""
+            if not key:
+                QMessageBox.warning(
+                    self,
+                    "Missing Claude Key",
+                    "Please enter an Anthropic Claude API Key (sk-ant-...) — or pick 'Claude via OpenRouter' in Tier/Mode and use your OpenRouter key.",
+                )
+                return
+            test_model = model if is_claude_model(model) else "claude-sonnet-5-5"
+            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setEnabled(False)
+            if hasattr(self, "btn_test_claude"):
+                self.btn_test_claude.setEnabled(False)
+            if hasattr(self, "btn_test_openai"):
+                self.btn_test_openai.setEnabled(False)
+            self.lbl_test_status.setText(f"⏳ Connecting to Anthropic Claude API ({test_model})...")
+            self.lbl_test_status.setStyleSheet("color: #b45309; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #fbbf24; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.test_worker = ConnectionTestWorker(key=key, model=test_model, parent=self, provider="claude", base_url=DEFAULT_CLAUDE_BASE_URL)
+        elif use_openai:
+            key = self.openai_key_input.text().strip()
+            base_url = self.openai_base_url_input.text().strip() if hasattr(self, "openai_base_url_input") else DEFAULT_OPENAI_BASE_URL
+            if not key and not is_local_openai_base(base_url):
+                QMessageBox.warning(
+                    self,
+                    "Missing OpenAI Key",
+                    "Please enter an OpenAI Paid Key (sk-...) or Free GitHub/OpenRouter/Groq Key — or select 'Local Ollama FREE' in Tier/Mode.",
+                )
+                return
+            is_official = "api.openai.com" in (base_url or DEFAULT_OPENAI_BASE_URL).lower()
+            preset_info = OPENAI_PROVIDER_PRESETS.get(self.openai_preset_combo.currentText()) if hasattr(self, "openai_preset_combo") else None
+            if is_openai_model(model) or not is_official:
+                test_model = model
+            elif preset_info and preset_info.get("default_model"):
+                test_model = preset_info["default_model"]
+            else:
+                test_model = "gpt-4.1-mini"
+            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setEnabled(False)
+            if hasattr(self, "btn_test_openai"):
+                self.btn_test_openai.setEnabled(False)
+            if hasattr(self, "btn_test_claude"):
+                self.btn_test_claude.setEnabled(False)
+            self.lbl_test_status.setText(f"⏳ Connecting to OpenAI / Compat API ({test_model})...")
+            self.lbl_test_status.setStyleSheet("color: #0284c7; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.test_worker = ConnectionTestWorker(key=key or "ollama", model=test_model, parent=self, provider="openai", base_url=base_url)
+        else:
+            key = self.key_input.text().strip()
+            base_url = self.openai_base_url_input.text().strip() if hasattr(self, "openai_base_url_input") else DEFAULT_OPENAI_BASE_URL
+            if not key:
+                # Fallback cleanly if user only entered a Claude or OpenAI key or selected Local Ollama and clicked Test!
+                if hasattr(self, "claude_key_input") and self.claude_key_input.text().strip():
+                    self._test_connection(provider="claude")
+                    return
+                if (hasattr(self, "openai_key_input") and self.openai_key_input.text().strip()) or is_local_openai_base(base_url):
+                    self._test_connection(provider="openai")
+                    return
+                QMessageBox.warning(self, "Missing Key", "Please enter a Gemini, OpenAI, or Claude API key before testing.")
+                return
+            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setEnabled(False)
+            if hasattr(self, "btn_test_openai"):
+                self.btn_test_openai.setEnabled(False)
+            if hasattr(self, "btn_test_claude"):
+                self.btn_test_claude.setEnabled(False)
+            self.lbl_test_status.setText("⏳ Connecting to Google Gemini API (timeout 10s)...")
+            self.lbl_test_status.setStyleSheet("color: #0284c7; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #38bdf8; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.test_worker = ConnectionTestWorker(key=key, model=model, parent=self, provider="gemini")
+
         self.test_worker.status_update.connect(self._on_test_status_update)
         self.test_worker.finished_success.connect(self._on_test_success)
         self.test_worker.finished_error.connect(self._on_test_error)
@@ -1142,6 +1755,10 @@ class SettingsDialog(QDialog):
     def _on_test_success(self, resp_text: str, active_model: str, latency: float, pool_count: int):
         self.btn_test.setText("✓ Connected")
         self.btn_test.setEnabled(True)
+        if hasattr(self, "btn_test_openai"):
+            self.btn_test_openai.setEnabled(True)
+        if hasattr(self, "btn_test_claude"):
+            self.btn_test_claude.setEnabled(True)
         self.btn_test.setStyleSheet("""
             QPushButton {
                 background: #064e3b;
@@ -1173,19 +1790,30 @@ class SettingsDialog(QDialog):
         self.lbl_test_status.setText(f"✅ Connected! Latency: {latency}s • {active_model}")
         self.lbl_test_status.setStyleSheet("color: #059669; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 700; font-size: 10.5px; background: transparent;")
 
+        t_prov = getattr(self.test_worker, "provider", "") if hasattr(self, "test_worker") else ""
+        if is_claude_model(active_model) or t_prov == "claude":
+            resp_lbl = "Claude API Response"
+        elif is_openai_model(active_model) or t_prov == "openai":
+            resp_lbl = "OpenAI / API Response"
+        else:
+            resp_lbl = "Gemini Response"
         QMessageBox.information(
             self,
             "Connection Verified",
             f"Connection Verified Successfully! 🚀\n\n"
             f"• Active Engine: {active_model}\n"
             f"• Response Time: {latency} seconds{pool_info}\n"
-            f"• Gemini Response: \"{resp_text}\"{model_switched_note}\n\n"
+            f"• {resp_lbl}: \"{resp_text}\"{model_switched_note}\n\n"
             f"All systems are ready for high-speed AI songwriting!"
         )
 
     def _on_test_error(self, err_msg: str, category: str):
-        self.btn_test.setText("⚡ Test Connection")
+        self.btn_test.setText("⚡ Test Active Model")
         self.btn_test.setEnabled(True)
+        if hasattr(self, "btn_test_openai"):
+            self.btn_test_openai.setEnabled(True)
+        if hasattr(self, "btn_test_claude"):
+            self.btn_test_claude.setEnabled(True)
         self.apply_theme(self.is_dark)
         self.lbl_test_status.setText("❌ Connection Failed (Click to recheck)")
         self.lbl_test_status.setStyleSheet("color: #dc2626; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #f87171; font-weight: 700; font-size: 10.5px; background: transparent;")
@@ -1195,6 +1823,9 @@ class SettingsDialog(QDialog):
         if hasattr(self, "test_worker") and self.test_worker and self.test_worker.isRunning():
             self.test_worker.terminate()
             self.test_worker.wait(500)
+        if hasattr(self, "detect_worker") and self.detect_worker and self.detect_worker.isRunning():
+            self.detect_worker.terminate()
+            self.detect_worker.wait(500)
         if hasattr(self, "update_worker") and self.update_worker and self.update_worker.isRunning():
             self.update_worker.quit()
             self.update_worker.wait(500)
@@ -1273,6 +1904,13 @@ class SettingsDialog(QDialog):
         model = self.model_combo.currentText()
         chosen_theme = getattr(self, "selected_theme", "obsidian")
         config_manager.set_api_keys(key)
+        if hasattr(self, "openai_key_input"):
+            config_manager.set_openai_api_keys(self.openai_key_input.text().strip())
+        if hasattr(self, "openai_base_url_input"):
+            b_url = self.openai_base_url_input.text().strip().rstrip("/") or DEFAULT_OPENAI_BASE_URL
+            config_manager.set("openai_base_url", b_url)
+        if hasattr(self, "claude_key_input"):
+            config_manager.set_claude_api_keys(self.claude_key_input.text().strip())
         config_manager.set("gemini_model", model)
         config_manager.set("theme", chosen_theme)
         config_manager.set("studio_theme", chosen_theme)

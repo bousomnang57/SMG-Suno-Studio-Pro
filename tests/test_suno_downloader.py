@@ -57,7 +57,10 @@ def test_url_parser():
     bulk_text = "\n".join([f"https://suno.com/song/00000000-0000-0000-0000-{i:012d}" for i in range(35)])
     unlimited_uids = SunoLinkParser.extract_all_uuids(bulk_text, max_limit=None)
     assert len(unlimited_uids) == 35
-    print("  ✓ Unlimited UUID extraction verified (35/35 extracted with zero monthly or batch caps)")
+    expanded = SunoLinkParser.expand_links_from_text(bulk_text + f"\nhttps://suno.com/song/{test_uuid}\n{test_uuid}")
+    assert len(expanded) == 36
+    assert SunoLinkParser.extract_creator_handle("https://suno.com/@smg_studio") == "smg_studio"
+    print("  ✓ Unlimited UUID extraction, deduplication, and @handle parser verified (35/35 + dedup)")
 
     # Test filename sanitizer with Khmer and special chars
     clean_khmer = SunoDownloadWorker.sanitize_filename("រាត្រីស្ងប់ស្ងាត់ / Night: In The Rain *?")
@@ -113,6 +116,13 @@ def test_audio_converter_and_zip():
         )
         assert zip_path == str(dest_zip)
         assert dest_zip.exists()
+        sidecars = SunoDownloadWorker._write_metadata_and_lrc_sidecars(
+            tmp_path,
+            "Golden_Sunset",
+            {"title": "Golden Sunset", "artist": "@testuser", "style": "acoustic", "duration": 90, "lyrics": "[Verse]\nLine one\nLine two"},
+            "35fb9f7a-24ce-47e1-888e-730c45582f34",
+        )
+        assert Path(sidecars["metadata_json"]).exists() and Path(sidecars["lrc"]).exists()
         with zipfile.ZipFile(dest_zip, "r") as zf:
             namelist = zf.namelist()
             assert any(n.endswith(".mp3") for n in namelist)
@@ -138,8 +148,12 @@ def test_worker_contract():
     bulk_worker = SunoBulkDownloadWorker(
         urls=["https://suno.com/song/35fb9f7a-24ce-47e1-888e-730c45582f34"],
         media_format="wav",
+        wav_sample_rate=48000,
+        max_workers=3,
     )
     assert bulk_worker.media_format == "wav"
+    assert bulk_worker.wav_sample_rate == 48000
+    assert bulk_worker.max_workers == 3
     assert bulk_worker._is_cancelled is False
     bulk_worker.cancel()
     assert bulk_worker._is_cancelled is True
@@ -162,6 +176,8 @@ def test_dialog_and_themes():
         assert dlg.btn_dl_lyrics is not None
         assert dlg.btn_dl_pack is not None
         assert dlg.combo_bulk_fmt.count() >= 5
+        assert dlg._current_wav_sr() == 48000
+        assert hasattr(dlg, "chk_auto_master")
         assert hasattr(dlg, "badge_unlimited")
         assert hasattr(dlg, "btn_clear_bulk")
         dlg.close()
@@ -198,7 +214,9 @@ def test_main_window_integration():
     print("  ✓ Suno Browser Studio has '📥 Download by Link' and quick link bar")
 
     win.close()
-    print("\n🎉 ALL SUNO DOWNLOADER TESTS PASSED SUCCESSFULLY!")
+    app.processEvents()
+    print("\n🎉 ALL SUNO DOWNLOADER TESTS PASSED SUCCESSFULLY!", flush=True)
+    os._exit(0)
 
 
 if __name__ == "__main__":

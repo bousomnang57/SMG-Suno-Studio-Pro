@@ -7,11 +7,9 @@ Features glowing rhyme link badges, syllable count status, and rhyme suggestions
 from PyQt6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QComboBox, QTextEdit, QGroupBox, QScrollArea,
-    QFrame, QGridLayout, QMessageBox, QLineEdit
+    QFrame, QMessageBox, QLineEdit
 )
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
-from typing import List, Dict, Optional
 from app.khmer_poetry_meter import (
     KHMER_POETRY_FORMS, KHMER_RHYME_FAMILIES,
     KhmerPoetryMeterAnalyzer, extract_khmer_rhyme_sound

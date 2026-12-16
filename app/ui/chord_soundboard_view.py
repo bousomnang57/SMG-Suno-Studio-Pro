@@ -6,12 +6,11 @@ Diatonic Pad Matrix, Progression Looper, and Song Chord Ribbon.
 
 from PyQt6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QComboBox, QSlider, QFrame, QScrollArea,
-    QGridLayout, QGroupBox, QMessageBox
+    QPushButton, QComboBox, QSlider, QScrollArea, QGridLayout,
+    QGroupBox, QMessageBox
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont, QColor
-from typing import List, Optional
+from typing import List
 from app.chord_soundboard import ChordSoundboardSynthesizer, SEMITONES_SHARP
 from app.chord_engine import CHORD_PROGRESSIONS
 
@@ -281,7 +280,7 @@ class ChordSoundboardDialog(QDialog):
 
             pad_text = f"<b><span style='font-size: 15px; color: {accent_color};'>{info['chord']}</span></b><br>" \
                        f"<span style='font-size: 11px; font-weight: 700; color: #94a3b8;'>{info['roman']}</span><br>" \
-                       f"<span style='font-size: 9px; color: #64748b;'>{info['role']}</span>"
+                       f"<span style='font-size: 11px; color: #64748b;'>{info['role']}</span>"
             pad_btn.setText(f"{info['chord']}\n{info['roman']}\n{info['role']}")
 
             chord_symbol = info["chord"]

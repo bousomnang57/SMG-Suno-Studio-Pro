@@ -8,23 +8,20 @@ Supports Single Track / Hook mode, Bulk Downloader (up to 20 links), and Suno Pl
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QComboBox, QProgressBar, QFrame, QTextEdit, QFileDialog, QApplication,
-    QMessageBox, QTabWidget, QWidget, QSplitter, QTableWidget, QTableWidgetItem,
-    QHeaderView
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QPushButton,
+    QComboBox, QCheckBox, QProgressBar, QFrame, QTextEdit, QFileDialog, QApplication,
+    QMessageBox, QTabWidget, QWidget, QTableWidget, QTableWidgetItem, QHeaderView
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QTimer, QThread
-from PyQt6.QtGui import QIcon, QDesktopServices, QPixmap
+from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 from app.suno_downloader import (
     SUNO_REQUEST_HEADERS,
-    SunoAudioConverter,
     SunoBulkDownloadWorker,
     SunoDownloadWorker,
     SunoLinkParser,
@@ -66,6 +63,7 @@ class SunoLinkDownloadDialog(QDialog):
 
     load_into_editor_requested = pyqtSignal(str)  # audio_path
     load_into_master_requested = pyqtSignal(str)  # audio_path
+    load_and_auto_master_requested = pyqtSignal(str)  # audio_path -> Mode 6 DK+TC+YT 1-Click Auto-All
     import_lyrics_requested = pyqtSignal(str, str)  # title, lyrics
     send_to_visual_requested = pyqtSignal(dict)  # formula/tags
     send_to_distro_requested = pyqtSignal(dict)  # title, artist, audio_path, cover_path, lyrics, style
@@ -89,8 +87,8 @@ class SunoLinkDownloadDialog(QDialog):
         self.preview_player.errorOccurred.connect(self._on_preview_error)
 
         self.setWindowTitle("📥 Suno Music Downloader — MP3, WAV, Original Audio, Video & Art")
-        self.resize(720, 640)
-        self.setMinimumSize(660, 560)
+        self.resize(840, 690)
+        self.setMinimumSize(780, 620)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
         self._init_ui()
@@ -120,18 +118,19 @@ class SunoLinkDownloadDialog(QDialog):
 
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
-        self.lbl_head_title = QLabel("Suno Downloader Studio — MP3, Lossless WAV & MP4")
+        self.lbl_head_title = QLabel("Suno Downloader Studio")
         self.lbl_head_title.setStyleSheet("font-size: 15px; font-weight: 800;")
         title_row.addWidget(self.lbl_head_title)
 
-        self.badge_unlimited = QLabel("♾️ Unlimited Downloads • No Monthly Limit")
+        self.badge_unlimited = QLabel("♾️ Unlimited • 0 Credits")
         self.badge_unlimited.setObjectName("badgeUnlimited")
         self.badge_unlimited.setToolTip("Unlimited song downloads with zero monthly quotas, zero rate limits, and zero Suno generation credit usage.")
         title_row.addWidget(self.badge_unlimited)
         title_row.addStretch(1)
         h_col.addLayout(title_row)
 
-        self.lbl_head_sub = QLabel("Download any public Suno song or Hook without monthly download limits. 100% local conversion • 0 credits consumed.")
+        self.lbl_head_sub = QLabel("Download public Suno songs or Hooks cleanly as MP3, Lossless WAV, Original Audio, Lyrics & Cover Art.")
+        self.lbl_head_sub.setWordWrap(True)
         self.lbl_head_sub.setStyleSheet("font-size: 10.5px; color: #94a3b8;")
         h_col.addWidget(self.lbl_head_sub)
         header_row.addLayout(h_col)
@@ -141,7 +140,7 @@ class SunoLinkDownloadDialog(QDialog):
         dest_pill = QHBoxLayout()
         dest_pill.setSpacing(4)
         self.lbl_dest_display = QLabel("📂 ~/.lyric_ai_writer/suno_downloads/")
-        self.lbl_dest_display.setStyleSheet("font-size: 9.5px; color: #94a3b8; font-family: monospace;")
+        self.lbl_dest_display.setStyleSheet("font-size: 11px; color: #94a3b8; font-family: monospace;")
         dest_pill.addWidget(self.lbl_dest_display)
 
         self.btn_change_dest = QPushButton("📁")
@@ -157,6 +156,7 @@ class SunoLinkDownloadDialog(QDialog):
         # ── 2. Mode Tabs (Single Song / Hook vs Bulk / Playlist) ──
         self.tabs = QTabWidget()
         self.tabs.setObjectName("sunoDlTabs")
+        self.tabs.setUsesScrollButtons(False)
 
         # Tab 1: Single Song / Hook Downloader
         self.tab_single = QWidget()
@@ -166,7 +166,7 @@ class SunoLinkDownloadDialog(QDialog):
         # Tab 2: Bulk / Batch Downloader (Unlimited Tracks / Playlists)
         self.tab_bulk = QWidget()
         self._init_bulk_tab(self.tab_bulk)
-        self.tabs.addTab(self.tab_bulk, "📑 Bulk Downloader (Unlimited Tracks / Playlists)")
+        self.tabs.addTab(self.tab_bulk, "📑 Bulk & Playlist Downloader")
 
         root.addWidget(self.tabs, stretch=1)
 
@@ -175,6 +175,7 @@ class SunoLinkDownloadDialog(QDialog):
         bottom_row.setSpacing(8)
 
         self.lbl_status = QLabel("Paste any Suno song/hook link and select format to download")
+        self.lbl_status.setWordWrap(True)
         self.lbl_status.setStyleSheet("font-size: 10.5px; font-weight: 600; color: #94a3b8;")
         bottom_row.addWidget(self.lbl_status, stretch=1)
 
@@ -233,7 +234,7 @@ class SunoLinkDownloadDialog(QDialog):
 
         # Artwork / Play Audition Box
         self.art_box = QFrame()
-        self.art_box.setFixedSize(88, 88)
+        self.art_box.setFixedSize(96, 96)
         self.art_box.setStyleSheet("background: #0f172a; border-radius: 8px; border: 1px solid #334155;")
         art_layout = QVBoxLayout(self.art_box)
         art_layout.setContentsMargins(0, 0, 0, 0)
@@ -245,9 +246,9 @@ class SunoLinkDownloadDialog(QDialog):
         art_layout.addWidget(self.lbl_art, stretch=1)
 
         self.btn_audition_stream = QPushButton("▶ Audition")
-        self.btn_audition_stream.setFixedHeight(20)
+        self.btn_audition_stream.setFixedHeight(22)
         self.btn_audition_stream.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_audition_stream.setStyleSheet("font-size: 9px; font-weight: 700; background: rgba(0,0,0,0.7); color: #38bdf8; border: none; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;")
+        self.btn_audition_stream.setStyleSheet("font-size: 11px; font-weight: 700; padding: 0 2px; background: rgba(0,0,0,0.7); color: #38bdf8; border: none; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;")
         self.btn_audition_stream.clicked.connect(self._toggle_stream_preview)
         art_layout.addWidget(self.btn_audition_stream)
         card_top.addWidget(self.art_box)
@@ -263,7 +264,7 @@ class SunoLinkDownloadDialog(QDialog):
         title_row.addWidget(self.lbl_title, stretch=1)
 
         self.badge_type = QLabel("🎵 Song")
-        self.badge_type.setStyleSheet("font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: #1e293b; color: #38bdf8;")
+        self.badge_type.setStyleSheet("font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: #1e293b; color: #38bdf8;")
         title_row.addWidget(self.badge_type)
         meta_col.addLayout(title_row)
 
@@ -296,62 +297,114 @@ class SunoLinkDownloadDialog(QDialog):
         cp_layout.setContentsMargins(8, 8, 8, 8)
         cp_layout.setSpacing(6)
 
-        lbl_chips_head = QLabel("⚡ 1-Click Fast Download Options (♾️ Unlimited • No Monthly Limit • 0 Credits):")
+        chips_hdr = QHBoxLayout()
+        chips_hdr.setSpacing(6)
+        lbl_chips_head = QLabel("⚡ 1-Click Fast Public Download (♾️ No Login Needed • 0 Credits):")
         lbl_chips_head.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #38bdf8;")
-        cp_layout.addWidget(lbl_chips_head)
+        chips_hdr.addWidget(lbl_chips_head, stretch=1)
 
-        grid = QHBoxLayout()
+        self.combo_wav_sr = QComboBox()
+        self.combo_wav_sr.setFixedHeight(22)
+        self.combo_wav_sr.addItem("48 kHz 24-bit WAV (YouTube/TuneCore)", 48000)
+        self.combo_wav_sr.addItem("44.1 kHz 24-bit WAV (Universal)", 44100)
+        self.combo_wav_sr.setToolTip("Sample rate used when exporting Studio WAV & Hook WAV")
+        chips_hdr.addWidget(self.combo_wav_sr)
+
+        self.chk_auto_master = QCheckBox("🎛️ Auto-Send → Mode 6")
+        self.chk_auto_master.setChecked(False)
+        self.chk_auto_master.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_auto_master.setStyleSheet("font-size: 10px; font-weight: 700; color: #10b981;")
+        self.chk_auto_master.setToolTip("Automatically load downloaded WAV/MP3 straight into Mode 6 Pro Mastering Studio")
+        chips_hdr.addWidget(self.chk_auto_master)
+
+        self.chk_auto_master_dk_tc_yt = QCheckBox("🛡️ Auto-Master DK+TC+YT")
+        self.chk_auto_master_dk_tc_yt.setChecked(False)
+        self.chk_auto_master_dk_tc_yt.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_auto_master_dk_tc_yt.setStyleSheet("font-size: 10px; font-weight: 700; color: #38bdf8;")
+        self.chk_auto_master_dk_tc_yt.setToolTip(
+            "Automatically run Mode 6 DistroKid + TuneCore + YouTube Safe (-14 LUFS / -1.2 dBTP / 48kHz)\n"
+            "mastering after download finishes (keeps Content ID OFF unless 100% human-recorded)"
+        )
+        self.chk_auto_master_dk_tc_yt.toggled.connect(
+            lambda checked: self.chk_auto_master.setChecked(True) if checked else None
+        )
+        chips_hdr.addWidget(self.chk_auto_master_dk_tc_yt)
+        cp_layout.addLayout(chips_hdr)
+
+        grid = QGridLayout()
         grid.setSpacing(6)
 
         self.btn_dl_mp3 = QPushButton("🎵 MP3 (320k)")
+        self.btn_dl_mp3.setFixedHeight(30)
         self.btn_dl_mp3.setToolTip("Download high-quality master MP3 audio")
         self.btn_dl_mp3.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_mp3.clicked.connect(lambda: self._trigger_download("mp3"))
-        grid.addWidget(self.btn_dl_mp3)
+        grid.addWidget(self.btn_dl_mp3, 0, 0)
 
         self.btn_dl_wav = QPushButton("🎚️ Lossless WAV")
+        self.btn_dl_wav.setFixedHeight(30)
         self.btn_dl_wav.setToolTip("Convert locally to pristine uncompressed PCM Studio WAV (for DAWs)")
         self.btn_dl_wav.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_wav.clicked.connect(lambda: self._trigger_download("wav"))
-        grid.addWidget(self.btn_dl_wav)
+        grid.addWidget(self.btn_dl_wav, 0, 1)
 
         self.btn_dl_orig = QPushButton("🔊 Original Stream")
+        self.btn_dl_orig.setFixedHeight(30)
         self.btn_dl_orig.setToolTip("Download untouched raw stream direct from Suno CDN")
         self.btn_dl_orig.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_orig.clicked.connect(lambda: self._trigger_download("original"))
-        grid.addWidget(self.btn_dl_orig)
+        grid.addWidget(self.btn_dl_orig, 0, 2)
+
+        self.btn_dl_hook_mp3 = QPushButton("✂️ 30s Hook MP3")
+        self.btn_dl_hook_mp3.setFixedHeight(30)
+        self.btn_dl_hook_mp3.setToolTip("Auto-detect Chorus drop & extract 30s TikTok/Promo Hook as 320k MP3 with Cover & Lyrics tags")
+        self.btn_dl_hook_mp3.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_dl_hook_mp3.clicked.connect(lambda: self._trigger_download("hook"))
+        grid.addWidget(self.btn_dl_hook_mp3, 0, 3)
+
+        self.btn_dl_hook_wav = QPushButton("🎼 30s Hook WAV")
+        self.btn_dl_hook_wav.setFixedHeight(30)
+        self.btn_dl_hook_wav.setToolTip("Auto-detect Chorus drop & extract 30s Hook as 24-bit 44.1kHz PCM Studio WAV")
+        self.btn_dl_hook_wav.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_dl_hook_wav.clicked.connect(lambda: self._trigger_download("hook_wav"))
+        grid.addWidget(self.btn_dl_hook_wav, 0, 4)
 
         self.btn_dl_video = QPushButton("🎬 MP4 Video")
+        self.btn_dl_video.setFixedHeight(30)
         self.btn_dl_video.setToolTip("Download Suno visualizer music video")
         self.btn_dl_video.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_video.clicked.connect(lambda: self._trigger_download("mp4"))
-        grid.addWidget(self.btn_dl_video)
+        grid.addWidget(self.btn_dl_video, 1, 0)
 
         self.btn_dl_art = QPushButton("🖼️ Cover Art")
+        self.btn_dl_art.setFixedHeight(30)
         self.btn_dl_art.setToolTip("Download full-resolution HD album cover artwork (.jpg / .png)")
         self.btn_dl_art.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_art.clicked.connect(lambda: self._trigger_download("cover"))
-        grid.addWidget(self.btn_dl_art)
+        grid.addWidget(self.btn_dl_art, 1, 1)
 
         self.btn_dl_lyrics = QPushButton("📝 Lyrics .txt")
+        self.btn_dl_lyrics.setFixedHeight(30)
         self.btn_dl_lyrics.setToolTip("Export full song lyrics with style metadata")
         self.btn_dl_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_lyrics.clicked.connect(lambda: self._trigger_download("lyrics"))
-        grid.addWidget(self.btn_dl_lyrics)
+        grid.addWidget(self.btn_dl_lyrics, 1, 2)
 
-        self.btn_dl_bundle = QPushButton("✨ Save All 3 (Audio+Lyric+Art)")
+        self.btn_dl_bundle = QPushButton("✨ Save All Bundle")
+        self.btn_dl_bundle.setFixedHeight(30)
         self.btn_dl_bundle.setObjectName("primaryGenerateButton")
-        self.btn_dl_bundle.setToolTip("Download Studio WAV Audio + HD Cover Art + Clean Lyrics .txt directly into a song folder")
+        self.btn_dl_bundle.setToolTip("Download 24-bit WAV + 320k MP3 + Original + 30s Hook + HD Cover Art + Lyrics .txt directly into a song folder")
         self.btn_dl_bundle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_bundle.clicked.connect(lambda: self._trigger_download("bundle"))
-        grid.addWidget(self.btn_dl_bundle)
+        grid.addWidget(self.btn_dl_bundle, 1, 3)
 
         self.btn_dl_pack = QPushButton("📦 Full Pack (ZIP)")
+        self.btn_dl_pack.setFixedHeight(30)
         self.btn_dl_pack.setObjectName("accentButton")
-        self.btn_dl_pack.setToolTip("Download complete production bundle (.zip): MP3 + WAV + Cover Art + Lyrics")
+        self.btn_dl_pack.setToolTip("Download complete production bundle (.zip): Original + MP3 + WAV + 30s Hook + Cover Art + Lyrics")
         self.btn_dl_pack.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dl_pack.clicked.connect(lambda: self._trigger_download("pack"))
-        grid.addWidget(self.btn_dl_pack)
+        grid.addWidget(self.btn_dl_pack, 1, 4)
 
         cp_layout.addLayout(grid)
         layout.addWidget(chips_frame)
@@ -365,58 +418,61 @@ class SunoLinkDownloadDialog(QDialog):
         self.progress_single.hide()
         layout.addWidget(self.progress_single)
 
-        # Post-Download Integration Card
+        # Post-Download Integration Card (2 clean rows so zero labels clip)
         self.single_post_frame = QFrame()
         self.single_post_frame.setObjectName("dlPostFrame")
-        spf_layout = QHBoxLayout(self.single_post_frame)
-        spf_layout.setContentsMargins(6, 4, 6, 4)
+        spf_layout = QGridLayout(self.single_post_frame)
+        spf_layout.setContentsMargins(8, 6, 8, 6)
         spf_layout.setSpacing(6)
 
         self.btn_audition_editor = QPushButton("🎧 Audition in Lyric Editor")
-        self.btn_audition_editor.setFixedHeight(27)
+        self.btn_audition_editor.setFixedHeight(28)
         self.btn_audition_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_audition_editor.setToolTip("Load directly into Lyric Editor Workbench stem player")
         self.btn_audition_editor.clicked.connect(self._audition_in_editor)
-        spf_layout.addWidget(self.btn_audition_editor)
+        spf_layout.addWidget(self.btn_audition_editor, 0, 0)
 
         self.btn_master_audio = QPushButton("🎛️ Master Audio")
-        self.btn_master_audio.setFixedHeight(27)
+        self.btn_master_audio.setFixedHeight(28)
         self.btn_master_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_master_audio.setToolTip("Open audio in Mode 6 Pro Mastering Studio & Suno Audio Fixer")
         self.btn_master_audio.clicked.connect(self._master_audio)
-        spf_layout.addWidget(self.btn_master_audio)
+        spf_layout.addWidget(self.btn_master_audio, 0, 1)
 
         self.btn_import_lyrics = QPushButton("📝 Import Lyrics to Studio")
-        self.btn_import_lyrics.setFixedHeight(27)
+        self.btn_import_lyrics.setFixedHeight(28)
         self.btn_import_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_import_lyrics.clicked.connect(self._import_lyrics)
-        spf_layout.addWidget(self.btn_import_lyrics)
+        spf_layout.addWidget(self.btn_import_lyrics, 0, 2)
 
         self.btn_send_visual = QPushButton("🎨 Send to Visual Arranger")
-        self.btn_send_visual.setFixedHeight(27)
+        self.btn_send_visual.setFixedHeight(28)
         self.btn_send_visual.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_visual.clicked.connect(self._send_to_visual)
-        spf_layout.addWidget(self.btn_send_visual)
+        spf_layout.addWidget(self.btn_send_visual, 0, 3)
 
         self.btn_send_distro = QPushButton("🚀 Send to Distro Upload")
-        self.btn_send_distro.setFixedHeight(27)
+        self.btn_send_distro.setFixedHeight(28)
         self.btn_send_distro.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_distro.setToolTip("Load downloaded Audio + Cover Art + Lyrics into Mode 7 DistroKid & TuneCore Upload Studio")
         self.btn_send_distro.clicked.connect(self._send_to_distro)
-        spf_layout.addWidget(self.btn_send_distro)
+        spf_layout.addWidget(self.btn_send_distro, 1, 0)
 
-        self.btn_open_suno_browser = QPushButton("🌐 Get Audio in Browser")
-        self.btn_open_suno_browser.setFixedHeight(27)
+        self.btn_open_suno_browser = QPushButton("🌐 Get Audio in Browser (Signed In)")
+        self.btn_open_suno_browser.setFixedHeight(28)
         self.btn_open_suno_browser.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_suno_browser.setStyleSheet(
+            "background: #2563eb; color: #ffffff; font-weight: 800; border-radius: 5px; padding: 3px 10px;"
+        )
         self.btn_open_suno_browser.setToolTip("Open this song in Mode 5 Suno Browser (signed in) to download official MP3/WAV audio")
         self.btn_open_suno_browser.clicked.connect(self._open_in_suno_browser)
-        spf_layout.addWidget(self.btn_open_suno_browser)
+        spf_layout.addWidget(self.btn_open_suno_browser, 1, 1, 1, 2)
 
         self.btn_reveal_single = QPushButton("📁 Show File")
-        self.btn_reveal_single.setFixedHeight(27)
+        self.btn_reveal_single.setFixedHeight(28)
         self.btn_reveal_single.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reveal_single.clicked.connect(self._reveal_last_file)
-        spf_layout.addWidget(self.btn_reveal_single)
+        spf_layout.addWidget(self.btn_reveal_single, 1, 3)
 
         self.single_post_frame.hide()
         layout.addWidget(self.single_post_frame)
@@ -428,7 +484,7 @@ class SunoLinkDownloadDialog(QDialog):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        lbl_bulk_hint = QLabel("Paste unlimited Suno song/hook links (one per line) or a Suno playlist/album URL:")
+        lbl_bulk_hint = QLabel("Paste unlimited public Suno song/hook links, a playlist URL, or a creator profile (suno.com/@handle):")
         lbl_bulk_hint.setStyleSheet("font-size: 11px; font-weight: 600; color: #94a3b8;")
         layout.addWidget(lbl_bulk_hint)
 
@@ -436,9 +492,9 @@ class SunoLinkDownloadDialog(QDialog):
         self.txt_bulk_input.setFixedHeight(95)
         self.txt_bulk_input.setPlaceholderText(
             "https://suno.com/song/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx\n"
-            "https://suno.com/hook/yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy\n"
             "https://suno.com/playlist/zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz\n"
-            "(Paste unlimited links — zero monthly limits, no rate caps)"
+            "https://suno.com/@creatorhandle  (auto-extracts public creator tracks)\n"
+            "(Parallel 3x fast download • 0 monthly caps)"
         )
         self.txt_bulk_input.setStyleSheet("font-size: 10px; font-family: monospace;")
         layout.addWidget(self.txt_bulk_input)
@@ -473,10 +529,12 @@ class SunoLinkDownloadDialog(QDialog):
         self.combo_bulk_fmt.addItem("🎵 MP3 Audio", "mp3")
         self.combo_bulk_fmt.addItem("🎚️ Lossless Studio WAV", "wav")
         self.combo_bulk_fmt.addItem("🔊 Original Stream", "original")
+        self.combo_bulk_fmt.addItem("✂️ 30s Hook MP3", "hook")
+        self.combo_bulk_fmt.addItem("🎼 30s Hook 24-bit WAV", "hook_wav")
         self.combo_bulk_fmt.addItem("🎬 MP4 Video", "mp4")
         self.combo_bulk_fmt.addItem("🖼️ Cover Artwork (.jpg)", "cover")
         self.combo_bulk_fmt.addItem("📝 Lyrics (.txt)", "lyrics")
-        self.combo_bulk_fmt.addItem("✨ Save All 3 (WAV+Lyric+Art)", "bundle")
+        self.combo_bulk_fmt.addItem("✨ Save All (Audio+Hook+Lyric+Art)", "bundle")
         self.combo_bulk_fmt.addItem("📦 Full Bundle (ZIP)", "pack")
         b_ctrl.addWidget(self.combo_bulk_fmt)
 
@@ -587,7 +645,7 @@ class SunoLinkDownloadDialog(QDialog):
         if uuid:
             if meta.get("audio_protected"):
                 self.lbl_status.setText(
-                    f"🔒 '{title}' ({uuid[:8]}...) — Cover Art & Lyrics ready directly; click 'Get Audio in Browser' for official WAV/MP3!"
+                    f"🔒 Gated Suno v6 Stream ({uuid[:8]}...) — Cover & Lyrics ready directly; click '🌐 Get Audio in Browser (Signed In)' to save official WAV/MP3."
                 )
                 self.single_post_frame.show()
                 aud_ok = bool(self.last_assets.get("audio") and Path(self.last_assets["audio"]).exists())
@@ -596,7 +654,11 @@ class SunoLinkDownloadDialog(QDialog):
                 if hasattr(self, "btn_open_suno_browser"):
                     self.btn_open_suno_browser.setVisible(True)
             else:
-                self.lbl_status.setText(f"✓ Verified '{title}' ({uuid[:8]}...) — Ready to download Audio, Cover Art & Lyrics!")
+                self.lbl_status.setText(
+                    f"🟢 Open Public Audio '{title}' ({uuid[:8]}...) — MP3 / WAV / Original / 30s Hook / Lyrics / Cover ready!"
+                )
+                if hasattr(self, "btn_open_suno_browser"):
+                    self.btn_open_suno_browser.setVisible(False)
         else:
             self.lbl_status.setText("✓ Ready to download media link")
 
@@ -646,6 +708,7 @@ class SunoLinkDownloadDialog(QDialog):
             input_url_or_uuid=raw,
             media_format=fmt,
             custom_destination_dir=dest_dir,
+            wav_sample_rate=self._current_wav_sr(),
             parent=self,
         )
         self.download_worker.progress.connect(self._on_single_progress)
@@ -656,6 +719,7 @@ class SunoLinkDownloadDialog(QDialog):
     def _set_chips_enabled(self, enabled: bool):
         for btn in [
             self.btn_dl_mp3, self.btn_dl_wav, self.btn_dl_orig,
+            self.btn_dl_hook_mp3, self.btn_dl_hook_wav,
             self.btn_dl_video, self.btn_dl_art, self.btn_dl_lyrics,
             self.btn_dl_bundle, self.btn_dl_pack
         ]:
@@ -708,6 +772,8 @@ class SunoLinkDownloadDialog(QDialog):
                 if not pix.isNull():
                     self.lbl_art.setText("")
                     self.lbl_art.setPixmap(pix.scaled(86, 66, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+            if is_audio and hasattr(self, "chk_auto_master") and self.chk_auto_master.isChecked():
+                QTimer.singleShot(120, self._master_audio)
         else:
             self.progress_single.hide()
             self.lbl_status.setText(f"⚠️ Error: {err}")
@@ -759,33 +825,11 @@ class SunoLinkDownloadDialog(QDialog):
         if not text:
             return
 
-        urls: List[str] = []
-        seen_u = set()
-        if "/playlist/" in text:
-            self.lbl_status.setText("🔍 Resolving Suno Playlist tracks (Unlimited)...")
+        if "/playlist/" in text or SunoLinkParser.extract_creator_handle(text):
+            self.lbl_status.setText("🔍 Resolving public Suno Playlist / Creator links (Unlimited)...")
             QApplication.processEvents()
-            for pl_line in [ln.strip() for ln in text.splitlines() if "/playlist/" in ln]:
-                for t in SunoLinkParser.fetch_playlist_tracks(pl_line):
-                    uid = str(t.get("uuid") or "").strip().lower()
-                    if uid and uid not in seen_u:
-                        seen_u.add(uid)
-                        urls.append(f"https://suno.com/song/{uid}")
 
-        # Also extract any individual song/hook/short links mixed in
-        for line in text.splitlines():
-            s = line.strip()
-            if not s or "/playlist/" in s:
-                continue
-            if "suno.com/s/" in s or "app.suno.ai/s/" in s:
-                info = SunoLinkParser.parse_input(s)
-                if info.get("uuid") and info["uuid"] not in seen_u:
-                    seen_u.add(info["uuid"])
-                    urls.append(info.get("page_url") or f"https://suno.com/song/{info['uuid']}")
-            else:
-                for u in SunoLinkParser.extract_all_uuids(s, max_limit=None):
-                    if u not in seen_u:
-                        seen_u.add(u)
-                        urls.append(f"https://suno.com/song/{u}")
+        urls = SunoLinkParser.expand_links_from_text(text)
 
         self.tbl_bulk.setRowCount(len(urls))
         for row, u in enumerate(urls):
@@ -794,7 +838,7 @@ class SunoLinkDownloadDialog(QDialog):
             self.tbl_bulk.setItem(row, 2, QTableWidgetItem("Queued"))
             self.tbl_bulk.setItem(row, 3, QTableWidgetItem("0%"))
 
-        self.lbl_status.setText(f"✓ Found {len(urls)} Suno tracks in queue (Unlimited mode). Click 'Download All Queue' to begin.")
+        self.lbl_status.setText(f"✓ Found {len(urls)} public Suno tracks in queue (3x Parallel). Click 'Download All Queue' to begin.")
 
     def _start_bulk_download(self):
         row_count = self.tbl_bulk.rowCount()
@@ -818,6 +862,8 @@ class SunoLinkDownloadDialog(QDialog):
             urls=urls,
             media_format=fmt,
             destination_dir=dest_dir,
+            wav_sample_rate=self._current_wav_sr(),
+            max_workers=3,
             parent=self,
         )
 
@@ -869,7 +915,10 @@ class SunoLinkDownloadDialog(QDialog):
         aud = self.last_assets.get("audio") or self.last_downloaded_path
         if aud and Path(aud).exists() and Path(aud).suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"):
             self.preview_player.stop()
-            self.load_into_master_requested.emit(aud)
+            if getattr(self, "chk_auto_master_dk_tc_yt", None) and self.chk_auto_master_dk_tc_yt.isChecked():
+                self.load_and_auto_master_requested.emit(aud)
+            else:
+                self.load_into_master_requested.emit(aud)
             self.accept()
 
     def _send_to_distro(self):
@@ -931,6 +980,14 @@ class SunoLinkDownloadDialog(QDialog):
             self.lbl_dest_display.setText(f"📂 {folder[:32]}...")
             self.lbl_dest_display.setToolTip(folder)
             self._custom_dir = folder
+
+    def _current_wav_sr(self) -> int:
+        if hasattr(self, "combo_wav_sr"):
+            try:
+                return int(self.combo_wav_sr.currentData() or 44100)
+            except Exception:
+                pass
+        return 44100
 
     def _current_dest_dir(self) -> str:
         return getattr(self, "_custom_dir", str(SunoDownloadWorker.default_download_dir()))
@@ -1000,7 +1057,7 @@ class SunoLinkDownloadDialog(QDialog):
                 border-radius: 9px;
                 padding: 1px 7px;
                 font-weight: 800;
-                font-size: 9.5px;
+                font-size: 11px;
             }}
             QLineEdit, QTextEdit, QComboBox {{
                 background-color: {inp};

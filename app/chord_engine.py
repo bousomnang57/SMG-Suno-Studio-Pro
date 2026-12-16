@@ -10,7 +10,7 @@ import wave
 import tempfile
 import winsound
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 SEMITONES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 SEMITONES_FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]

@@ -11,8 +11,7 @@ rhyme link validation (ជួនក្នុង & ជួនឆ្លងវគ្
 """
 
 import re
-import unicodedata
-from typing import List, Dict, Tuple, Optional
+from typing import List, Dict, Tuple
 
 # Khmer Unicode constants
 KHMER_CONSONANTS = set(chr(cp) for cp in range(0x1780, 0x17A3))

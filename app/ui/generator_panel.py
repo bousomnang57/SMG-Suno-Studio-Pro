@@ -7,8 +7,8 @@ Ultra-compact Studio DAW channel strip with ZERO vertical and ZERO horizontal sc
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QPushButton, QGroupBox, QTextEdit, QSpinBox,
-    QScrollArea, QFrame, QSizePolicy
+    QPushButton, QTextEdit, QSpinBox, QScrollArea,
+    QFrame
 )
 from PyQt6.QtCore import pyqtSignal, Qt
 from app.music_data import (
@@ -58,7 +58,7 @@ class GeneratorPanel(QWidget):
         p_layout.setSpacing(2)
 
         lbl_p = QLabel("⚡ 1-CLICK HIT PRESET")
-        lbl_p.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #a5b4fc; letter-spacing: 0.5px;")
+        lbl_p.setStyleSheet("font-size: 11px; font-weight: 800; color: #a5b4fc; letter-spacing: 0.5px;")
         p_layout.addWidget(lbl_p)
 
         self.preset_combo = _setup_combo(QComboBox())
@@ -76,7 +76,7 @@ class GeneratorPanel(QWidget):
         p_layout.addWidget(self.preset_combo)
 
         self.preset_desc = QLabel("Auto-configures Region, Genre, BPM, Structure & Mood")
-        self.preset_desc.setStyleSheet("color: #64748b; font-size: 8.5px; line-height: 1.1;")
+        self.preset_desc.setStyleSheet("color: #64748b; font-size: 11px; line-height: 1.1;")
         self.preset_desc.setWordWrap(False)
         p_layout.addWidget(self.preset_desc)
         layout.addWidget(self.preset_group)
@@ -88,7 +88,7 @@ class GeneratorPanel(QWidget):
         g_layout.setSpacing(2)
 
         lbl_g = QLabel("🌍 1. STYLE & GENRE")
-        lbl_g.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px;")
+        lbl_g.setStyleSheet("font-size: 11px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px;")
         g_layout.addWidget(lbl_g)
 
         # Region & Genre side-by-side
@@ -123,7 +123,7 @@ class GeneratorPanel(QWidget):
         info_layout.addLayout(badges_row)
 
         self.genre_desc = QLabel("Genre characteristics")
-        self.genre_desc.setStyleSheet("font-size: 8.5px; color: #94a3b8; line-height: 1.15;")
+        self.genre_desc.setStyleSheet("font-size: 11px; color: #94a3b8; line-height: 1.15;")
         self.genre_desc.setWordWrap(False)
         info_layout.addWidget(self.genre_desc)
         g_layout.addWidget(self.info_frame)
@@ -136,7 +136,7 @@ class GeneratorPanel(QWidget):
         l_layout.setSpacing(2)
 
         lbl_l = QLabel("🗣️ 2. CADENCE & LANGUAGE")
-        lbl_l.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #c084fc; letter-spacing: 0.5px;")
+        lbl_l.setStyleSheet("font-size: 11px; font-weight: 800; color: #c084fc; letter-spacing: 0.5px;")
         l_layout.addWidget(lbl_l)
 
         # Language + Target BPM in 1 row
@@ -168,7 +168,7 @@ class GeneratorPanel(QWidget):
         c_layout.setSpacing(2)
 
         lbl_c = QLabel("📖 3. STRUCTURE & MOOD")
-        lbl_c.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #34d399; letter-spacing: 0.5px;")
+        lbl_c.setStyleSheet("font-size: 11px; font-weight: 800; color: #34d399; letter-spacing: 0.5px;")
         c_layout.addWidget(lbl_c)
 
         # Structure & Mood side-by-side
@@ -251,7 +251,7 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #232c48;
                     border-radius: 4px;
                     padding: 1px 4px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                 }
                 QComboBox:focus, QSpinBox:focus {
                     border: 1px solid #6366f1;
@@ -271,11 +271,11 @@ class GeneratorPanel(QWidget):
             self.bpm_spin.setStyleSheet(combo_qss)
 
             self.info_frame.setStyleSheet("background-color: #080a14; border: 1px solid #192036; border-radius: 4px; padding: 2px 4px;")
-            self.bpm_badge.setStyleSheet("background-color: #1e1b4b; color: #a78bfa; border: 1px solid #4338ca; border-radius: 3px; padding: 0 4px; font-size: 8.5px; font-weight: 700;")
-            self.meter_badge.setStyleSheet("background-color: #0c2d48; color: #38bdf8; border: 1px solid #0284c7; border-radius: 3px; padding: 0 4px; font-size: 8.5px; font-weight: 700;")
-            self.genre_desc.setStyleSheet("color: #94a3b8; font-size: 8.5px; line-height: 1.15;")
+            self.bpm_badge.setStyleSheet("background-color: #1e1b4b; color: #a78bfa; border: 1px solid #4338ca; border-radius: 3px; padding: 0 4px; font-size: 11px; font-weight: 700;")
+            self.meter_badge.setStyleSheet("background-color: #0c2d48; color: #38bdf8; border: 1px solid #0284c7; border-radius: 3px; padding: 0 4px; font-size: 11px; font-weight: 700;")
+            self.genre_desc.setStyleSheet("color: #94a3b8; font-size: 11px; line-height: 1.15;")
 
-            self.custom_notes.setStyleSheet("background-color: #090c17; color: #f1f5f9; border: 1px solid #232c48; border-radius: 4px; padding: 2px 4px; font-size: 9.5px;")
+            self.custom_notes.setStyleSheet("background-color: #090c17; color: #f1f5f9; border: 1px solid #232c48; border-radius: 4px; padding: 2px 4px; font-size: 11px;")
 
             self.btn_insert_skeleton.setStyleSheet("""
                 QPushButton {
@@ -284,7 +284,7 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #283354;
                     border-radius: 4px;
                     padding: 1px 4px;
-                    font-size: 9px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
                 QPushButton:hover {
@@ -314,14 +314,14 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #0284c7;
                     border-radius: 4px;
                     font-weight: 700;
-                    font-size: 9px;
+                    font-size: 11px;
                 }
                 QPushButton:hover {
                     background-color: #0284c7;
                     color: #ffffff;
                 }
             """)
-            self.status_label.setStyleSheet("color: #64748b; font-size: 9px; font-style: italic;")
+            self.status_label.setStyleSheet("color: #64748b; font-size: 11px; font-style: italic;")
         else:
             self.setStyleSheet(f"background-color: {t['bg_window']};")
             card_qss = f"QFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 4px; }} QFrame QLabel {{ border: none; background: transparent; }}"
@@ -335,7 +335,7 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #cbd5e1;
                     border-radius: 4px;
                     padding: 1px 4px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                 }
                 QComboBox:focus, QSpinBox:focus {
                     border: 1px solid #3b82f6;
@@ -355,11 +355,11 @@ class GeneratorPanel(QWidget):
             self.bpm_spin.setStyleSheet(combo_qss)
 
             self.info_frame.setStyleSheet("background-color: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 4px;")
-            self.bpm_badge.setStyleSheet("background-color: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; border-radius: 3px; padding: 0 4px; font-size: 8.5px; font-weight: 700;")
-            self.meter_badge.setStyleSheet("background-color: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; border-radius: 3px; padding: 0 4px; font-size: 8.5px; font-weight: 700;")
-            self.genre_desc.setStyleSheet("color: #475569; font-size: 8.5px; line-height: 1.15;")
+            self.bpm_badge.setStyleSheet("background-color: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; border-radius: 3px; padding: 0 4px; font-size: 11px; font-weight: 700;")
+            self.meter_badge.setStyleSheet("background-color: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; border-radius: 3px; padding: 0 4px; font-size: 11px; font-weight: 700;")
+            self.genre_desc.setStyleSheet("color: #475569; font-size: 11px; line-height: 1.15;")
 
-            self.custom_notes.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; font-size: 9.5px;")
+            self.custom_notes.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; font-size: 11px;")
 
             self.btn_insert_skeleton.setStyleSheet("""
                 QPushButton {
@@ -368,7 +368,7 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #cbd5e1;
                     border-radius: 4px;
                     padding: 1px 4px;
-                    font-size: 9px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
                 QPushButton:hover {
@@ -397,14 +397,14 @@ class GeneratorPanel(QWidget):
                     border: 1px solid #7dd3fc;
                     border-radius: 4px;
                     font-weight: 700;
-                    font-size: 9px;
+                    font-size: 11px;
                 }
                 QPushButton:hover {
                     background-color: #0284c7;
                     color: #ffffff;
                 }
             """)
-            self.status_label.setStyleSheet("color: #94a3b8; font-size: 9px; font-style: italic;")
+            self.status_label.setStyleSheet("color: #94a3b8; font-size: 11px; font-style: italic;")
 
     def _on_preset_selected(self, preset_name: str):
         if not preset_name or preset_name.startswith("—"):
@@ -539,9 +539,6 @@ class GeneratorPanel(QWidget):
     def _emit_demo(self):
         self.status_label.setText("Loaded genre demo track")
         self.demo_requested.emit(self.get_generation_parameters())
-
-    def set_status(self, text: str):
-        self.status_label.setText(text)
 
     def set_loading(self, is_loading: bool):
         self.btn_generate.setEnabled(not is_loading)

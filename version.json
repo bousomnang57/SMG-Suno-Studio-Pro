@@ -1,25 +1,25 @@
 {
-  "version": "2.4.0",
+  "version": "3.0.0",
   "name": "SMG Suno Studio Pro",
-  "title_kh": "SMG Suno Studio Pro v2.4.0 — ស្ទូឌីយោ Pro Mastering, Suno Audio Fixer, Live A/B Monitor និង Parametric EQ",
-  "title_en": "SMG Suno Studio Pro v2.4.0 — Pro Mastering Studio, Suno AI Audio Fixer, Live A/B Monitor & FL Parametric EQ",
-  "release_date": "2026-11-22",
+  "title_kh": "SMG Suno Studio Pro v3.0.0 — Smooth Human Voice Studio, Pro Mastering Suite & 3-Website Multi-Account Pro",
+  "title_en": "SMG Suno Studio Pro v3.0.0 — Smooth Human Voice Studio, Pro Mastering Suite & 3-Website Multi-Account Pro",
+  "release_date": "2026-12-04",
   "min_os_version": "Windows 10 / 11 (64-bit)",
-  "download_url": "https://github.com/bousomnang57/SMG-Suno-Studio-Pro/releases/latest/download/SMG_Suno_Studio_Pro_v2.4.0_Setup.exe",
-  "installer_name": "SMG_Suno_Studio_Pro_v2.4.0_Setup.exe",
-  "file_size_mb": 210.5,
+  "download_url": "https://github.com/bousomnang57/SMG-Suno-Studio-Pro/releases/latest/download/SMG_Suno_Studio_Pro_v3.0.0_Setup.exe",
+  "installer_name": "SMG_Suno_Studio_Pro_v3.0.0_Setup.exe",
+  "file_size_mb": 227.8,
   "changelog_kh": [
-    "🎛️ បន្ថែមផ្ទាំងទី ៧ Pro Mastering Studio & Suno Audio Fixer (Ctrl+7) ស្ទូឌីយោ DAW ពេញលេញ គ្មាន Logo ជាមួយ FL-Style 6-Band Parametric EQ, De-AI Filter និង 4x True-Peak Brickwall Limiter",
-    "🎧 ប្រព័ន្ធ Live A/B Monitor ប្តូរភ្លាមៗរវាងសម្លេងដើម [A: Original Suno] និងសម្លេងសម្រួលរួច [B: Mastered Pro] គ្មាន latency ជាមួយ Stereo L/R Peak Meters",
-    "🤖 មុខងារ AI Artifact Scanner រកឃើញសំឡេងរញ៉េរញ៉ៃ (Boxy Mud 200-500Hz, Robotic Harshness 6k-10kHz, Inter-sample Clipping) ព្រមទាំង Auto Title AI បង្កើតចំណងជើងតាម Key/BPM/Vibe",
-    "🌉 ស្ពានភ្ជាប់ 1-Click Studio Ecosystem: ទាញយកពី Suno Downloader ឬ Suno Browser ចូល Mastering Studio ភ្លាមៗ និង Export ចូល Lyric Editor Stem Player",
-    "🛡️ Hardened Installer & Standalone EXE: គាំទ្រ 64-bit NumPy Offline DSP គ្មានការពឹងផ្អែកលើ Scipy/Heavy ML ធានាដំណើរការរលូនគ្មាន Error លើគ្រប់ Windows 10/11 PC"
+    "🎙️ Tab 7 Smooth Human New Voice Studio: Phase-Coherent Velvet Formant Morph, 2D-Smoothed Clean Stem Mask, LA-2A Silk Strip + Dynamic De-Esser & Anti-Double-Vocal Guard",
+    "🎚️ Pro Mastering-House Suite: Dynamic Chorus Lift, Spotify/Apple/TikTok Codec Audition, Album Continuity Plan, 30s Hook Exporter, 4-Axis Reference Clone & HTML QC Certificate",
+    "👤 3-Website Isolated Multi-Account Switcher (Suno / DistroKid / TuneCore): បន្ថែមគណនីថ្មី (＋), កែឈ្មោះ (✎), លុប (🗑) + OAuth Popup Isolation ដោយមិនបាត់ Login ឡើយ",
+    "📥 Official Suno Downloads Auto-Queue & Folder Watcher: នាំចូលបទពី Suno ទៅ Mode 6 Mastering និងរៀបចំ All 7 Tabs ដោយស្វ័យប្រវត្តិ",
+    "🛠️ Zero-Error Portable EXE & Inno Setup Installer v3.0.0: បញ្ចូល SciPy, NumPy, SoundFile, FFmpeg, VC++ DLLs, Chromium WebEngine & Khmer Fonts ពេញលេញសម្រាប់គ្រប់ PC"
   ],
   "changelog_en": [
-    "🎛️ Added 7th Studio Mode: Pro Mastering Studio & Suno Audio Fixer (Ctrl+7) clean logo-free pro DAW with FL-style 6-band Parametric EQ, De-AI notch filters, Mid-Side expander, and 4x True-Peak Brickwall Limiter",
-    "🎧 Zero-latency Live A/B Monitor: Instant one-click toggle between [A: Original Suno] and [B: Mastered Pro] with dual vertical L/R dBFS peak meters and antialiased interactive waveform editor",
-    "🤖 Suno AI Artifact Scanner & Auto Title AI: Auto-detects 200-500Hz boxy mud, 6k-10kHz robotic phase smear, inter-sample clipping, and generates 5 musical key/tempo/vibe song titles",
-    "🌉 1-Click Studio Ecosystem Bridges: Direct handoff from Suno Downloader and Suno Browser into Mastering Studio, and 1-click export to Lyric Editor Stem Player",
-    "🛡️ Hardened Installer & Standalone EXE: Pure 64-bit NumPy vectorized offline DSP without SciPy dependencies, ensuring flawless execution on all Windows 10/11 (x64) PCs"
+    "🎙️ Tab 7 Smooth Human New Voice Studio: Phase-Coherent Velvet Formant Morph, 2D-Smoothed Clean Stem Mask, Built-In LA-2A Silk Chain + Dynamic De-Esser, 4 Silky Presets & Anti-Double-Vocal Guard",
+    "🎚️ Pro Mastering-House Suite: Dynamic Chorus Lift, Spotify/Apple/TikTok Codec Stress Audition, Album Continuity Normalizer, 30s Hook Exporter, 4-Axis Reference Clone & HTML QC Certificate",
+    "👤 3-Website Isolated Multi-Account Switcher (Suno / DistroKid / TuneCore): Add (＋), Rename (✎), Delete (🗑) + Isolated OAuth Popups + Guaranteed Cookie Persistence Across Restarts",
+    "📥 Official Suno Downloads Auto-Queue & Live Folder Watcher straight into Mode 6 Mastering with Instant 7-Tab Detection",
+    "🛠️ Zero-Error Portable EXE & Inno Setup v3.0.0: Full SciPy/OpenBLAS, NumPy, SoundFile, FFmpeg, VC++ Runtime, QtWebEngine Resources & Clean Upgrade InstallDelete for ANY Windows 10/11 PC"
   ]
 }

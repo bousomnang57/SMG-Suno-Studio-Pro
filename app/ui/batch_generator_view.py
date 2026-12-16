@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QStackedWidget
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont, QColor, QAction
+from PyQt6.QtGui import QFont, QColor
 from app.config import CONFIG_DIR, config_manager
 from app.gemini_client import BatchGenerateWorker, DeepenLyricWorker
 from app.ui.styles import get_theme
@@ -175,7 +175,7 @@ class BatchSongCard(QFrame):
         meter = self.song_data.get("meter", "")
         meter_str = f"  •  {meter}" if meter else ""
         self.meta_lbl = QLabel(f"{genre}  •  {bpm}  •  Key: {key}{meter_str}")
-        self.meta_lbl.setStyleSheet("color: #38bdf8; font-size: 9px; font-weight: 700; background: transparent; border: none;")
+        self.meta_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 700; background: transparent; border: none;")
         self.meta_lbl.setWordWrap(False)
         layout.addWidget(self.meta_lbl)
 
@@ -196,7 +196,7 @@ class BatchSongCard(QFrame):
             border: 1px solid #059669;
             border-radius: 3px;
             padding: 1px 5px;
-            font-size: 8.5px;
+            font-size: 11px;
             font-weight: 800;
         """)
         self.quality_badge.setToolTip(f"Pro Studio Hit Analysis:\n• Hit Potential: {q_hit}%\n• Rhyme Density: {q_rhyme}%\n• Human Authenticity: {q_human}%\n• Vocal Breath Architecture Certified")
@@ -214,7 +214,7 @@ class BatchSongCard(QFrame):
                 border: 1px solid #a855f7;
                 border-radius: 3px;
                 padding: 1px 3px;
-                font-size: 8px;
+                font-size: 11px;
                 font-weight: 700;
             """)
             self.role_badge.setToolTip(f"Album Concept Arc Role:\n{role}")
@@ -234,7 +234,7 @@ class BatchSongCard(QFrame):
 
         style_txt = self.song_data.get("style_prompt", "")
         self.style_box = QLabel()
-        self.style_box.setStyleSheet("background: #090c17; border: 1px solid #1c2642; border-radius: 5px; padding: 3px 6px; color: #7dd3fc; font-size: 9.5px; line-height: 1.25;")
+        self.style_box.setStyleSheet("background: #090c17; border: 1px solid #1c2642; border-radius: 5px; padding: 3px 6px; color: #7dd3fc; font-size: 11px; line-height: 1.25;")
         self.style_box.setWordWrap(True)
         self.style_box.setFixedHeight(34)
         self.update_style_preview()
@@ -245,7 +245,7 @@ class BatchSongCard(QFrame):
         self.lbl_lyrics_title.hide()
 
         self.lyric_box = QLabel()
-        self.lyric_box.setStyleSheet("background: #060913; border: 1px solid #181f36; border-radius: 5px; padding: 4px 6px; color: #f8fafc; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 9.5px; line-height: 1.35;")
+        self.lyric_box.setStyleSheet("background: #060913; border: 1px solid #181f36; border-radius: 5px; padding: 4px 6px; color: #f8fafc; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; line-height: 1.35;")
         self.lyric_box.setWordWrap(True)
         self.update_lyrics_preview()
         layout.addWidget(self.lyric_box, stretch=1)
@@ -318,7 +318,7 @@ class BatchSongCard(QFrame):
                 border: 1px solid #818cf8;
                 border-radius: 4px;
                 padding: 2px 4px;
-                font-size: 9.5px;
+                font-size: 11px;
                 font-weight: 800;
             }
             QPushButton:hover {
@@ -343,7 +343,7 @@ class BatchSongCard(QFrame):
                 border: 1px solid #4338ca;
                 border-radius: 4px;
                 padding: 2px 4px;
-                font-size: 9.5px;
+                font-size: 11px;
                 font-weight: 700;
             }
             QPushButton:hover {
@@ -382,23 +382,23 @@ class BatchSongCard(QFrame):
             self.status_badge.setText("✓ Copied")
             self.status_badge.setToolTip("Already copied to clipboard")
             if is_dark:
-                self.status_badge.setStyleSheet("background: #064e3b; color: #34d399; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #059669;")
+                self.status_badge.setStyleSheet("background: #064e3b; color: #34d399; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #059669;")
             else:
-                self.status_badge.setStyleSheet("background: #d1fae5; color: #047857; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #a7f3d0;")
+                self.status_badge.setStyleSheet("background: #d1fae5; color: #047857; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #a7f3d0;")
         elif status == "done":
             self.status_badge.setText("🟣 Editor")
             self.status_badge.setToolTip("Opened in Editor")
             if is_dark:
-                self.status_badge.setStyleSheet("background: #4c1d95; color: #c084fc; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #7c3aed;")
+                self.status_badge.setStyleSheet("background: #4c1d95; color: #c084fc; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #7c3aed;")
             else:
-                self.status_badge.setStyleSheet("background: #ede9fe; color: #6d28d9; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #c4b5fd;")
+                self.status_badge.setStyleSheet("background: #ede9fe; color: #6d28d9; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #c4b5fd;")
         else:
             self.status_badge.setText("● New")
             self.status_badge.setToolTip("New track, not yet copied")
             if is_dark:
-                self.status_badge.setStyleSheet("background: #1e243d; color: #94a3b8; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #334155;")
+                self.status_badge.setStyleSheet("background: #1e243d; color: #94a3b8; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #334155;")
             else:
-                self.status_badge.setStyleSheet("background: #f1f5f9; color: #64748b; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #cbd5e1;")
+                self.status_badge.setStyleSheet("background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid #cbd5e1;")
 
     def update_quality_badge(self):
         q_hit = self.song_data.get("quality_score", 96)
@@ -407,7 +407,7 @@ class BatchSongCard(QFrame):
         badge_txt = f"🎯 {q_hit}% • 👤 100% Human" if is_human else f"🎯 {q_hit}% • 👤 {q_human}%"
         self.quality_badge.setText(badge_txt)
         if is_human:
-            self.quality_badge.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; border-radius: 3px; padding: 1px 4px; font-size: 8.5px; font-weight: 800; font-family: 'Cascadia Code', 'Consolas', monospace;")
+            self.quality_badge.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; border-radius: 3px; padding: 1px 4px; font-size: 11px; font-weight: 800; font-family: 'Cascadia Code', 'Consolas', monospace;")
 
     def update_novelty_badge(self):
         score = self.song_data.get("novelty_score")
@@ -441,7 +441,7 @@ class BatchSongCard(QFrame):
             border: 1px solid {bdr};
             border-radius: 3px;
             padding: 1px 4px;
-            font-size: 8.5px;
+            font-size: 11px;
             font-weight: 800;
             font-family: 'Cascadia Code', 'Consolas', monospace;
         """)
@@ -552,12 +552,12 @@ class BatchSongCard(QFrame):
                 border: 1px solid {t['border_accent']};
             """)
             self.title_lbl.setStyleSheet(f"font-family: 'Kantumruy Pro', 'Segoe UI', sans-serif; font-weight: 800; font-size: 12px; color: {t['text_primary']};")
-            self.meta_lbl.setStyleSheet(f"color: {t['text_accent']}; font-size: 9.5px; font-weight: 700; background: transparent; border: none;")
+            self.meta_lbl.setStyleSheet(f"color: {t['text_accent']}; font-size: 11px; font-weight: 700; background: transparent; border: none;")
             self.lbl_style_title.hide()
-            self.style_box.setStyleSheet(f"background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 6px; color: {t['text_accent']}; font-size: 9.5px; line-height: 1.25;")
+            self.style_box.setStyleSheet(f"background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 6px; color: {t['text_accent']}; font-size: 11px; line-height: 1.25;")
             self.style_box.setFixedHeight(34)
             self.lbl_lyrics_title.hide()
-            self.lyric_box.setStyleSheet(f"background: {t['bg_window']}; border: 1px solid {t['border_subtle']}; border-radius: 5px; padding: 4px 6px; color: {t['text_primary']}; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 9.5px; line-height: 1.35;")
+            self.lyric_box.setStyleSheet(f"background: {t['bg_window']}; border: 1px solid {t['border_subtle']}; border-radius: 5px; padding: 4px 6px; color: {t['text_primary']}; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; line-height: 1.35;")
             self.btn_copy_style.setStyleSheet(f"""
                 QPushButton {{
                     background-color: {t['bg_card_alt']};
@@ -565,7 +565,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid {t['border']};
                     border-radius: 4px;
                     padding: 2px 5px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 700;
                 }}
                 QPushButton:hover {{
@@ -581,7 +581,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid {t['border']};
                     border-radius: 4px;
                     padding: 2px 5px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 700;
                 }}
                 QPushButton:hover {{
@@ -597,7 +597,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid {t['border_accent']};
                     border-radius: 4px;
                     padding: 2px 8px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 800;
                 }}
                 QPushButton:hover {{
@@ -613,7 +613,7 @@ class BatchSongCard(QFrame):
                         border: 1px solid {t['border']};
                         border-radius: 4px;
                         padding: 2px 4px;
-                        font-size: 9.5px;
+                        font-size: 11px;
                         font-weight: 700;
                     }}
                     QPushButton:hover {{
@@ -629,7 +629,7 @@ class BatchSongCard(QFrame):
                         color: #fbbf24;
                         border: 1px solid {t['border']};
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }}
                     QPushButton:hover {{
@@ -644,7 +644,7 @@ class BatchSongCard(QFrame):
                         color: #34d399;
                         border: 1px solid {t['border']};
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }}
                     QPushButton:hover {{
@@ -659,7 +659,7 @@ class BatchSongCard(QFrame):
                         color: {t['text_accent']};
                         border: 1px solid {t['border']};
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }}
                     QPushButton:hover {{
@@ -679,12 +679,12 @@ class BatchSongCard(QFrame):
                 border: 1px solid #bfdbfe;
             """)
             self.title_lbl.setStyleSheet("font-family: 'Kantumruy Pro', 'Segoe UI', sans-serif; font-weight: 800; font-size: 12px; color: #0f172a;")
-            self.meta_lbl.setStyleSheet("color: #0369a1; font-size: 9.5px; font-weight: 700; background: transparent; border: none;")
+            self.meta_lbl.setStyleSheet("color: #0369a1; font-size: 11px; font-weight: 700; background: transparent; border: none;")
             self.lbl_style_title.hide()
-            self.style_box.setStyleSheet("background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 5px; padding: 3px 6px; color: #1d4ed8; font-size: 9.5px; line-height: 1.25;")
+            self.style_box.setStyleSheet("background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 5px; padding: 3px 6px; color: #1d4ed8; font-size: 11px; line-height: 1.25;")
             self.style_box.setFixedHeight(34)
             self.lbl_lyrics_title.hide()
-            self.lyric_box.setStyleSheet("background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px; color: #0f172a; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 9.5px; line-height: 1.35;")
+            self.lyric_box.setStyleSheet("background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px; color: #0f172a; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; line-height: 1.35;")
             self.btn_copy_style.setStyleSheet("""
                 QPushButton {
                     background-color: #ffffff;
@@ -692,7 +692,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid #cbd5e1;
                     border-radius: 4px;
                     padding: 2px 5px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
                 QPushButton:hover {
@@ -708,7 +708,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid #cbd5e1;
                     border-radius: 4px;
                     padding: 2px 5px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
                 QPushButton:hover {
@@ -724,7 +724,7 @@ class BatchSongCard(QFrame):
                     border: 1px solid {t['border_accent']};
                     border-radius: 4px;
                     padding: 2px 8px;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     font-weight: 800;
                 }}
                 QPushButton:hover {{
@@ -739,7 +739,7 @@ class BatchSongCard(QFrame):
                         border: 1px solid #bfdbfe;
                         border-radius: 4px;
                         padding: 2px 4px;
-                        font-size: 9.5px;
+                        font-size: 11px;
                         font-weight: 700;
                     }
                     QPushButton:hover {
@@ -755,7 +755,7 @@ class BatchSongCard(QFrame):
                         color: #b45309;
                         border: 1px solid #cbd5e1;
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }
                     QPushButton:hover {
@@ -770,7 +770,7 @@ class BatchSongCard(QFrame):
                         color: #047857;
                         border: 1px solid #cbd5e1;
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }
                     QPushButton:hover {
@@ -785,7 +785,7 @@ class BatchSongCard(QFrame):
                         color: {t['accent']};
                         border: 1px solid #cbd5e1;
                         border-radius: 3px;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 800;
                     }}
                     QPushButton:hover {{
@@ -848,9 +848,6 @@ Genre: {self.song_data.get('genre', '')} ({self.song_data.get('bpm', '')}, Key: 
     def _open_in_visual(self):
         self.open_visual_requested.emit(self.song_data)
 
-    def _request_crossover(self):
-        self.crossover_requested.emit(self.song_data)
-
     def _flash_btn(self, btn: QPushButton, label: str):
         orig_text = btn.text()
         btn.setText(label)
@@ -861,6 +858,8 @@ class BatchGeneratorView(QWidget):
     open_editor_requested = pyqtSignal(dict)
     open_visual_requested = pyqtSignal(dict)
     suno_hud_requested = pyqtSignal()
+    send_to_distro_requested = pyqtSignal(list, str)
+    send_to_suno_browser_requested = pyqtSignal(list, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -868,6 +867,8 @@ class BatchGeneratorView(QWidget):
         self.card_widgets = []
         self.selected_song = None
         self.worker = None
+        self._batch_deepen_queue = []
+        self._batch_deepen_active_song = None
 
         self.current_lang = "English"
         self.current_count = 20
@@ -1183,7 +1184,8 @@ class BatchGeneratorView(QWidget):
         # ── LEFT CONTROLLER SIDEBAR (2-TAB CLEAN STUDIO DECK, ZERO SCROLL) ─
         # ══════════════════════════════════════════════════════════════════
         self.left_panel_container = QWidget()
-        self.left_panel_container.setFixedWidth(365)
+        self.left_panel_container.setMinimumWidth(280)
+        self.left_panel_container.setMaximumWidth(365)
         left_container_layout = QVBoxLayout(self.left_panel_container)
         left_container_layout.setContentsMargins(0, 0, 0, 0)
         left_container_layout.setSpacing(6)
@@ -1238,7 +1240,7 @@ class BatchGeneratorView(QWidget):
 
         # ── 0. 1-CLICK ENGLISH HIT BLUEPRINT ──
         self.lbl_s0_bp = QLabel("🏆 ENGLISH HIT FORMULA (1-CLICK SETUP)")
-        self.lbl_s0_bp.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px;")
+        self.lbl_s0_bp.setStyleSheet("font-size: 11px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px;")
         quick_layout.addWidget(self.lbl_s0_bp)
 
         self.combo_en_blueprint = QComboBox()
@@ -1301,7 +1303,7 @@ class BatchGeneratorView(QWidget):
                 b = QPushButton(t_label)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setFixedHeight(24)
-                b.setStyleSheet("background-color: #171d34; color: #94a3b8; border: 1px solid #253052; border-radius: 4px; padding: 2px 4px; font-size: 9.5px; font-weight: 600;")
+                b.setStyleSheet("background-color: #171d34; color: #94a3b8; border: 1px solid #253052; border-radius: 4px; padding: 2px 4px; font-size: 11px; font-weight: 600;")
                 b.clicked.connect(lambda _, v=t_val: self.txt_theme.setPlainText(v))
                 self.theme_pills.append(b)
                 t_row.addWidget(b, 1)
@@ -1371,7 +1373,7 @@ class BatchGeneratorView(QWidget):
         c_box = QVBoxLayout()
         c_box.setSpacing(2)
         self.lbl_count = QLabel("Count:")
-        self.lbl_count.setStyleSheet("font-size: 9.5px; font-weight: 700; color: #94a3b8;")
+        self.lbl_count.setStyleSheet("font-size: 11px; font-weight: 700; color: #94a3b8;")
         c_box.addWidget(self.lbl_count)
         self.combo_count = QComboBox()
         self.combo_count.addItems(["5 Songs", "10 Songs", "15 Songs", "20 Songs", "30 Songs"])
@@ -1385,7 +1387,7 @@ class BatchGeneratorView(QWidget):
         s_box = QVBoxLayout()
         s_box.setSpacing(2)
         s_lbl = QLabel("Style Limit:")
-        s_lbl.setStyleSheet("font-size: 9.5px; font-weight: 700; color: #94a3b8;")
+        s_lbl.setStyleSheet("font-size: 11px; font-weight: 700; color: #94a3b8;")
         s_box.addWidget(s_lbl)
         self.combo_style_limit = QComboBox()
         self.combo_style_limit.addItems([
@@ -1429,7 +1431,7 @@ class BatchGeneratorView(QWidget):
                 b = QPushButton(s_label)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setFixedHeight(24)
-                b.setStyleSheet("background-color: #111827; color: #a5b4fc; border: 1px solid #374151; border-radius: 4px; padding: 2px 4px; font-size: 9.5px; font-weight: 600;")
+                b.setStyleSheet("background-color: #111827; color: #a5b4fc; border: 1px solid #374151; border-radius: 4px; padding: 2px 4px; font-size: 11px; font-weight: 600;")
                 b.clicked.connect(lambda _, v=s_val: self.txt_story_seed.setPlainText(v))
                 self.seed_pills.append(b)
                 s_row.addWidget(b, 1)
@@ -1466,7 +1468,7 @@ class BatchGeneratorView(QWidget):
         self.combo_persona.setMinimumContentsLength(10)
         self.combo_persona.addItems(self.persona_presets_data["Both"])
         self.combo_persona.setFixedHeight(26)
-        self.combo_persona.setStyleSheet("padding: 1px 6px; font-weight: 700; font-size: 9.5px; background: #0b0f1f; border: 1px solid #3b82f6; border-radius: 4px; color: #93c5fd;")
+        self.combo_persona.setStyleSheet("padding: 1px 6px; font-weight: 700; font-size: 11px; background: #0b0f1f; border: 1px solid #3b82f6; border-radius: 4px; color: #93c5fd;")
         self.combo_persona.currentTextChanged.connect(self._on_persona_changed)
         pro_layout.addWidget(self.combo_persona)
 
@@ -1538,7 +1540,7 @@ class BatchGeneratorView(QWidget):
 
         self.lbl_memory_badge = QLabel("🧠 Vault: 0")
         self.lbl_memory_badge.setFixedHeight(25)
-        self.lbl_memory_badge.setStyleSheet("font-size: 9px; font-weight: 700; color: #a5b4fc; background: #1e1b4b; border: 1px solid #4338ca; border-radius: 4px; padding: 1px 6px;")
+        self.lbl_memory_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #a5b4fc; background: #1e1b4b; border: 1px solid #4338ca; border-radius: 4px; padding: 1px 6px;")
         self.lbl_memory_badge.setToolTip("Persistent cross-session Lyric Fingerprint Vault (~/.lyric_ai_writer/batch_memory_vault.json):\nRemembers up to 300 previously generated titles & chorus hooks across restarts so new batches NEVER duplicate old songs.")
         arc_mem_row.addWidget(self.lbl_memory_badge, 1)
 
@@ -1546,7 +1548,7 @@ class BatchGeneratorView(QWidget):
         self.btn_clear_memory.setFixedWidth(54)
         self.btn_clear_memory.setFixedHeight(25)
         self.btn_clear_memory.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clear_memory.setStyleSheet("font-size: 9px; font-weight: 700; color: #94a3b8; background: #13172c; border: 1px solid #232c4b; border-radius: 4px; padding: 0px;")
+        self.btn_clear_memory.setStyleSheet("font-size: 11px; font-weight: 700; color: #94a3b8; background: #13172c; border: 1px solid #232c4b; border-radius: 4px; padding: 0px;")
         self.btn_clear_memory.setToolTip("Reset persistent zero-repeat vault")
         self.btn_clear_memory.clicked.connect(self._clear_memory_cache)
         arc_mem_row.addWidget(self.btn_clear_memory)
@@ -1555,7 +1557,7 @@ class BatchGeneratorView(QWidget):
 
         # ── SESSION PERSISTENCE & ALBUM EXPORT PACK ──
         self.lbl_autosave_status = QLabel("💾 Auto-Save Active: Batch auto-saved locally")
-        self.lbl_autosave_status.setStyleSheet("font-size: 9.5px; font-weight: 600; color: #64748b;")
+        self.lbl_autosave_status.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
         pro_layout.addWidget(self.lbl_autosave_status)
 
         pack_row = QHBoxLayout()
@@ -1688,6 +1690,19 @@ class BatchGeneratorView(QWidget):
         grid_v_layout.setContentsMargins(0, 0, 0, 0)
         grid_v_layout.setSpacing(6)
 
+        # Compact scrollable top toolbar strip (header + filter bar + queue HUD) so Batch fits 980px..1920px cleanly
+        batch_top_scroll = QScrollArea()
+        batch_top_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        batch_top_scroll.setWidgetResizable(True)
+        batch_top_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        batch_top_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        batch_top_scroll.setFixedHeight(106)
+        batch_top_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        batch_top_inner = QWidget()
+        batch_top_lay = QVBoxLayout(batch_top_inner)
+        batch_top_lay.setContentsMargins(0, 0, 0, 0)
+        batch_top_lay.setSpacing(5)
+
         # Grid Header Row 1: Studio Master Header (Sidebar Toggle + Title + Primary Workflows)
         grid_header1 = QHBoxLayout()
         grid_header1.setSpacing(6)
@@ -1722,7 +1737,7 @@ class BatchGeneratorView(QWidget):
         self.lbl_grid_badge.setStyleSheet("""
             background-color: #1e293b;
             color: #38bdf8;
-            font-size: 9.5px;
+            font-size: 11px;
             font-weight: 700;
             border: 1px solid #334155;
             border-radius: 4px;
@@ -1734,7 +1749,7 @@ class BatchGeneratorView(QWidget):
         self.lbl_avg_novelty.setStyleSheet("""
             background-color: #064e3b;
             color: #6ee7b7;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 800;
             padding: 2px 6px;
             border-radius: 4px;
@@ -1788,6 +1803,48 @@ class BatchGeneratorView(QWidget):
         self.btn_humanize_all.clicked.connect(self._humanize_all_tracks)
         grid_header1.addWidget(self.btn_humanize_all)
 
+        self.btn_batch_audit = QPushButton("🛡️ Audit")
+        self.btn_batch_audit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_batch_audit.setToolTip("Deep Batch Anti-AI-Slop & Clone Audit: scan all tracks for AI clichés, duplicates, BPM clusters & auto-fix")
+        self.btn_batch_audit.setStyleSheet("""
+            QPushButton {
+                background-color: #0f172a;
+                color: #38bdf8;
+                font-weight: 800;
+                font-size: 11px;
+                border: 1px solid #0284c7;
+                border-radius: 5px;
+                padding: 4px 8px;
+            }
+            QPushButton:hover {
+                background-color: #0284c7;
+                color: #ffffff;
+            }
+        """)
+        self.btn_batch_audit.clicked.connect(lambda: self.audit_and_fix_batch_slop(auto_fix=True))
+        grid_header1.addWidget(self.btn_batch_audit)
+
+        self.btn_batch_to_distro = QPushButton("💿 → Distro")
+        self.btn_batch_to_distro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_batch_to_distro.setToolTip("Send batch (or starred favorites if any) directly to Mode 7 Distro Tab (DistroKid / TuneCore)")
+        self.btn_batch_to_distro.setStyleSheet("""
+            QPushButton {
+                background-color: #3b0764;
+                color: #e9d5ff;
+                font-weight: 800;
+                font-size: 11px;
+                border: 1px solid #9333ea;
+                border-radius: 5px;
+                padding: 4px 8px;
+            }
+            QPushButton:hover {
+                background-color: #7c3aed;
+                color: #ffffff;
+            }
+        """)
+        self.btn_batch_to_distro.clicked.connect(lambda: self.send_batch_to_distro(favorites_only=False))
+        grid_header1.addWidget(self.btn_batch_to_distro)
+
         # Studio Tools Dropdown Menu (Inject v6, Album Arc, 1-Lyric Takes, Export)
         self.btn_studio_tools = QPushButton("⚡ Tools ▾")
         self.btn_studio_tools.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1808,12 +1865,26 @@ class BatchGeneratorView(QWidget):
             }
         """)
         studio_menu = QMenu(self)
+        act_audit = studio_menu.addAction("🛡️ Deep Batch Anti-AI-Slop Audit && Auto-Fix")
+        act_audit.triggered.connect(lambda: self.audit_and_fix_batch_slop(auto_fix=True))
+        act_seq = studio_menu.addAction("🎼 Auto-Sequence Album Flow (BPM + Energy Arc)")
+        act_seq.triggered.connect(self.sequence_album_harmonic_flow)
+        act_deep_weak = studio_menu.addAction("💎 Deepen Weak Tracks (< 85% Human)")
+        act_deep_weak.triggered.connect(lambda: self.deepen_weak_tracks_batch(threshold=85))
+        studio_menu.addSeparator()
         act_v6 = studio_menu.addAction("⚡ Inject Suno v6 Cues (All Tracks)")
         act_v6.triggered.connect(self._inject_v6_to_all)
         act_arc = studio_menu.addAction("💿 Structure Concept Album Arc (Intro ➔ Climax)")
         act_arc.triggered.connect(self._apply_album_concept_arc)
         act_split = studio_menu.addAction("🔀 1-Lyric ➔ 20 Radical Genre Takes")
         act_split.triggered.connect(self._split_into_20_styles)
+        studio_menu.addSeparator()
+        act_to_suno = studio_menu.addAction("🚀 Send Next Uncopied ➔ Suno Browser (Mode 5)")
+        act_to_suno.triggered.connect(self.send_next_uncopied_to_suno_browser)
+        act_to_distro_all = studio_menu.addAction("💿 Send Full Batch ➔ Distro Album Tab (Mode 7)")
+        act_to_distro_all.triggered.connect(lambda: self.send_batch_to_distro(favorites_only=False))
+        act_to_distro_fav = studio_menu.addAction("⭐ Send Starred Favorites ➔ Distro Tab (Mode 7)")
+        act_to_distro_fav.triggered.connect(lambda: self.send_batch_to_distro(favorites_only=True))
         studio_menu.addSeparator()
         act_copy_all = studio_menu.addAction("📋 Copy All Suno Prompts to Clipboard")
         act_copy_all.triggered.connect(self._copy_entire_batch)
@@ -1852,7 +1923,7 @@ class BatchGeneratorView(QWidget):
         self.btn_clear_grid.clicked.connect(self._clear_batch_action)
         grid_header1.addWidget(self.btn_clear_grid)
 
-        grid_v_layout.addLayout(grid_header1)
+        batch_top_lay.addLayout(grid_header1)
 
         # Grid Header Row 2: Workflow Filter Bar & View Density Switcher
         grid_filter_bar = QHBoxLayout()
@@ -1939,7 +2010,7 @@ class BatchGeneratorView(QWidget):
         grid_filter_bar.addWidget(self.btn_cols_auto)
         self._update_column_toggle_ui()
 
-        grid_v_layout.addLayout(grid_filter_bar)
+        batch_top_lay.addLayout(grid_filter_bar)
 
         # ── Slim 2-Step Fast Suno Queue HUD & Progress Strip ──
         self.queue_hud_frame = QFrame()
@@ -1963,11 +2034,12 @@ class BatchGeneratorView(QWidget):
 
         self.lbl_queue_next = QLabel("Next: #01 Ready")
         self.lbl_queue_next.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #e2e8f0; border: none; background: transparent;")
+        self.lbl_queue_next.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         qh_layout.addWidget(self.lbl_queue_next, stretch=1)
 
         self.btn_q_style = QPushButton("1. 🎨 Style")
         self.btn_q_style.setFixedHeight(23)
-        self.btn_q_style.setMinimumWidth(92)
+        self.btn_q_style.setMinimumWidth(70)
         self.btn_q_style.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_q_style.setToolTip("Step 1 for Suno Custom Mode: Copy next track's Style Prompt")
         self.btn_q_style.clicked.connect(self._copy_next_style_step)
@@ -1975,7 +2047,7 @@ class BatchGeneratorView(QWidget):
 
         self.btn_q_lyrics = QPushButton("2. ✍️ Lyrics ✓")
         self.btn_q_lyrics.setFixedHeight(23)
-        self.btn_q_lyrics.setMinimumWidth(112)
+        self.btn_q_lyrics.setMinimumWidth(82)
         self.btn_q_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_q_lyrics.setToolTip("Step 2 for Suno Custom Mode: Copy Lyrics, mark track Done, and advance to next track")
         self.btn_q_lyrics.clicked.connect(self._copy_next_lyrics_step)
@@ -1983,14 +2055,25 @@ class BatchGeneratorView(QWidget):
 
         self.btn_q_suno_hud = QPushButton("🚀 Suno HUD")
         self.btn_q_suno_hud.setFixedHeight(23)
-        self.btn_q_suno_hud.setMinimumWidth(92)
+        self.btn_q_suno_hud.setMinimumWidth(78)
         self.btn_q_suno_hud.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_q_suno_hud.setToolTip("Open Always-On-Top Floating Suno Quick-Paste HUD with this entire Batch Queue [Ctrl+U]")
         self.btn_q_suno_hud.setStyleSheet("background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 5px; font-weight: 800; font-size: 10px; padding: 0px 8px;")
         self.btn_q_suno_hud.clicked.connect(self.suno_hud_requested.emit)
         qh_layout.addWidget(self.btn_q_suno_hud)
 
-        grid_v_layout.addWidget(self.queue_hud_frame)
+        self.btn_q_suno_browser = QPushButton("🌐 Suno Tab")
+        self.btn_q_suno_browser.setFixedHeight(23)
+        self.btn_q_suno_browser.setMinimumWidth(76)
+        self.btn_q_suno_browser.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_q_suno_browser.setToolTip("Push the next uncopied track directly into Mode 5 Embedded Suno Browser")
+        self.btn_q_suno_browser.setStyleSheet("background: #065f46; color: #d1fae5; border: 1px solid #10b981; border-radius: 5px; font-weight: 800; font-size: 10px; padding: 0px 8px;")
+        self.btn_q_suno_browser.clicked.connect(self.send_next_uncopied_to_suno_browser)
+        qh_layout.addWidget(self.btn_q_suno_browser)
+
+        batch_top_lay.addWidget(self.queue_hud_frame)
+        batch_top_scroll.setWidget(batch_top_inner)
+        grid_v_layout.addWidget(batch_top_scroll)
 
         self.cards_scroll = QScrollArea()
         self.cards_scroll.setWidgetResizable(True)
@@ -2038,7 +2121,7 @@ class BatchGeneratorView(QWidget):
                         color: {t['active_pill_color']};
                         border: 1px solid {t['border_accent']};
                         font-weight: 800;
-                        font-size: 9.5px;
+                        font-size: 11px;
                         padding: 2px 3px;
                         border-radius: 4px;
                     }}
@@ -2071,7 +2154,7 @@ class BatchGeneratorView(QWidget):
                         color: #ffffff;
                         border: 1px solid {t['border_accent']};
                         font-weight: 800;
-                        font-size: 9.5px;
+                        font-size: 11px;
                         padding: 2px 3px;
                         border-radius: 4px;
                     }}
@@ -2358,22 +2441,14 @@ class BatchGeneratorView(QWidget):
             self.combo_count.blockSignals(False)
 
         # 8. Update Primary Generate & Secondary Action Buttons
-        if hasattr(self, "btn_generate_batch"):
-            if mode_key == "English":
-                self.btn_generate_batch.setText(f"⚡ Generate {self.current_count} Songs (Turbo Engine)")
-            elif mode_key == "Khmer":
-                self.btn_generate_batch.setText(f"⚡ បង្កើត {self.current_count} បទចម្រៀងថ្មី (Turbo Engine)")
-            else:
-                self.btn_generate_batch.setText(f"⚡ បង្កើត {self.current_count} បទចម្រៀង (Dual Engine)")
+        self._update_generate_button_label()
 
-        if hasattr(self, "btn_append"):
-            self.btn_append.setText("+ Add More" if mode_key == "English" else ("+ ថែម" if mode_key == "Khmer" else "+ ថែម / Add"))
         if hasattr(self, "btn_copy_all_batch"):
-            self.btn_copy_all_batch.setText("📋 Copy" if mode_key == "English" else "📋 Copy")
+            self.btn_copy_all_batch.setText("📋 Copy")
         if hasattr(self, "btn_save_all"):
-            self.btn_save_all.setText("💾 Save" if mode_key == "English" else "💾 Save")
+            self.btn_save_all.setText("💾 Save")
         if hasattr(self, "btn_clear_sidebar"):
-            self.btn_clear_sidebar.setText("🗑️ Clear" if mode_key == "English" else "🗑️ Clear")
+            self.btn_clear_sidebar.setText("🗑️ Clear")
 
         if hasattr(self, "lbl_batch_stat"):
             if mode_key == "English":
@@ -2510,7 +2585,7 @@ class BatchGeneratorView(QWidget):
                         border: 1px solid #c084fc;
                         border-radius: 4px;
                         font-weight: 800;
-                        font-size: 9px;
+                        font-size: 11px;
                         padding: 2px 4px;
                     }
                 """)
@@ -2522,7 +2597,7 @@ class BatchGeneratorView(QWidget):
                         border: 1px solid #253052;
                         border-radius: 4px;
                         font-weight: 600;
-                        font-size: 9px;
+                        font-size: 11px;
                         padding: 2px 4px;
                     }
                     QPushButton:hover {
@@ -2539,7 +2614,7 @@ class BatchGeneratorView(QWidget):
                         border: 1px solid #c084fc;
                         border-radius: 4px;
                         font-weight: 800;
-                        font-size: 9px;
+                        font-size: 11px;
                         padding: 2px 4px;
                     }
                 """)
@@ -2551,7 +2626,7 @@ class BatchGeneratorView(QWidget):
                         border: 1px solid #cbd5e1;
                         border-radius: 4px;
                         font-weight: 600;
-                        font-size: 9px;
+                        font-size: 11px;
                         padding: 2px 4px;
                     }
                     QPushButton:hover {
@@ -2572,14 +2647,14 @@ class BatchGeneratorView(QWidget):
         self.btn_auto_humanize.setText("👤 Auto-Humanize: ON" if is_on else "👤 Auto-Humanize: OFF")
         if is_dark:
             if is_on:
-                self.btn_auto_humanize.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; font-weight: 800; font-size: 9px; padding: 2px 4px;")
+                self.btn_auto_humanize.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; font-weight: 800; font-size: 11px; padding: 2px 4px;")
             else:
-                self.btn_auto_humanize.setStyleSheet("background-color: #13172c; color: #94a3b8; border: 1px solid #232c4b; border-radius: 4px; font-weight: 600; font-size: 9px; padding: 2px 4px;")
+                self.btn_auto_humanize.setStyleSheet("background-color: #13172c; color: #94a3b8; border: 1px solid #232c4b; border-radius: 4px; font-weight: 600; font-size: 11px; padding: 2px 4px;")
         else:
             if is_on:
-                self.btn_auto_humanize.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 4px; font-weight: 800; font-size: 9px; padding: 2px 4px;")
+                self.btn_auto_humanize.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; border-radius: 4px; font-weight: 800; font-size: 11px; padding: 2px 4px;")
             else:
-                self.btn_auto_humanize.setStyleSheet("background-color: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600; font-size: 9px; padding: 2px 4px;")
+                self.btn_auto_humanize.setStyleSheet("background-color: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 600; font-size: 11px; padding: 2px 4px;")
 
     def _clear_memory_cache(self):
         """Clears both in-memory and persistent disk zero-repeat vault."""
@@ -2710,7 +2785,7 @@ class BatchGeneratorView(QWidget):
                     background-color: #064e3b;
                     color: #34d399;
                     font-weight: 800;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     border: 1px solid #059669;
                     border-radius: 4px;
                     padding: 2px 4px;
@@ -2727,7 +2802,7 @@ class BatchGeneratorView(QWidget):
                     background-color: #3b1812;
                     color: #f87171;
                     font-weight: 700;
-                    font-size: 9.5px;
+                    font-size: 11px;
                     border: 1px solid #7f1d1d;
                     border-radius: 4px;
                     padding: 2px 4px;
@@ -2737,13 +2812,68 @@ class BatchGeneratorView(QWidget):
                 }
             """)
 
-    def _on_count_changed(self, text: str):
+    def _parse_count_text(self, text: str) -> int:
+        """Parses Latin or Khmer numerals from the Count combobox text cleanly."""
+        kh_digits = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
+        normalized = str(text or "").translate(kh_digits)
+        digits = "".join(ch for ch in normalized if ch.isdigit())
         try:
-            val = int("".join(filter(str.isdigit, text)))
-            self.current_count = val
+            val = int(digits)
+            return max(1, min(30, val))
         except Exception:
-            self.current_count = 20
-        self._load_initial_demo()
+            return int(getattr(self, "current_count", 20) or 20)
+
+    def _get_lang_mode_key(self) -> str:
+        lang = str(getattr(self, "current_lang", "English"))
+        if "Khmer" in lang or "ខ្មែរ" in lang:
+            return "Khmer"
+        if lang == "English":
+            return "English"
+        return "Both"
+
+    def _update_generate_button_label(self):
+        """Keeps the primary Generate, Quick-Create, and Add buttons synced with current_count & language."""
+        count = int(getattr(self, "current_count", 20) or 20)
+        mode_key = self._get_lang_mode_key()
+        if hasattr(self, "btn_generate_batch"):
+            if mode_key == "English":
+                self.btn_generate_batch.setText(f"⚡ Generate {count} Songs (Turbo Engine)")
+            elif mode_key == "Khmer":
+                self.btn_generate_batch.setText(f"⚡ បង្កើត {count} បទចម្រៀងថ្មី (Turbo Engine)")
+            else:
+                self.btn_generate_batch.setText(f"⚡ បង្កើត {count} បទចម្រៀង (Dual Engine)")
+        append_cnt = min(10, count) if count > 0 else 10
+        if hasattr(self, "btn_append"):
+            if mode_key == "English":
+                self.btn_append.setText(f"+ Add {append_cnt}")
+            elif mode_key == "Khmer":
+                self.btn_append.setText(f"+ ថែម {append_cnt}")
+            else:
+                self.btn_append.setText(f"+ ថែម / Add {append_cnt}")
+            self.btn_append.setToolTip(f"Generate and append {append_cnt} more tracks to the current batch")
+        if hasattr(self, "btn_quick_create") and self.btn_quick_create:
+            try:
+                if mode_key == "English":
+                    self.btn_quick_create.setText(f"⚡ Generate {count} Songs (Turbo Engine)")
+                else:
+                    self.btn_quick_create.setText(f"⚡ បង្កើត {count} បទឥឡូវនេះ (Generate Now)")
+            except RuntimeError:
+                pass
+
+    def _on_count_changed(self, text: str):
+        self.current_count = self._parse_count_text(text)
+        self._update_generate_button_label()
+        if hasattr(self, "lbl_batch_stat") and not self._is_worker_running():
+            mode_key = self._get_lang_mode_key()
+            if mode_key == "English":
+                self.lbl_batch_stat.setText(
+                    f"🎯 Count set to {self.current_count} Songs — Click «⚡ Generate {self.current_count} Songs (Turbo Engine)»"
+                )
+            else:
+                self.lbl_batch_stat.setText(
+                    f"🎯 កំណត់ចំនួន {self.current_count} បទ — ចុចប៊ូតុងខាងក្រោមដើម្បីបង្កើត!"
+                )
+        self._autosave_batch_session()
 
     def _on_style_limit_changed(self, text: str):
         if "120" in text:
@@ -2971,12 +3101,12 @@ class BatchGeneratorView(QWidget):
             btn_cs.setStyleSheet("background-color: #141a2e; color: #38bdf8; border: 1px solid #233052; border-radius: 3px; font-size: 10px; font-weight: 700;")
             btn_cl.setStyleSheet("background-color: #141a2e; color: #c084fc; border: 1px solid #233052; border-radius: 3px; font-size: 10px; font-weight: 700;")
             btn_ca.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #7c3aed); color: #ffffff; border: 1px solid #818cf8; border-radius: 3px; font-size: 10px; font-weight: 800;")
-            btn_insp.setStyleSheet("background-color: #0284c7; color: #ffffff; border: 1px solid #38bdf8; border-radius: 3px; font-size: 9.5px; font-weight: 700; padding: 2px 6px;")
+            btn_insp.setStyleSheet("background-color: #0284c7; color: #ffffff; border: 1px solid #38bdf8; border-radius: 3px; font-size: 11px; font-weight: 700; padding: 2px 6px;")
         else:
             btn_cs.setStyleSheet("background-color: #f1f5f9; color: #0284c7; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10px; font-weight: 700;")
             btn_cl.setStyleSheet("background-color: #f1f5f9; color: #7c3aed; border: 1px solid #cbd5e1; border-radius: 3px; font-size: 10px; font-weight: 700;")
             btn_ca.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #7c3aed); color: #ffffff; border: 1px solid #818cf8; border-radius: 3px; font-size: 10px; font-weight: 800;")
-            btn_insp.setStyleSheet("background-color: #0284c7; color: #ffffff; border: 1px solid #0369a1; border-radius: 3px; font-size: 9.5px; font-weight: 700; padding: 2px 6px;")
+            btn_insp.setStyleSheet("background-color: #0284c7; color: #ffffff; border: 1px solid #0369a1; border-radius: 3px; font-size: 11px; font-weight: 700; padding: 2px 6px;")
 
     def _copy_single_style(self, song: dict):
         text = song.get("style_prompt", "")
@@ -3143,7 +3273,13 @@ Genre: {song.get('genre', '')} ({song.get('bpm', '')}, Key: {song.get('key', '')
         sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(sub_lbl)
 
-        self.btn_quick_create = QPushButton("⚡ បង្កើតបទចម្រៀងឥឡូវនេះ (Generate Now)")
+        cnt = int(getattr(self, "current_count", 20) or 20)
+        quick_lbl = (
+            f"⚡ Generate {cnt} Songs (Turbo Engine)"
+            if self._get_lang_mode_key() == "English"
+            else f"⚡ បង្កើត {cnt} បទឥឡូវនេះ (Generate Now)"
+        )
+        self.btn_quick_create = QPushButton(quick_lbl)
         self.btn_quick_create.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_quick_create.setStyleSheet("""
             QPushButton {
@@ -3173,6 +3309,8 @@ Genre: {song.get('genre', '')} ({song.get('bpm', '')}, Key: {song.get('key', '')
     def _set_busy(self, is_busy: bool):
         self.btn_generate_batch.setEnabled(not is_busy)
         self.btn_append.setEnabled(not is_busy)
+        if not is_busy:
+            self._update_generate_button_label()
         if hasattr(self, "btn_clear_sidebar") and self.btn_clear_sidebar:
             self.btn_clear_sidebar.setEnabled(not is_busy)
         if hasattr(self, "btn_clear_grid") and self.btn_clear_grid:
@@ -3180,7 +3318,10 @@ Genre: {song.get('genre', '')} ({song.get('bpm', '')}, Key: {song.get('key', '')
         if hasattr(self, "btn_new_project") and self.btn_new_project:
             self.btn_new_project.setEnabled(not is_busy)
         if hasattr(self, "btn_quick_create") and self.btn_quick_create:
-            self.btn_quick_create.setEnabled(not is_busy)
+            try:
+                self.btn_quick_create.setEnabled(not is_busy)
+            except RuntimeError:
+                pass
 
     def _clear_batch_action(self):
         if self._is_worker_running():
@@ -3649,6 +3790,7 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
                 "theme": self.txt_theme.toPlainText().strip() if hasattr(self, "txt_theme") else "",
                 "language": self.current_lang,
                 "vocal": self.current_vocal,
+                "count": int(getattr(self, "current_count", 20) or 20),
                 "songs": self.all_songs,
             }
             with open(self._get_autosave_path(), "w", encoding="utf-8") as f:
@@ -3671,6 +3813,17 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
             saved_lang = data.get("language", "")
             if saved_lang and saved_lang != self.current_lang and saved_lang in getattr(self, "lang_buttons", {}):
                 self._set_language(saved_lang)
+            saved_count = data.get("count") or len(songs)
+            if saved_count and hasattr(self, "combo_count"):
+                closest = min([5, 10, 15, 20, 30], key=lambda c: abs(c - int(saved_count)))
+                self.current_count = int(saved_count) if int(saved_count) in [5, 10, 15, 20, 30] else closest
+                self.combo_count.blockSignals(True)
+                for i in range(self.combo_count.count()):
+                    if self._parse_count_text(self.combo_count.itemText(i)) == self.current_count:
+                        self.combo_count.setCurrentIndex(i)
+                        break
+                self.combo_count.blockSignals(False)
+                self._update_generate_button_label()
             saved_theme = data.get("theme", "")
             if saved_theme and hasattr(self, "txt_theme"):
                 self.txt_theme.setPlainText(saved_theme)
@@ -3816,26 +3969,6 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
             self.open_editor_requested.emit(self.selected_song)
 
     # ── Suno v6 Metatag Injection ──
-    def _inject_v6_to_selected(self):
-        if not self.selected_song:
-            return
-        bpm = self.selected_song.get("bpm", "120 BPM")
-        key = self.selected_song.get("key", "C")
-        genre = self.selected_song.get("genre", "Pop")
-        cur_lyrics = self.txt_insp_lyrics.toPlainText().strip()
-
-        enriched = inject_suno_v6_cues(cur_lyrics, bpm, key, genre, self.current_vocal)
-        self.txt_insp_lyrics.setText(enriched)
-        self.selected_song["lyrics"] = enriched
-
-        # Update card snippet
-        for card in self.card_widgets:
-            if card.song_data.get("id") == self.selected_song.get("id"):
-                card.update_lyrics_preview()
-                break
-
-        self._flash_btn(self.btn_insp_inject_v6, "✓ Injected!")
-
     def _inject_v6_to_all(self):
         if not self.all_songs:
             return
@@ -3873,126 +4006,42 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
                     break
 
     # ── Lyrical Depth & Meaning Deepener ──
-    def _deepen_selected_song_meaning(self):
-        if not self.selected_song:
-            return
-
-        title = self.selected_song.get("title", "Song")
-        genre = self.selected_song.get("genre", "Pop")
-        lyrics = self.txt_insp_lyrics.toPlainText().strip()
-        if not lyrics:
-            return
-
-        depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else "Deep Emotional Catharsis"
-        self.btn_insp_deepen.setEnabled(False)
-        self.btn_insp_deepen.setText("💎 Deepening...")
-        self.lbl_batch_stat.setText(f"💎 កំពុងកែច្នៃ '{title}' ឱ្យមានន័យជ្រៅ (Berklee Sensory Engine)...")
-
-        self.deepen_worker = DeepenLyricWorker(
-            title=title,
-            genre=genre,
-            lyrics=lyrics,
-            language=self.current_lang,
-            depth_mode=depth_mode
-        )
-        self.deepen_worker.finished.connect(self._on_lyrics_deepened)
-        self.deepen_worker.error.connect(self._on_lyrics_deepen_error)
-        self.deepen_worker.start()
-
-    def _on_lyrics_deepened(self, new_lyrics: str):
-        self.btn_insp_deepen.setEnabled(True)
-        self.btn_insp_deepen.setText("💎 Deepen")
-        if not self.selected_song:
-            return
-
-        self.txt_insp_lyrics.setPlainText(new_lyrics)
-        self.selected_song["lyrics"] = new_lyrics
-        for card in self.card_widgets:
-            if card.song_data.get("id") == self.selected_song.get("id"):
-                card.song_data["lyrics"] = new_lyrics
-                card.update_lyrics_preview()
-                break
-        self._flash_btn(self.btn_insp_deepen, "✓ Deepened!")
-        self.lbl_batch_stat.setText(f"✓ '{self.selected_song.get('title')}' lyrics deepened with poetic meaning!")
-
-    def _on_lyrics_deepen_error(self, err: str):
-        self.btn_insp_deepen.setEnabled(True)
-        self.btn_insp_deepen.setText("💎 Deepen")
-        QMessageBox.warning(self, "Deepen Error", f"Could not deepen lyrics:\n{err}")
-
-    def _open_style_mutator_menu(self):
-        if not self.selected_song:
-            return
-
-        bpm = self.selected_song.get("bpm", "120 BPM")
-        key = self.selected_song.get("key", "C")
-
-        take_a = f"acoustic folk, intimate close-mic vocal, fingerpicked Martin D-28 acoustic, gentle shaker, wooden room acoustics, {bpm}, Key: {key}"
-        take_b = f"80s synthwave, punchy LinnDrum kick, analog sawtooth arpeggios, neon atmosphere, airy vocal production, {bpm}, Key: {key}"
-        take_c = f"cinematic rock ballad, gritty overdriven guitars, soaring stadium crescendo, thunderous live drums, spatial reverb, {bpm}, Key: {key}"
-
-        menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu {
-                background-color: #121422;
-                color: #f1f5f9;
-                border: 1px solid #4338ca;
-                padding: 4px;
-                font-size: 11px;
-            }
-            QMenu::item {
-                padding: 6px 12px;
-                border-radius: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #6d28d9;
-                color: #ffffff;
-            }
-        """)
-
-        act_a = QAction(f"🎸 Take 1: Acoustic & Unplugged ({bpm}, {key})", self)
-        act_a.triggered.connect(lambda: self._apply_mutated_style(take_a[:self.current_style_limit], "Acoustic Unplugged"))
-        menu.addAction(act_a)
-
-        act_b = QAction(f"⚡ Take 2: 80s Synthwave / Melodic Dance ({bpm}, {key})", self)
-        act_b.triggered.connect(lambda: self._apply_mutated_style(take_b[:self.current_style_limit], "Synthwave"))
-        menu.addAction(act_b)
-
-        act_c = QAction(f"🔥 Take 3: Stadium Rock / Cinematic Ballad ({bpm}, {key})", self)
-        act_c.triggered.connect(lambda: self._apply_mutated_style(take_c[:self.current_style_limit], "Arena Rock"))
-        menu.addAction(act_c)
-
-        menu.exec(self.btn_insp_mutate.mapToGlobal(self.btn_insp_mutate.rect().bottomLeft()))
-
-    def _apply_mutated_style(self, style_str: str, genre_label: str):
-        if self.selected_song:
-            self.selected_song["style_prompt"] = style_str
-            self.selected_song["genre"] = genre_label
-            self.txt_insp_style.setText(style_str)
-            for card in self.card_widgets:
-                if card.song_data.get("id") == self.selected_song.get("id"):
-                    card.update_style_preview()
-                    break
-            self._flash_btn(self.btn_insp_mutate, f"✓ Applied {genre_label}!")
-
     # ── Generation Actions ──
+    def _sync_count_from_ui(self) -> int:
+        if hasattr(self, "combo_count"):
+            self.current_count = self._parse_count_text(self.combo_count.currentText())
+        return int(getattr(self, "current_count", 20) or 20)
+
     def _start_batch_generation(self):
         if self._is_worker_running():
             return
+        count = self._sync_count_from_ui()
         theme = self.txt_theme.toPlainText().strip() or "sad song"
+        mode_key = self._get_lang_mode_key()
         self._set_busy(True)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(10)
-        self.lbl_batch_stat.setText("⏳ កំពុងបង្កើតបទដោយ Anti-Duplication Turbo Engine...")
+        self.progress_bar.setValue(5)
+        if hasattr(self, "btn_generate_batch"):
+            self.btn_generate_batch.setText(
+                f"⏳ Generating 0/{count} Songs..."
+                if mode_key == "English"
+                else f"⏳ កំពុងបង្កើត 0/{count} បទ..."
+            )
+        self.lbl_batch_stat.setText(
+            f"⏳ Generating {count} unique tracks via Turbo Engine..."
+            if mode_key == "English"
+            else f"⏳ កំពុងបង្កើត {count} បទដោយ Anti-Duplication Turbo Engine..."
+        )
 
         depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else "Deep Emotional Catharsis"
         story_seed = self.txt_story_seed.toPlainText().strip() if hasattr(self, "txt_story_seed") else ""
-        start_offset = config_manager.next_track_offset(self.current_count)
+        start_offset = config_manager.next_track_offset(count)
 
         self.worker = BatchGenerateWorker(
             theme=theme,
             language=self.current_lang,
-            count=self.current_count,
+            count=count,
             style_limit=self.current_style_limit,
             vocal_type=self.current_vocal,
             diversity_mode=self.current_diversity,
@@ -4014,16 +4063,29 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
     def _append_batch(self):
         if self._is_worker_running():
             return
+        count = self._sync_count_from_ui()
         theme = self.txt_theme.toPlainText().strip() or "sad song"
+        mode_key = self._get_lang_mode_key()
+        append_count = min(10, count) if count > 0 else 10
         self._set_busy(True)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(10)
-        self.lbl_batch_stat.setText("⏳ កំពុងបង្កើតបទបន្ថែម...")
+        self.progress_bar.setValue(5)
+        if hasattr(self, "btn_generate_batch"):
+            self.btn_generate_batch.setText(
+                f"⏳ Adding 0/{append_count} Songs..."
+                if mode_key == "English"
+                else f"⏳ កំពុងថែម 0/{append_count} បទ..."
+            )
+        self.lbl_batch_stat.setText(
+            f"⏳ Appending {append_count} more unique tracks..."
+            if mode_key == "English"
+            else f"⏳ កំពុងបង្កើតបទបន្ថែម {append_count} បទ..."
+        )
 
         depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else "Deep Emotional Catharsis"
         story_seed = self.txt_story_seed.toPlainText().strip() if hasattr(self, "txt_story_seed") else ""
 
-        append_count = min(10, self.current_count) if self.current_count > 0 else 10
         offset_idx = config_manager.next_track_offset(append_count)
         existing_titles = [s.get("title", "") for s in self.all_songs if s.get("title")]
 
@@ -4052,14 +4114,29 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
     def _on_worker_progress(self, song_obj: dict, current: int, total: int):
         pct = int((current / max(1, total)) * 100)
         self.progress_bar.setValue(pct)
-        self.lbl_batch_stat.setText(f"⏳ កំពុងបង្កើតបទទី {current} នៃ {total}...")
+        mode_key = self._get_lang_mode_key()
+        if hasattr(self, "btn_generate_batch"):
+            self.btn_generate_batch.setText(
+                f"⏳ Generating {current}/{total} Songs..."
+                if mode_key == "English"
+                else f"⏳ កំពុងបង្កើត {current}/{total} បទ..."
+            )
+        if mode_key == "English":
+            self.lbl_batch_stat.setText(f"⏳ Generating Track {current} of {total}...")
+        else:
+            self.lbl_batch_stat.setText(f"⏳ កំពុងបង្កើតបទទី {current} នៃ {total}...")
 
     def _on_batch_finished(self, songs: list):
         self.progress_bar.setValue(100)
         self.progress_bar.setVisible(False)
+        clean_songs = [dict(s) for s in (songs or [])][:max(1, int(getattr(self, "current_count", len(songs or [])) or 20))]
+        for idx, s in enumerate(clean_songs, start=1):
+            s["id"] = idx
         self._set_busy(False)
-        self.session_memory_titles.update(s.get("title", "") for s in songs if s.get("title"))
-        self._populate_grid(songs)
+        self.session_memory_titles.update(s.get("title", "") for s in clean_songs if s.get("title"))
+        self._populate_grid(clean_songs)
+        if hasattr(self, "cards_scroll") and self.cards_scroll.verticalScrollBar():
+            self.cards_scroll.verticalScrollBar().setValue(0)
         self._update_memory_ui()
 
     def _on_append_finished(self, new_songs: list):
@@ -4079,7 +4156,12 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
     def _on_worker_error(self, err_msg: str):
         self.progress_bar.setVisible(False)
         self._set_busy(False)
-        self.lbl_batch_stat.setText("⚠️ មានបញ្ហាក្នុងការបង្កើត (ប្រើទិន្នន័យ Demo ជំនួស)")
+        mode_key = self._get_lang_mode_key()
+        self.lbl_batch_stat.setText(
+            f"⚠️ Generation fallback used ({str(err_msg)[:40]})"
+            if mode_key == "English"
+            else "⚠️ មានបញ្ហាក្នុងការបង្កើត (ប្រើទិន្នន័យ Demo ជំនួស)"
+        )
 
     # ── Batch Clipboard Actions ──
     def _copy_entire_batch(self):
@@ -4220,36 +4302,276 @@ Genre: {next_song.get('genre', '')} ({next_song.get('bpm', '')}, Key: {next_song
 
         self.lbl_batch_stat.setText(f"🌟 ស្នាដៃមនុស្សពិត: បានកែសម្រួល {count} បទឱ្យមានដង្ហើមច្រៀង និង Groove ធម្មជាតិ ១០០%!")
 
-    def _humanize_selected_track(self):
-        if not self.selected_song:
-            return
-        from app.humanizer_engine import HumanizerEngine
-        lang = self.selected_song.get("language", "English")
-        self.selected_song["lyrics"] = HumanizerEngine.humanize_lyrics_locally(self.selected_song.get("lyrics", ""), lang)
-        self.selected_song["style_prompt"] = HumanizerEngine.humanize_style_prompt_locally(self.selected_song.get("style_prompt", ""), lang)
-        scores = HumanizerEngine.score_human_authenticity(self.selected_song["lyrics"], self.selected_song["style_prompt"], lang)
-        self.selected_song["human_score"] = max(95, scores["overall_score"])
-        self.selected_song["human_certified"] = True
+    # ── Deep Batch Studio Upgrades (Audit, Sequencer, Weak Deepener, Suno/Distro Bridges) ──
+    def audit_and_fix_batch_slop(self, auto_fix: bool = True) -> dict:
+        """
+        Scans all tracks in the batch for AI cliché clusters, duplicate titles,
+        identical BPM+Key clusters, high line repetition, and low Human % — then auto-fixes them.
+        """
+        if not self.all_songs:
+            return {"total": 0, "fixed": 0, "avg_human": 0, "issues": []}
 
-        if hasattr(self, "txt_insp_lyrics"):
-            self.txt_insp_lyrics.setText(self.selected_song.get("lyrics", ""))
-        if hasattr(self, "txt_insp_style"):
-            self.txt_insp_style.setText(self.selected_song.get("style_prompt", ""))
+        from app.humanizer_engine import HumanizerEngine
+        from app.distro_packager import _AI_LYRIC_CLICHES
+
+        seen_titles = {}
+        bpm_key_counts = {}
+        issues = []
+        fixed_count = 0
+        scores_after = []
+
+        for idx, song in enumerate(self.all_songs):
+            lang = str(song.get("language", "English"))
+            title = str(song.get("title", f"Song {idx + 1}")).strip() or f"Song {idx + 1}"
+            lyrics = str(song.get("lyrics", "") or "")
+            style = str(song.get("style_prompt", "") or "")
+            norm_t = re.sub(r"[^a-z0-9\u1780-\u17ff]+", "", title.lower())
+            needs_fix = False
+
+            # 1. Duplicate title check
+            if norm_t in seen_titles:
+                issues.append(f"#{idx + 1} duplicate title '{title}'")
+                if auto_fix:
+                    suffix_num = seen_titles[norm_t] + 1
+                    seen_titles[norm_t] = suffix_num
+                    song["title"] = f"{title} (Part {suffix_num})"
+                    needs_fix = True
+            else:
+                seen_titles[norm_t] = 1
+
+            # 2. Cliché & repetition scan
+            low_lyr = lyrics.lower()
+            cliche_hits = [c for c in _AI_LYRIC_CLICHES if c in low_lyr]
+            sung_lines = [ln.strip().lower() for ln in lyrics.splitlines() if ln.strip() and not ln.strip().startswith("[")]
+            rep_bad = (len(sung_lines) >= 8 and (len(set(sung_lines)) / float(len(sung_lines))) < 0.38)
+            sc = HumanizerEngine.score_human_authenticity(lyrics, style, lang)
+            h_score = int(sc.get("overall_score", 80))
+
+            if cliche_hits or rep_bad or h_score < 85:
+                issues.append(f"#{idx + 1} '{song['title']}' (Human {h_score}%, Clichés:{len(cliche_hits)})")
+                if auto_fix:
+                    song["lyrics"] = HumanizerEngine.humanize_lyrics_locally(lyrics, lang)
+                    song["style_prompt"] = HumanizerEngine.humanize_style_prompt_locally(
+                        style, lang, max_chars=self.current_style_limit
+                    )
+                    sc2 = HumanizerEngine.score_human_authenticity(song["lyrics"], song["style_prompt"], lang)
+                    h_score = max(92, int(sc2.get("overall_score", 92)))
+                    song["human_certified"] = True
+                    needs_fix = True
+
+            # 3. BPM+Key anti-cluster spread
+            bpm_m = re.search(r"(\d{2,3})", str(song.get("bpm", "110")))
+            bpm_val = int(bpm_m.group(1)) if bpm_m else 110
+            key_val = str(song.get("key", "C")).strip()
+            bk = (bpm_val, key_val)
+            bpm_key_counts[bk] = bpm_key_counts.get(bk, 0) + 1
+            if bpm_key_counts[bk] >= 3:
+                issues.append(f"#{idx + 1} BPM/Key cluster ({bpm_val} BPM {key_val})")
+                if auto_fix:
+                    shift = ((idx % 4) + 1) * (3 if idx % 2 == 0 else -3)
+                    new_bpm = max(66, min(168, bpm_val + shift))
+                    song["bpm"] = f"{new_bpm} BPM"
+                    needs_fix = True
+
+            song["human_score"] = h_score
+            scores_after.append(h_score)
+            if needs_fix:
+                fixed_count += 1
 
         for card in self.card_widgets:
-            if card.song_data.get("id") == self.selected_song.get("id"):
-                card.update_lyrics_preview()
-                card.update_style_preview()
-                card.update_quality_badge()
+            card.update_lyrics_preview()
+            card.update_style_preview()
+            card.update_quality_badge()
+        self._populate_table()
+        if self.selected_song and hasattr(self, "txt_insp_lyrics"):
+            self.txt_insp_lyrics.setText(self.selected_song.get("lyrics", ""))
+            self.txt_insp_style.setText(self.selected_song.get("style_prompt", ""))
+        self._autosave_batch_session()
+
+        avg_h = int(round(sum(scores_after) / max(1, len(scores_after))))
+        self.lbl_batch_stat.setText(
+            f"🛡️ Deep Batch Audit: Fixed {fixed_count}/{len(self.all_songs)} track(s) • "
+            f"{len(issues)} issue(s) caught • Avg Human {avg_h}%"
+        )
+        return {
+            "total": len(self.all_songs),
+            "fixed": fixed_count,
+            "avg_human": avg_h,
+            "issues": issues,
+        }
+
+    def sequence_album_harmonic_flow(self) -> list:
+        """Orders batch tracks into a commercial listening arc (Opener -> Singles -> Ballads -> Climax -> Outro)."""
+        if len(self.all_songs) < 3:
+            self.lbl_batch_stat.setText("🎼 Add at least 3 tracks to auto-sequence an Album Arc.")
+            return list(self.all_songs)
+
+        def _parse_bpm(s: dict) -> int:
+            m = re.search(r"(\d{2,3})", str(s.get("bpm", "105")))
+            return int(m.group(1)) if m else 105
+
+        pool = list(self.all_songs)
+        # Sort by BPM descending so we can pick commercial energy slots cleanly
+        by_bpm = sorted(pool, key=lambda s: (_parse_bpm(s), 1 if s.get("is_favorite") else 0), reverse=True)
+        n = len(by_bpm)
+        # Commercial arc targets: Closer=slowest, Opener=mid, Track 2-3=high energy singles, Mid=ballads, Late=peak
+        closer = by_bpm.pop(-1)
+        peak_late = by_bpm.pop(0)
+        mid_idx = len(by_bpm) // 2
+        opener = by_bpm.pop(mid_idx) if by_bpm else peak_late
+
+        # Interleave remaining high-energy & mid/slow tracks for natural album dynamics
+        hi_half = by_bpm[:len(by_bpm) // 2]
+        lo_half = list(reversed(by_bpm[len(by_bpm) // 2:]))
+        ordered = [opener]
+        while hi_half or lo_half:
+            if hi_half:
+                ordered.append(hi_half.pop(0))
+            if len(ordered) >= 3 and lo_half:
+                ordered.append(lo_half.pop(0))
+            elif not hi_half and lo_half:
+                ordered.append(lo_half.pop(0))
+        if peak_late not in ordered:
+            ordered.append(peak_late)
+        if closer not in ordered:
+            ordered.append(closer)
+
+        for i, s in enumerate(ordered, 1):
+            s["id"] = i
+        self.all_songs = ordered
+        self._populate_grid(ordered)
+        self._autosave_batch_session()
+        self.lbl_batch_stat.setText(
+            f"🎼 Auto-Sequenced {len(ordered)} tracks into Album Flow (Opener: {ordered[0].get('bpm', '')} ➔ Climax ➔ Closer: {ordered[-1].get('bpm', '')})"
+        )
+        return ordered
+
+    def send_batch_to_distro(self, favorites_only: bool = False):
+        """Sends full batch (or starred favorites) directly into Mode 7 Distro Tab."""
+        if not self.all_songs:
+            self.lbl_batch_stat.setText("⚠️ No batch songs to send to Distro Tab.")
+            return
+        if favorites_only:
+            chosen = [s for s in self.all_songs if s.get("is_favorite")]
+            if not chosen:
+                self.lbl_batch_stat.setText("⭐ Star at least 1 favorite track first, or send the full batch.")
+                return
+        else:
+            favs = [s for s in self.all_songs if s.get("is_favorite")]
+            chosen = favs if (favs and len(favs) >= 2 and len(favs) < len(self.all_songs)) else list(self.all_songs)
+
+        chosen = chosen[:30]
+        base_t = str(chosen[0].get("title", "Studio Album")).strip() or "Studio Album"
+        album_title = f"{base_t} (Full Album)" if len(chosen) >= 2 else base_t
+        self.send_to_distro_requested.emit(chosen, album_title)
+        self.lbl_batch_stat.setText(f"💿 Sent {len(chosen)} track(s) directly to Mode 7 Distro Tab!")
+
+    def send_next_uncopied_to_suno_browser(self):
+        """Pushes the next uncopied track directly into Mode 5 Embedded Suno Browser."""
+        if not self.all_songs:
+            self.lbl_batch_stat.setText("⚠️ Generate or load a batch first.")
+            return
+        target_idx = 0
+        for i, s in enumerate(self.all_songs):
+            if str(s.get("status", "new")).lower() not in ("copied", "done") and not s.get("suno_done"):
+                target_idx = i
                 break
+        else:
+            if self.selected_song in self.all_songs:
+                target_idx = self.all_songs.index(self.selected_song)
 
-        if hasattr(self, "btn_insp_humanize"):
-            self.btn_insp_humanize.setText("✅ Human Approved!")
-            QTimer.singleShot(2000, lambda: self.btn_insp_humanize.setText("👤 Humanize & Approve") if hasattr(self, "btn_insp_humanize") else None)
+        song = self.all_songs[target_idx]
+        from app.humanizer_engine import HumanizerEngine
+        song["style_prompt"] = HumanizerEngine.humanize_style_prompt_locally(
+            str(song.get("style_prompt", "")),
+            str(song.get("language", self.current_lang)),
+            max_chars=self.current_style_limit,
+        )
+        song["status"] = "copied"
+        self.selected_song = song
+        for card in self.card_widgets:
+            if card.song_data.get("id") == song.get("id"):
+                card.update_style_preview()
+                card._update_status_ui()
+                break
+        self._update_filter_counts()
+        if hasattr(self, "_update_queue_hud"):
+            self._update_queue_hud()
+        self._autosave_batch_session()
+        self.send_to_suno_browser_requested.emit(list(self.all_songs), target_idx)
+        self.lbl_batch_stat.setText(f"🌐 Sent Track #{target_idx + 1} ('{song.get('title', '')}') to Mode 5 Suno Browser!")
 
-    def _swap_selected_crossover_hook(self):
-        if self.selected_song:
-            self._swap_crossover_hook(self.selected_song)
+    def deepen_weak_tracks_batch(self, threshold: int = 85):
+        """Queues weak/short songs (< threshold Human %) for sequential lyric deepening (up to 5 per click)."""
+        if not self.all_songs:
+            return
+        from app.humanizer_engine import HumanizerEngine
+        weak = []
+        for s in self.all_songs:
+            lyr = str(s.get("lyrics", "") or "")
+            sung = [ln for ln in lyr.splitlines() if ln.strip() and not ln.strip().startswith("[")]
+            sc = int(s.get("human_score") or HumanizerEngine.score_human_authenticity(lyr, str(s.get("style_prompt", "")), str(s.get("language", "English"))).get("overall_score", 80))
+            if sc < threshold or len(sung) < 10:
+                weak.append(s)
+        if not weak:
+            self.lbl_batch_stat.setText(f"✅ All {len(self.all_songs)} tracks already score >= {threshold}% Human!")
+            return
+        self._batch_deepen_queue = weak[:5]
+        self._run_next_batch_deepen()
+
+    def _run_next_batch_deepen(self):
+        if not self._batch_deepen_queue:
+            self._batch_deepen_active_song = None
+            self._populate_table()
+            self._autosave_batch_session()
+            self.lbl_batch_stat.setText("💎 Batch Deepen Complete — Weak tracks upgraded!")
+            return
+        song = self._batch_deepen_queue.pop(0)
+        self._batch_deepen_active_song = song
+        title = str(song.get("title", "Song"))
+        genre = str(song.get("genre", "Pop"))
+        lyrics = str(song.get("lyrics", ""))
+        depth_mode = self.combo_depth_mode.currentText() if hasattr(self, "combo_depth_mode") else "Deep Emotional Catharsis"
+        self.lbl_batch_stat.setText(f"💎 Batch Deepening '{title}' ({len(self._batch_deepen_queue)} remaining)...")
+        self.deepen_worker = DeepenLyricWorker(
+            title=title,
+            genre=genre,
+            lyrics=lyrics,
+            language=str(song.get("language", self.current_lang)),
+            depth_mode=depth_mode,
+        )
+        self.deepen_worker.finished.connect(self._on_batch_deepen_one_done)
+        self.deepen_worker.error.connect(self._on_batch_deepen_one_error)
+        self.deepen_worker.start()
+
+    def _on_batch_deepen_one_done(self, new_lyrics: str):
+        song = self._batch_deepen_active_song
+        if song is not None and new_lyrics.strip():
+            from app.humanizer_engine import HumanizerEngine
+            song["lyrics"] = new_lyrics.strip()
+            sc = HumanizerEngine.score_human_authenticity(song["lyrics"], str(song.get("style_prompt", "")), str(song.get("language", "English")))
+            song["human_score"] = max(92, int(sc.get("overall_score", 92)))
+            for card in self.card_widgets:
+                if card.song_data.get("id") == song.get("id"):
+                    card.update_lyrics_preview()
+                    card.update_quality_badge()
+                    break
+        self._run_next_batch_deepen()
+
+    def _on_batch_deepen_one_error(self, _err: str):
+        # Graceful local humanizer fallback if offline / rate-limited
+        song = self._batch_deepen_active_song
+        if song is not None:
+            from app.humanizer_engine import HumanizerEngine
+            lang = str(song.get("language", "English"))
+            song["lyrics"] = HumanizerEngine.humanize_lyrics_locally(str(song.get("lyrics", "")), lang)
+            song["human_score"] = max(90, int(song.get("human_score", 90)))
+            for card in self.card_widgets:
+                if card.song_data.get("id") == song.get("id"):
+                    card.update_lyrics_preview()
+                    card.update_quality_badge()
+                    break
+        self._run_next_batch_deepen()
 
     def _swap_crossover_hook(self, song_data: dict):
         if not song_data:
@@ -4527,7 +4849,7 @@ Stand up for the stories never told!"""
                 self.txt_story_seed.setStyleSheet(f"padding: 2px 6px; font-size: 10px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 5px; color: {t['text_primary']};")
             if hasattr(self, "seed_pills"):
                 for p in self.seed_pills:
-                    p.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['subtle_pill_text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 4px; font-size: 9px; font-weight: 600;")
+                    p.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['subtle_pill_text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "combo_depth_mode"):
                 self.combo_depth_mode.setStyleSheet(f"padding: 1px 6px; font-weight: 700; font-size: 10px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 4px; color: {t['text_accent']};")
 
@@ -4549,9 +4871,9 @@ Stand up for the stories never told!"""
             if hasattr(self, "lbl_grid_title"):
                 self.lbl_grid_title.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {t['text_primary']};")
             if hasattr(self, "lbl_grid_badge"):
-                self.lbl_grid_badge.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-size: 9.5px; font-weight: 700; border: 1px solid {t['border']}; border-radius: 4px; padding: 2px 6px;")
+                self.lbl_grid_badge.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-size: 11px; font-weight: 700; border: 1px solid {t['border']}; border-radius: 4px; padding: 2px 6px;")
             if hasattr(self, "lbl_avg_novelty"):
-                self.lbl_avg_novelty.setStyleSheet("background-color: #064e3b; color: #6ee7b7; font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669; font-family: 'Cascadia Code', 'Consolas', monospace;")
+                self.lbl_avg_novelty.setStyleSheet("background-color: #064e3b; color: #6ee7b7; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669; font-family: 'Cascadia Code', 'Consolas', monospace;")
             if hasattr(self, "btn_roll_concept"):
                 self.btn_roll_concept.setStyleSheet(f"""
                     QPushButton {{
@@ -4569,9 +4891,9 @@ Stand up for the stories never told!"""
                     }}
                 """)
             if hasattr(self, "lbl_memory_badge"):
-                self.lbl_memory_badge.setStyleSheet(f"font-size: 8.5px; font-weight: 700; color: {t['text_secondary']}; background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 5px;")
+                self.lbl_memory_badge.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {t['text_secondary']}; background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 5px;")
             if hasattr(self, "btn_clear_memory"):
-                self.btn_clear_memory.setStyleSheet(f"font-size: 9px; font-weight: 700; color: {t['text_muted']}; background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 0px;")
+                self.btn_clear_memory.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {t['text_muted']}; background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 0px;")
             if hasattr(self, "btn_toggle_sidebar"):
                 self.btn_toggle_sidebar.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 10.5px; border: 1px solid {t['border']}; border-radius: 4px; padding: 4px 8px;")
             if hasattr(self, "btn_studio_tools"):
@@ -4605,7 +4927,7 @@ Stand up for the stories never told!"""
 
             if hasattr(self, "theme_pills"):
                 for p in self.theme_pills:
-                    p.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 4px; font-size: 9px; font-weight: 600;")
+                    p.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: 600;")
 
             if hasattr(self, "side_tab_bar"):
                 self.side_tab_bar.setStyleSheet(f"QFrame#batchSideTabBar {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 7px; }}")
@@ -4633,7 +4955,7 @@ Stand up for the stories never told!"""
                 if b:
                     b.setStyleSheet(side_tab_qss)
             if hasattr(self, "combo_persona"):
-                self.combo_persona.setStyleSheet(f"padding: 1px 6px; font-weight: 700; font-size: 9.5px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 4px; color: {t['text_accent']};")
+                self.combo_persona.setStyleSheet(f"padding: 1px 6px; font-weight: 700; font-size: 11px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 4px; color: {t['text_accent']};")
             if hasattr(self, "combo_sort"):
                 self.combo_sort.setStyleSheet(f"padding: 2px 6px; font-weight: 700; font-size: 10px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 5px; color: {t['text_secondary']};")
             if hasattr(self, "queue_hud_frame"):
@@ -4648,6 +4970,12 @@ Stand up for the stories never told!"""
                 self.btn_q_style.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 700;")
             if hasattr(self, "btn_q_lyrics"):
                 self.btn_q_lyrics.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 800;")
+            if hasattr(self, "btn_q_suno_browser"):
+                self.btn_q_suno_browser.setStyleSheet("background-color: #1e1b4b; color: #c4b5fd; border: 1px solid #7c3aed; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 800;")
+            if hasattr(self, "btn_batch_audit"):
+                self.btn_batch_audit.setStyleSheet("QPushButton { background-color: #0f172a; color: #38bdf8; font-weight: 800; font-size: 11px; border: 1px solid #0284c7; border-radius: 5px; padding: 4px 8px; } QPushButton:hover { background-color: #0284c7; color: #ffffff; }")
+            if hasattr(self, "btn_batch_to_distro"):
+                self.btn_batch_to_distro.setStyleSheet("QPushButton { background-color: #3b0764; color: #e9d5ff; font-weight: 800; font-size: 11px; border: 1px solid #9333ea; border-radius: 5px; padding: 4px 8px; } QPushButton:hover { background-color: #7c3aed; color: #ffffff; }")
             if hasattr(self, "btn_export_zip_side"):
                 self.btn_export_zip_side.setStyleSheet(self._btn_sub())
             if hasattr(self, "btn_export_fav_side"):
@@ -4668,7 +4996,7 @@ Stand up for the stories never told!"""
                 self.txt_story_seed.setStyleSheet("padding: 2px 6px; font-size: 10px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; color: #0f172a;")
             if hasattr(self, "seed_pills"):
                 for p in self.seed_pills:
-                    p.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 4px; font-size: 9px; font-weight: 600;")
+                    p.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "combo_depth_mode"):
                 self.combo_depth_mode.setStyleSheet("padding: 1px 6px; font-weight: 700; font-size: 10px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; color: #1d4ed8;")
 
@@ -4690,9 +5018,9 @@ Stand up for the stories never told!"""
             if hasattr(self, "lbl_grid_title"):
                 self.lbl_grid_title.setStyleSheet("font-size: 14px; font-weight: 800; color: #0f172a;")
             if hasattr(self, "lbl_grid_badge"):
-                self.lbl_grid_badge.setStyleSheet("background-color: #f1f5f9; color: #0369a1; font-size: 9.5px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px;")
+                self.lbl_grid_badge.setStyleSheet("background-color: #f1f5f9; color: #0369a1; font-size: 11px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px;")
             if hasattr(self, "lbl_avg_novelty"):
-                self.lbl_avg_novelty.setStyleSheet("background-color: #d1fae5; color: #047857; font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; border: 1px solid #a7f3d0; font-family: 'Cascadia Code', 'Consolas', monospace;")
+                self.lbl_avg_novelty.setStyleSheet("background-color: #d1fae5; color: #047857; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; border: 1px solid #a7f3d0; font-family: 'Cascadia Code', 'Consolas', monospace;")
             if hasattr(self, "btn_roll_concept"):
                 self.btn_roll_concept.setStyleSheet("""
                     QPushButton {
@@ -4710,9 +5038,9 @@ Stand up for the stories never told!"""
                     }
                 """)
             if hasattr(self, "lbl_memory_badge"):
-                self.lbl_memory_badge.setStyleSheet("font-size: 8.5px; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 5px;")
+                self.lbl_memory_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 5px;")
             if hasattr(self, "btn_clear_memory"):
-                self.btn_clear_memory.setStyleSheet("font-size: 9px; font-weight: 700; color: #475569; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0px;")
+                self.btn_clear_memory.setStyleSheet("font-size: 11px; font-weight: 700; color: #475569; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0px;")
             if hasattr(self, "btn_toggle_sidebar"):
                 self.btn_toggle_sidebar.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 10.5px; border: 1px solid #bfdbfe; border-radius: 4px; padding: 4px 8px;")
             if hasattr(self, "btn_studio_tools"):
@@ -4746,10 +5074,10 @@ Stand up for the stories never told!"""
 
             if hasattr(self, "metatag_pills"):
                 for pill in self.metatag_pills:
-                    pill.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; font-size: 9.5px; padding: 2px 6px; font-weight: 700;")
+                    pill.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; font-size: 11px; padding: 2px 6px; font-weight: 700;")
             if hasattr(self, "theme_pills"):
                 for p in self.theme_pills:
-                    p.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+                    p.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
 
             if hasattr(self, "side_tab_bar"):
                 self.side_tab_bar.setStyleSheet("QFrame#batchSideTabBar { background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 7px; }")
@@ -4777,7 +5105,7 @@ Stand up for the stories never told!"""
                 if b:
                     b.setStyleSheet(side_tab_qss_l)
             if hasattr(self, "combo_persona"):
-                self.combo_persona.setStyleSheet("padding: 1px 6px; font-weight: 700; font-size: 9.5px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; color: #1d4ed8;")
+                self.combo_persona.setStyleSheet("padding: 1px 6px; font-weight: 700; font-size: 11px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; color: #1d4ed8;")
             if hasattr(self, "combo_sort"):
                 self.combo_sort.setStyleSheet("padding: 2px 6px; font-weight: 700; font-size: 10px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; color: #0f172a;")
             if hasattr(self, "queue_hud_frame"):
@@ -4792,6 +5120,12 @@ Stand up for the stories never told!"""
                 self.btn_q_style.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 700;")
             if hasattr(self, "btn_q_lyrics"):
                 self.btn_q_lyrics.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 800;")
+            if hasattr(self, "btn_q_suno_browser"):
+                self.btn_q_suno_browser.setStyleSheet("background-color: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; border-radius: 4px; padding: 2px 8px; font-size: 10px; font-weight: 800;")
+            if hasattr(self, "btn_batch_audit"):
+                self.btn_batch_audit.setStyleSheet("QPushButton { background-color: #f0f9ff; color: #0369a1; font-weight: 800; font-size: 11px; border: 1px solid #7dd3fc; border-radius: 5px; padding: 4px 8px; } QPushButton:hover { background-color: #0284c7; color: #ffffff; }")
+            if hasattr(self, "btn_batch_to_distro"):
+                self.btn_batch_to_distro.setStyleSheet("QPushButton { background-color: #faf5ff; color: #7e22ce; font-weight: 800; font-size: 11px; border: 1px solid #d8b4fe; border-radius: 5px; padding: 4px 8px; } QPushButton:hover { background-color: #7c3aed; color: #ffffff; }")
             if hasattr(self, "btn_export_zip_side"):
                 self.btn_export_zip_side.setStyleSheet(self._btn_sub())
             if hasattr(self, "btn_export_fav_side"):

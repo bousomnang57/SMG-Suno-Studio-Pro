@@ -2095,6 +2095,290 @@ def get_theme(theme_id_or_dark=None) -> dict:
         t = "sunset_amber"
     return STUDIO_THEMES.get(t, STUDIO_THEMES["obsidian"])
 
-def get_theme_qss(theme_id: str) -> str:
-    """Retrieves the compiled QSS stylesheet for the specified theme."""
-    return get_theme(theme_id)["qss"]
+def build_modern_ui_overlay_qss(theme: dict, density: str = "comfortable") -> str:
+    """
+    Modern Clean Studio Design System Overlay appended to every theme.
+    Enforces crisp 3-tier surfaces, readable >=11px typography, clean underline/pill tabs,
+    thin 6px scrollbars, theme-aware toggle chips, and Comfortable/Compact density.
+    """
+    is_dark = bool(theme.get("is_dark", True))
+    compact = str(density or "comfortable").lower().strip() == "compact"
+
+    bg_card = theme["bg_card"]
+    bg_alt = theme["bg_card_alt"]
+    bg_in = theme["bg_input"]
+    bg_btn = theme["bg_btn"]
+    bg_btn_h = theme["bg_btn_hover"]
+    border = theme["border"]
+    border_sub = theme["border_subtle"]
+    accent = theme["accent"]
+    accent_sec = theme["accent_secondary"]
+    txt_pri = theme["text_primary"]
+    txt_sec = theme["text_secondary"]
+    txt_mut = theme["text_muted"]
+    txt_acc = theme["text_accent"]
+
+    # High-contrast semantic tones safe on BOTH Dark and Light themes
+    success_fg = "#34d399" if is_dark else "#047857"
+    success_bg = "#064e3b" if is_dark else "#ecfdf5"
+    success_bd = "#059669" if is_dark else "#a7f3d0"
+    info_fg = "#38bdf8" if is_dark else "#0369a1"
+    info_bg = "#0c2d48" if is_dark else "#f0f9ff"
+    info_bd = "#0284c7" if is_dark else "#bae6fd"
+    chip_chk_bg = theme.get("bg_btn_secondary", bg_btn_h) if is_dark else "#eff6ff"
+    chip_chk_fg = txt_pri if is_dark else "#1d4ed8"
+    scroll_handle = "#334155" if is_dark else "#cbd5e1"
+    scroll_hover = accent
+
+    ctrl_font = "11px" if compact else "12px"
+    small_font = "10.5px" if compact else "11px"
+    btn_pad = "4px 9px" if compact else "6px 12px"
+    in_pad = "4px 8px" if compact else "5px 10px"
+    tab_pad = "5px 10px" if compact else "7px 14px"
+    grp_pad = "12px 8px 8px 8px" if compact else "16px 12px 10px 12px"
+    grp_mt = "12px" if compact else "15px"
+
+    return f"""
+/* === Modern Clean Studio Design System Overlay ({density}) === */
+QGroupBox {{
+    background-color: {bg_card};
+    border: 1px solid {border};
+    border-radius: 10px;
+    margin-top: {grp_mt};
+    padding: {grp_pad};
+    font-size: {ctrl_font};
+    font-weight: 700;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 12px;
+    padding: 0 6px;
+    color: {txt_acc};
+    background-color: {bg_card};
+    border-radius: 4px;
+}}
+
+QFrame[modernCard="true"] {{
+    background-color: {bg_card};
+    border: 1px solid {border};
+    border-radius: 10px;
+}}
+QFrame[modernSubCard="true"] {{
+    background-color: {bg_alt};
+    border: 1px solid {border_sub};
+    border-radius: 8px;
+}}
+
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    background-color: {bg_in};
+    border: 1px solid {border_sub};
+    border-radius: 7px;
+    padding: {in_pad};
+    font-size: {ctrl_font};
+    color: {txt_pri};
+}}
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
+    border-color: {accent};
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 1.5px solid {accent};
+}}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+    color: {txt_mut};
+    background-color: {bg_alt};
+    border: 1px dashed {border};
+}}
+QCheckBox:disabled, QLabel:disabled {{
+    color: {txt_mut};
+}}
+QSlider::sub-page:horizontal:disabled, QSlider::add-page:vertical:disabled {{
+    background: {scroll_handle};
+}}
+QSlider::handle:horizontal:disabled, QSlider::handle:vertical:disabled {{
+    background: {scroll_handle};
+    border-color: {scroll_handle};
+}}
+
+QPushButton {{
+    border-radius: 7px;
+    padding: {btn_pad};
+    font-size: {ctrl_font};
+    font-weight: 600;
+}}
+QPushButton[modernPrimary="true"] {{
+    background-color: {accent_sec};
+    color: #ffffff;
+    border: 1px solid {accent};
+    font-weight: 800;
+}}
+QPushButton[modernPrimary="true"]:hover {{
+    background-color: {accent};
+}}
+QPushButton[modernSuccess="true"] {{
+    background-color: #059669;
+    color: #ffffff;
+    border: 1px solid #10b981;
+    font-weight: 800;
+}}
+QPushButton[modernSuccess="true"]:hover {{
+    background-color: #10b981;
+}}
+QPushButton[modernSubtle="true"] {{
+    background-color: {bg_btn};
+    color: {txt_sec};
+    border: 1px solid {border_sub};
+    font-weight: 600;
+}}
+QPushButton[modernSubtle="true"]:hover {{
+    background-color: {bg_btn_h};
+    border-color: {accent};
+    color: {txt_pri};
+}}
+
+QCheckBox[modernChip="true"] {{
+    background-color: {bg_alt};
+    color: {txt_sec};
+    border: 1px solid {border_sub};
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: {small_font};
+    font-weight: 700;
+    spacing: 6px;
+}}
+QCheckBox[modernChip="true"]:hover {{
+    border-color: {accent};
+    color: {txt_pri};
+}}
+QCheckBox[modernChip="true"]:checked {{
+    background-color: {chip_chk_bg};
+    color: {chip_chk_fg};
+    border: 1px solid {accent};
+}}
+
+QLabel[modernSection="true"] {{
+    color: {txt_acc};
+    font-size: {ctrl_font};
+    font-weight: 800;
+    background: transparent;
+}}
+QLabel[modernHint="true"] {{
+    color: {txt_mut};
+    font-size: {small_font};
+    font-weight: 500;
+    background: transparent;
+}}
+QLabel[modernBadge="info"] {{
+    background-color: {info_bg};
+    color: {info_fg};
+    border: 1px solid {info_bd};
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: {small_font};
+    font-weight: 700;
+}}
+QLabel[modernBadge="success"] {{
+    background-color: {success_bg};
+    color: {success_fg};
+    border: 1px solid {success_bd};
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: {small_font};
+    font-weight: 700;
+}}
+
+QTabWidget::pane {{
+    border: 1px solid {border};
+    border-radius: 9px;
+    background-color: {bg_card};
+    top: -1px;
+}}
+QTabBar::tab {{
+    background-color: transparent;
+    color: {txt_mut};
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: {tab_pad};
+    margin-right: 2px;
+    font-size: {ctrl_font};
+    font-weight: 700;
+}}
+QTabBar::tab:hover:!selected {{
+    color: {txt_pri};
+    background-color: {bg_alt};
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}}
+QTabBar::tab:selected {{
+    color: {txt_pri};
+    background-color: {bg_card};
+    border-bottom: 2.5px solid {accent};
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+}}
+
+QTableWidget, QTreeWidget, QListWidget {{
+    background-color: {bg_in};
+    alternate-background-color: {bg_alt};
+    border: 1px solid {border};
+    border-radius: 8px;
+    gridline-color: {border};
+    font-size: {small_font};
+    outline: none;
+}}
+QHeaderView::section {{
+    background-color: {bg_alt};
+    color: {txt_sec};
+    border: none;
+    border-bottom: 1px solid {border_sub};
+    border-right: 1px solid {border};
+    padding: 5px 7px;
+    font-size: {small_font};
+    font-weight: 700;
+}}
+
+QScrollBar:vertical {{
+    background: transparent;
+    width: 7px;
+    margin: 2px 1px 2px 1px;
+}}
+QScrollBar::handle:vertical {{
+    background: {scroll_handle};
+    min-height: 28px;
+    border-radius: 3px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {scroll_hover};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+}}
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 7px;
+    margin: 1px 2px 1px 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background: {scroll_handle};
+    min-width: 28px;
+    border-radius: 3px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: {scroll_hover};
+}}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+    width: 0px;
+}}
+QSplitter::handle {{
+    background-color: {border};
+}}
+QSplitter::handle:hover {{
+    background-color: {accent};
+}}
+"""
+
+
+def get_theme_qss(theme_id: str, density: str = "comfortable") -> str:
+    """Retrieves the compiled QSS stylesheet + Modern Clean Studio Overlay for the specified theme."""
+    t = get_theme(theme_id)
+    return t["qss"] + "\n" + build_modern_ui_overlay_qss(t, density=density)

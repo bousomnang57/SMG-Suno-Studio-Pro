@@ -5,10 +5,9 @@ Presents interactive gauges, energy curve breakdown, and actionable hit recommen
 
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QProgressBar, QScrollArea, QWidget, QFrame, QGridLayout
+    QScrollArea, QWidget, QFrame, QGridLayout
 )
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QColor
 from app.hit_analyzer import HitAnalyzer
 from app.ui.styles import get_theme
 
@@ -127,13 +126,13 @@ class HitAnalyzerDialog(QDialog):
                 bar.setStyleSheet(f"background: qlineargradient(x1:0, y1:1, x2:0, y2:0, stop:0 #4f46e5, stop:1 #ec4899); border-radius: 4px;")
 
                 lbl_val = QLabel(f"{val}%")
-                lbl_val.setStyleSheet(f"font-size: 9px; font-weight: 700; color: {text_muted};")
+                lbl_val.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {text_muted};")
                 lbl_val.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
                 sec_name = s.get("name", "Sec")
                 lbl_sec = QLabel(sec_name[:11])
                 lbl_sec.setToolTip(s.get("full_name", sec_name))
-                lbl_sec.setStyleSheet(f"font-size: 9.5px; font-weight: 600; color: {text_primary};")
+                lbl_sec.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {text_primary};")
                 lbl_sec.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
                 col_box.addWidget(lbl_val)

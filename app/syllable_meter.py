@@ -4,7 +4,6 @@ Supports multilingual texts including English, Romance languages, CJK, and Indic
 """
 
 import re
-import unicodedata
 
 def is_cjk(char: str) -> bool:
     """Check if character is Chinese, Japanese Kana, or Korean Hangul."""

@@ -5,15 +5,12 @@ Exports Standard Type 1 MIDI with embedded Lyric Meta-Events (0x05)
 and Standard MusicXML 3.1 Sheet Music for MuseScore, Sibelius, Finale, and DAWs.
 """
 
-import os
 import re
 import math
 import struct
 import wave
-import tempfile
 import xml.etree.ElementTree as ET
-from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 import numpy as np
 
 # Scale definitions (semitone intervals from root)

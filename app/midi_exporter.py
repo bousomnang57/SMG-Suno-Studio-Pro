@@ -6,7 +6,7 @@ Zero external dependencies required.
 """
 
 from pathlib import Path
-from typing import List, Dict
+from typing import List
 
 # MIDI Note Numbers (Octave 4)
 ROOT_TO_MIDI = {
@@ -175,6 +175,67 @@ class MidiExporter:
         track_chunk.extend(len(track_events).to_bytes(4, byteorder="big"))
         track_chunk.extend(track_events)
 
+        with open(filepath, "wb") as f:
+            f.write(header)
+            f.write(track_chunk)
+
+    @staticmethod
+    def export_notes_track(
+        filepath: str,
+        track_name: str,
+        note_events: List[tuple],
+        bpm: int = 120,
+        channel: int = 0,
+    ) -> None:
+        """
+        Writes arbitrary monophonic/polyphonic note events [(start_sec, dur_sec, midi_note, vel)]
+        into a Standard MIDI File (.mid Type 0). Use channel=9 for GM Drums (36=Kick, 38=Snare).
+        """
+        ticks_per_quarter = 480
+        ch = max(0, min(15, int(channel)))
+        sec_per_beat = 60.0 / float(max(30, min(300, bpm)))
+        ticks_per_sec = float(ticks_per_quarter) / sec_per_beat
+
+        raw_msgs = []
+        for ev in (note_events or []):
+            if len(ev) < 3:
+                continue
+            st_s = max(0.0, float(ev[0]))
+            dur_s = max(0.04, float(ev[1]))
+            note = max(0, min(127, int(ev[2])))
+            vel = max(1, min(127, int(ev[3]) if len(ev) > 3 else 96))
+            t_on = int(round(st_s * ticks_per_sec))
+            t_off = max(t_on + 24, int(round((st_s + dur_s) * ticks_per_sec)))
+            raw_msgs.append((t_on, 1, bytes([0x90 | ch, note, vel])))
+            raw_msgs.append((t_off, 0, bytes([0x80 | ch, note, 0x00])))
+        raw_msgs.sort(key=lambda item: (item[0], item[1]))
+
+        track_events = bytearray()
+        t_bytes = (track_name or "SMG MIDI").encode("utf-8")[:64]
+        track_events.extend(b"\x00\xFF\x03" + _encode_var_length(len(t_bytes)) + t_bytes)
+        track_events.extend(b"\x00\xFF\x58\x04\x04\x02\x18\x08")
+        us_per_beat = int(60_000_000 / max(30, min(300, bpm)))
+        track_events.extend(b"\x00\xFF\x51\x03" + us_per_beat.to_bytes(3, byteorder="big"))
+
+        last_t = 0
+        for t_abs, _, payload in raw_msgs:
+            delta = max(0, t_abs - last_t)
+            track_events.extend(_encode_var_length(delta))
+            track_events.extend(payload)
+            last_t = t_abs
+        track_events.extend(b"\x00\xFF\x2F\x00")
+
+        header = bytearray(b"MThd")
+        header.extend((6).to_bytes(4, byteorder="big"))
+        header.extend((0).to_bytes(2, byteorder="big"))
+        header.extend((1).to_bytes(2, byteorder="big"))
+        header.extend(ticks_per_quarter.to_bytes(2, byteorder="big"))
+
+        track_chunk = bytearray(b"MTrk")
+        track_chunk.extend(len(track_events).to_bytes(4, byteorder="big"))
+        track_chunk.extend(track_events)
+
+        Path(filepath).parent.mkdir(parents=True, exist_ok=True)
         with open(filepath, "wb") as f:
             f.write(header)
             f.write(track_chunk)

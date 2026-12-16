@@ -6,8 +6,6 @@ Vocal Topline Guide (.mid with embedded lyrics), MusicXML Sheet Music (.musicxml
 and High-Resolution Album Cover Artwork (.png).
 """
 
-import os
-import json
 import zipfile
 import tempfile
 from pathlib import Path

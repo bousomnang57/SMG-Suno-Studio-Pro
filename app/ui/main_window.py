@@ -9,12 +9,12 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QSplitter, QFileDialog, QMessageBox,
     QStatusBar, QMenu, QApplication, QDialog, QListWidget, QListWidgetItem,
-    QStackedWidget, QFrame, QComboBox, QLayout
+    QStackedWidget, QFrame, QComboBox
 )
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut
 
-from app.config import config_manager, GEMINI_MODELS, get_asset_path, APP_VERSION, DEFAULT_UPDATE_URL
+from app.config import config_manager, AI_MODELS, is_openai_model, is_claude_model, get_asset_path, APP_VERSION, DEFAULT_UPDATE_URL
 from app.license_manager import license_manager
 from app.ui.generator_panel import GeneratorPanel
 from app.ui.editor_panel import EditorPanel
@@ -26,7 +26,8 @@ from app.ui.batch_generator_view import BatchGeneratorView
 from app.ui.suno_browser_view import SunoBrowserView
 from app.ui.suno_downloader_dialog import SunoLinkDownloadDialog
 from app.ui.select_only_guard import install_select_only_guard
-from app.ui.styles import STUDIO_THEMES, get_theme
+from app.ui.studio_sidebar import StudioSidebar
+from app.ui.styles import STUDIO_THEMES, get_theme, get_theme_qss
 from app.gemini_client import (
     GenerateLyricWorker, RewriteWorker, RhymeWorker, SunoPromptWorker
 )
@@ -80,8 +81,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("SMG Suno AI Lyric Writer — Global Music Studio")
-        self.resize(1380, 880)
-        self.setMinimumSize(1020, 680)
+        self.resize(1380, 860)
+        self.setMinimumSize(980, 660)
 
         # Set Window Icon
         logo_path = get_asset_path("logo.png")
@@ -97,19 +98,27 @@ class MainWindow(QMainWindow):
         elif self.current_theme in ["light", "modern_light"]:
             self.current_theme = "canvas_light"
         self.is_dark_theme = get_theme(self.current_theme)["is_dark"]
+        self.ui_density = str(config_manager.get("ui_density", "comfortable") or "comfortable").lower()
+        if self.ui_density not in ("comfortable", "compact"):
+            self.ui_density = "comfortable"
         self.latest_update_info = None
         self.update_check_worker = None
 
         self._init_ui()
         self._setup_global_shortcuts()
         self._connect_panels()
-        self._apply_all_themes(self.current_theme)
         self._load_last_session()
         install_select_only_guard(QApplication.instance(), self)
 
         # Check for updates in background (2.5s delay to keep UI boot instantaneous)
         if config_manager.get("auto_check_updates", True):
             QTimer.singleShot(2500, self._check_updates_startup)
+
+        # Clean-PC crash-recovery autosave timer (45s interval)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._save_autosave_draft_tick)
+        self._autosave_timer.start(45000)
+        self._update_pipeline_status()
 
     def _init_ui(self):
         central = QWidget()
@@ -118,13 +127,17 @@ class MainWindow(QMainWindow):
         master_layout.setContentsMargins(0, 0, 0, 0)
         master_layout.setSpacing(0)
 
-        # Header Bar (Zone 1: Brand & Stage | Zone 2: Mode Switcher | Zone 3: Production & Utility Capsules)
+        # Left sidebar navigation (grouped modes; users can hide modes they don't use)
+        self.sidebar = StudioSidebar(self)
+        self.sidebar.mode_selected.connect(self._set_studio_mode)
+        self.sidebar.hidden_modes_changed.connect(self._on_hidden_modes_changed)
+        (self.btn_mode_wizard, self.btn_mode_visual, self.btn_mode_batch, self.btn_mode_editor,
+         self.btn_mode_clone, self.btn_mode_suno, self.btn_mode_master, self.btn_mode_distro) = (
+            self.sidebar.mode_buttons[i] for i in range(8))
+
+        # Header Bar (Brand | Quick Actions | Production & Utility Capsules)
         header = self._create_header_bar()
         master_layout.addWidget(header)
-
-        # Contextual Studio Workflow Ribbon
-        self.workflow_ribbon = self._create_workflow_ribbon()
-        master_layout.addWidget(self.workflow_ribbon)
 
         # Stacked Widget: Easy Wizard vs Visual Studio vs Batch vs Lyric Editor vs Clone
         self.stack = QStackedWidget()
@@ -157,6 +170,8 @@ class MainWindow(QMainWindow):
         self.suno_browser_view = SunoBrowserView(parent=self, theme_key=self.current_theme)
         self.suno_browser_view.load_audio_into_editor_requested.connect(self._load_downloaded_suno_audio_into_editor)
         self.suno_browser_view.load_audio_into_master_requested.connect(self._load_audio_into_mastering_studio)
+        self.suno_browser_view.auto_queue_master_requested.connect(self._quiet_queue_suno_download_to_master)
+        self.suno_browser_view.import_all_suno_downloads_requested.connect(self._import_all_suno_downloads_to_master)
         self.suno_browser_view.open_floating_hud_requested.connect(self._open_suno_hud)
         self.suno_browser_view.pull_from_studio_requested.connect(lambda: self._sync_tracks_into_suno_browser(prefer_batch=False))
         self.suno_browser_view.open_link_downloader_requested.connect(self._open_suno_link_downloader)
@@ -170,6 +185,8 @@ class MainWindow(QMainWindow):
         self.master_view.send_to_editor_requested.connect(self._on_master_sent_to_editor)
         self.master_view.send_to_distro_requested.connect(self._on_master_sent_to_distro)
         self.master_view.send_to_distro_configured.connect(self._on_master_sent_to_distro_configured)
+        if hasattr(self.master_view, "target_distributor_changed"):
+            self.master_view.target_distributor_changed.connect(self._on_master_target_distro_changed)
         self.master_view.switch_to_suno_requested.connect(lambda: self._set_studio_mode(5))
         self.stack.addWidget(self.master_view)
 
@@ -180,54 +197,32 @@ class MainWindow(QMainWindow):
         self.distro_view.pull_from_batch_requested.connect(self._sync_batch_into_distro)
         self.distro_view.pull_from_editor_requested.connect(self._sync_editor_into_distro)
         self.distro_view.toggle_fullscreen_requested.connect(self._on_suno_fullscreen_toggled)
+        self.master_view.keep_to_distro_quietly.connect(self._on_master_kept_quietly)
+        self.distro_view.add_master_release_step(self.master_view.release_page)
+        self.master_view.vault_updated.connect(self.distro_view.refresh_vault_table)
+        self.distro_view.vault_updated.connect(self.master_view._refresh_vault_summary)
         self.stack.addWidget(self.distro_view)
 
-        master_layout.addWidget(self.stack, stretch=1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self.sidebar)
+        body.addWidget(self.stack, stretch=1)
+        master_layout.addLayout(body, stretch=1)
 
-        # Status Bar
+        # Status Bar (hosts slim live mode & pipeline status pills to free vertical studio canvas)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self._update_status_bar()
-
-        # Set initial studio mode
-        self._set_studio_mode(0)
-
-    def _create_workflow_ribbon(self) -> QWidget:
-        self.workflow_ribbon = QFrame()
-        self.workflow_ribbon.setObjectName("workflowRibbon")
-        self.workflow_ribbon.setFixedHeight(30)
-
-        r_layout = QHBoxLayout(self.workflow_ribbon)
-        r_layout.setContentsMargins(12, 0, 12, 0)
-        r_layout.setSpacing(10)
-
         self.lbl_ribbon_info = QLabel("🗺️ Wizard Studio • Step-by-step guided song creation")
         self.lbl_ribbon_info.setObjectName("lblRibbonInfo")
-        r_layout.addWidget(self.lbl_ribbon_info)
+        self.lbl_pipeline_stage = QLabel("⚡ 1.Lyrics ○ → 2.Suno ○ → 3.Master ○ → 4.Distro ○")
+        self.lbl_pipeline_stage.setToolTip("Live Studio Pipeline tracker from Lyrics -> Suno -> Pro Master -> Distribution Vault")
+        self.status_bar.addPermanentWidget(self.lbl_ribbon_info)
+        self.status_bar.addPermanentWidget(self.lbl_pipeline_stage)
+        self._update_status_bar()
 
-        r_layout.addStretch(1)
-
-        self.lbl_ribbon_hint = QLabel("Ctrl+S Save  •  Ctrl+U Suno HUD  •  Ctrl+1..8 Modes  •  Ctrl+F Focus  •  Ctrl+E Export")
-        self.lbl_ribbon_hint.setObjectName("lblRibbonHint")
-        r_layout.addWidget(self.lbl_ribbon_hint)
-
-        self.btn_ribbon_suno_hud = QPushButton("🚀 Suno HUD")
-        self.btn_ribbon_suno_hud.setObjectName("btnRibbonSunoHud")
-        self.btn_ribbon_suno_hud.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_suno_hud.setFixedHeight(22)
-        self.btn_ribbon_suno_hud.setToolTip("Open Always-On-Top Floating Suno Quick-Paste Companion HUD & suno.com/create [Ctrl+U]")
-        self.btn_ribbon_suno_hud.setStyleSheet("background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 5px; font-weight: 800; font-size: 10px; padding: 0px 8px;")
-        self.btn_ribbon_suno_hud.clicked.connect(self._open_suno_hud)
-        r_layout.addWidget(self.btn_ribbon_suno_hud)
-
-        self.btn_ribbon_action = QPushButton("✍️ Open in Editor ➔")
-        self.btn_ribbon_action.setObjectName("btnRibbonAction")
-        self.btn_ribbon_action.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_action.setFixedHeight(22)
-        self.btn_ribbon_action.clicked.connect(self._on_ribbon_action_clicked)
-        r_layout.addWidget(self.btn_ribbon_action)
-
-        return self.workflow_ribbon
+        # Set initial studio mode (first mode the user has not hidden)
+        self._set_studio_mode(self.sidebar.first_visible_mode())
 
     def _create_editor_workbench(self) -> QWidget:
         container = QWidget()
@@ -244,7 +239,7 @@ class MainWindow(QMainWindow):
         wb_layout.setSpacing(8)
 
         # Left Toggle: Hide/Show Generator Panel
-        self.btn_toggle_generator = QPushButton("◀ Generator Panel")
+        self.btn_toggle_generator = QPushButton("◀ Panel")
         self.btn_toggle_generator.setCheckable(True)
         self.btn_toggle_generator.setChecked(True)
         self.btn_toggle_generator.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -253,7 +248,7 @@ class MainWindow(QMainWindow):
         wb_layout.addWidget(self.btn_toggle_generator)
 
         # Focus Mode Button (Full Width Distraction-Free Lyricist View)
-        self.btn_focus_mode = QPushButton("🎯 Focus Mode")
+        self.btn_focus_mode = QPushButton("🎯 Focus")
         self.btn_focus_mode.setCheckable(True)
         self.btn_focus_mode.setChecked(False)
         self.btn_focus_mode.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -269,13 +264,13 @@ class MainWindow(QMainWindow):
         wb_layout.addWidget(self.lbl_editor_status)
 
         # Dual Suno Quick-Copy Capsule (1. Style + 2. Lyrics)
-        self.btn_suno_copy_style = QPushButton("1. Copy Style")
+        self.btn_suno_copy_style = QPushButton("1. Style")
         self.btn_suno_copy_style.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_suno_copy_style.setToolTip("Copy active Suno/Udio Style Prompt to clipboard")
         self.btn_suno_copy_style.clicked.connect(self._quick_copy_suno_style)
         wb_layout.addWidget(self.btn_suno_copy_style)
 
-        self.btn_suno_copy_quick = QPushButton("2. Copy Lyrics")
+        self.btn_suno_copy_quick = QPushButton("2. Lyrics")
         self.btn_suno_copy_quick.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_suno_copy_quick.setToolTip("Copy formatted lyrics directly to clipboard for Suno AI [Ctrl+Shift+C]")
         self.btn_suno_copy_quick.clicked.connect(self._quick_copy_suno)
@@ -284,7 +279,7 @@ class MainWindow(QMainWindow):
         wb_layout.addStretch(1)
 
         # Right Toggle: Hide/Show Tools Panel
-        self.btn_toggle_tools = QPushButton("Tools Panel ▶")
+        self.btn_toggle_tools = QPushButton("Tools ▶")
         self.btn_toggle_tools.setCheckable(True)
         self.btn_toggle_tools.setChecked(True)
         self.btn_toggle_tools.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -425,7 +420,13 @@ class MainWindow(QMainWindow):
             import re
             chords = re.findall(r'\[([A-G][#b]?(?:m|maj|min|dim|aug|sus[24]?|[0-9])*(?:/[A-G][#b]?)?)\]', lyrics)
             chord_count = len(set(chords))
-            self.lbl_editor_status.setText(f"📝 {word_count} Words • {line_count} Lines • {chord_count} Chords")
+            human_tag = ""
+            if word_count >= 10:
+                from app.humanizer_engine import HumanizerEngine
+                h_res = HumanizerEngine.score_human_authenticity(lyrics)
+                human_tag = f" • 👤 Human {h_res['overall_score']}%"
+            self.lbl_editor_status.setText(f"📝 {word_count} Words • {line_count} Lines • {chord_count} Chords{human_tag}")
+            self._update_pipeline_status()
         except Exception:
             pass
 
@@ -512,16 +513,20 @@ class MainWindow(QMainWindow):
     def _create_header_bar(self) -> QWidget:
         self.header_frame = QFrame()
         self.header_frame.setObjectName("mainHeaderBar")
-        layout = QHBoxLayout(self.header_frame)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(8)
+        header_vbox = QVBoxLayout(self.header_frame)
+        header_vbox.setContentsMargins(10, 4, 10, 4)
+        header_vbox.setSpacing(4)
 
-        # ── Zone 1: Compact Modern Brand Identity (Left) ──
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(8)
+
+        # ── Zone 1: Compact Modern Brand Identity (Top-Left) ──
         brand_box = QHBoxLayout()
-        brand_box.setSpacing(8)
+        brand_box.setSpacing(7)
 
         self.avatar_lbl = QLabel()
-        self.avatar_lbl.setFixedSize(32, 32)
+        self.avatar_lbl.setFixedSize(28, 28)
         self.avatar_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._update_brand_logo()
         brand_box.addWidget(self.avatar_lbl)
@@ -537,200 +542,147 @@ class MainWindow(QMainWindow):
         title_col.addWidget(self.header_sub_lbl)
         brand_box.addLayout(title_col)
 
-        layout.addLayout(brand_box)
-        layout.addStretch(1)
+        top_row.addLayout(brand_box)
+        top_row.addStretch(1)
 
-        # ── Zone 2: Segmented Studio Mode Navigator (Center) ──
-        self.header_mode_box = QFrame()
-        self.header_mode_box.setObjectName("headerModeBox")
-        mb_layout = QHBoxLayout(self.header_mode_box)
-        mb_layout.setContentsMargins(3, 3, 3, 3)
-        mb_layout.setSpacing(2)
 
-        self.btn_mode_wizard = QPushButton("🗺️ Wizard")
-        self.btn_mode_wizard.setToolTip("🗺️ Easy Songwriting Wizard — 5-Step Guided Roadmap [Ctrl+1]")
-        self.btn_mode_wizard.setCheckable(True)
-        self.btn_mode_wizard.setChecked(True)
-        self.btn_mode_wizard.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_wizard.clicked.connect(lambda: self._set_studio_mode(0))
+        self.btn_ribbon_suno_hud = QPushButton("🚀 Suno HUD")
+        self.btn_ribbon_suno_hud.setObjectName("btnRibbonSunoHud")
+        self.btn_ribbon_suno_hud.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ribbon_suno_hud.setFixedHeight(26)
+        self.btn_ribbon_suno_hud.setToolTip("Open Always-On-Top Floating Suno Quick-Paste Companion HUD & suno.com/create [Ctrl+U]")
+        self.btn_ribbon_suno_hud.setStyleSheet("background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 6px; font-weight: 800; font-size: 10.5px; padding: 0px 9px;")
+        self.btn_ribbon_suno_hud.clicked.connect(self._open_suno_hud)
+        top_row.addWidget(self.btn_ribbon_suno_hud)
 
-        self.btn_mode_visual = QPushButton("🎨 Visual")
-        self.btn_mode_visual.setToolTip("🎨 Visual Arranger & Suno Formula Studio [Ctrl+2]")
-        self.btn_mode_visual.setCheckable(True)
-        self.btn_mode_visual.setChecked(False)
-        self.btn_mode_visual.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_visual.clicked.connect(lambda: self._set_studio_mode(1))
+        self.btn_ribbon_action = QPushButton("✍️ Open in Editor ➔")
+        self.btn_ribbon_action.setObjectName("btnRibbonAction")
+        self.btn_ribbon_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ribbon_action.setFixedHeight(26)
+        self.btn_ribbon_action.clicked.connect(self._on_ribbon_action_clicked)
+        top_row.addWidget(self.btn_ribbon_action)
 
-        self.btn_mode_batch = QPushButton("⚡ Batch")
-        self.btn_mode_batch.setToolTip("⚡ Batch Studio Pro — Multi-Song Album & Hit Generator [Ctrl+3]")
-        self.btn_mode_batch.setCheckable(True)
-        self.btn_mode_batch.setChecked(False)
-        self.btn_mode_batch.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_batch.clicked.connect(lambda: self._set_studio_mode(2))
-
-        self.btn_mode_editor = QPushButton("✍️ Editor")
-        self.btn_mode_editor.setToolTip("✍️ Lyric Editor Workbench — 3-Pane DAW Lyric & Chord Studio [Ctrl+4]")
-        self.btn_mode_editor.setCheckable(True)
-        self.btn_mode_editor.setChecked(False)
-        self.btn_mode_editor.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_editor.clicked.connect(lambda: self._set_studio_mode(3))
-
-        self.btn_mode_clone = QPushButton("🧬 Clone")
-        self.btn_mode_clone.setToolTip("🧬 Song DNA & Meaning Cloner Workstation [Ctrl+5]")
-        self.btn_mode_clone.setCheckable(True)
-        self.btn_mode_clone.setChecked(False)
-        self.btn_mode_clone.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_clone.clicked.connect(lambda: self._set_studio_mode(4))
-
-        self.btn_mode_suno = QPushButton("🌐 Suno")
-        self.btn_mode_suno.setToolTip("🌐 Suno Browser Studio (Auto-Fill & Direct Creation) [Ctrl+6]")
-        self.btn_mode_suno.setCheckable(True)
-        self.btn_mode_suno.setChecked(False)
-        self.btn_mode_suno.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_suno.clicked.connect(lambda: self._set_studio_mode(5))
-
-        self.btn_mode_master = QPushButton("🎛️ Master")
-        self.btn_mode_master.setToolTip("🎛️ Pro Mastering Studio & Suno Audio Fixer [Ctrl+7]")
-        self.btn_mode_master.setCheckable(True)
-        self.btn_mode_master.setChecked(False)
-        self.btn_mode_master.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_master.clicked.connect(lambda: self._set_studio_mode(6))
-
-        self.btn_mode_distro = QPushButton("🚀 Distro")
-        self.btn_mode_distro.setToolTip("🚀 DistroKid & TuneCore Auto-Upload Studio (Single & Album) [Ctrl+8]")
-        self.btn_mode_distro.setCheckable(True)
-        self.btn_mode_distro.setChecked(False)
-        self.btn_mode_distro.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode_distro.clicked.connect(lambda: self._set_studio_mode(7))
-
-        for btn in [self.btn_mode_wizard, self.btn_mode_visual, self.btn_mode_batch, self.btn_mode_editor, self.btn_mode_clone, self.btn_mode_suno, self.btn_mode_master, self.btn_mode_distro]:
-            btn.setFixedWidth(62)
-            btn.setFixedHeight(28)
-            mb_layout.addWidget(btn)
-
-        layout.addWidget(self.header_mode_box)
-        layout.addStretch(1)
-
-        # ── Zone 3: Grouped Production & Utility Capsules (Right) ──
+        # ── Zone 3: Grouped Production & Utility Capsules (Top-Right) ──
         right_box = QHBoxLayout()
-        right_box.setSpacing(6)
-        right_box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        right_box.setSpacing(5)
 
-        # Production Capsule (New, Export)
+        # Production Capsule (New, File, Export)
         self.capsule_prod = QFrame()
         self.capsule_prod.setObjectName("headerCapsuleProd")
         cp_layout = QHBoxLayout(self.capsule_prod)
         cp_layout.setContentsMargins(3, 2, 3, 2)
         cp_layout.setSpacing(3)
-        cp_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         self.header_btn_new = QPushButton("➕ New")
-        self.header_btn_new.setMinimumWidth(62)
-        self.header_btn_new.setFixedHeight(28)
+        self.header_btn_new.setMinimumWidth(52)
+        self.header_btn_new.setFixedHeight(26)
         self.header_btn_new.setToolTip("New Lyric Project (បទថ្មី) [Ctrl+N]")
         self.header_btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_new.clicked.connect(self._new_song)
         cp_layout.addWidget(self.header_btn_new)
 
-        self.btn_export = QPushButton("💾 Export ▾")
-        self.btn_export.setFixedHeight(28)
+        self.btn_file = QPushButton("📁 File ▾")
+        self.btn_file.setFixedHeight(26)
+        self.btn_file.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_file.setToolTip("Open, save and import projects")
+        self.file_menu = QMenu(self)
+        self.file_menu.addAction("Open Project / Lyrics…\tCtrl+O", self._open_file)
+        self.file_menu.addAction("Save Project\tCtrl+S", self._save_project)
+        self.file_menu.addAction("Save Project As…\tCtrl+Shift+S", self._save_project_as)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction("Download Suno Song by Link…\tCtrl+Shift+D", self._open_suno_link_downloader)
+        self.btn_file.setMenu(self.file_menu)
+        cp_layout.addWidget(self.btn_file)
+
+        self.btn_export = QPushButton("📤 Export ▾")
+        self.btn_export.setFixedHeight(26)
         self.btn_export.setObjectName("accentButton")
         self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export.setToolTip("Save / Open Studio Project (.smgsong) or Export song formats [Ctrl+E]")
+        self.btn_export.setToolTip("Export lyrics, sheet music, media and release kits [Ctrl+E]")
         self.export_menu = QMenu(self)
-        self.export_menu.addAction("💾 Save Studio Project (.smgsong)  [Ctrl+S]", self._save_project)
-        self.export_menu.addAction("💾 Save Project As...  [Ctrl+Shift+S]", self._save_project_as)
-        self.export_menu.addAction("📂 Open Project / Lyrics (.smgsong, .txt, .lrc)  [Ctrl+O]", self._open_file)
+        m_lyrics = self.export_menu.addMenu("📄 Lyrics && Lead Sheets")
+        m_lyrics.addAction("Subtitles (.srt) for YouTube / TikTok", lambda: self._export("srt"))
+        m_lyrics.addAction("Timed Karaoke (.lrc)", lambda: self._export("lrc"))
+        m_lyrics.addAction("Singer Sheet, vocals only (.txt)", lambda: self._export("vocal"))
+        m_lyrics.addAction("ChordPro Lead Sheet (.cho)", lambda: self._export("chordpro"))
+        m_lyrics.addSeparator()
+        m_lyrics.addAction("Printable Lead Sheet (.pdf)", lambda: self._export("pdf"))
+        m_lyrics.addAction("Printable Lead Sheet (.html)", lambda: self._export("html"))
+        m_lyrics.addAction("Structured Data (.json)", lambda: self._export("json"))
+        m_music = self.export_menu.addMenu("🎼 Music Notation")
+        m_music.addAction("Vocal Topline MIDI with Lyrics (.mid)", self._export_topline_midi)
+        m_music.addAction("MusicXML Sheet Music (.musicxml)", self._export_musicxml)
+        m_media = self.export_menu.addMenu("🎬 Media && Promo")
+        m_media.addAction("Album Cover Artwork (.png)", self._export_album_cover)
+        m_media.addAction("Music Video / 30s Reel (.mp4)…", self._open_music_video_dialog)
+        m_media.addAction("Release Promo && Spotify Pitch Pack…", self._open_promo_kit_dialog)
         self.export_menu.addSeparator()
-        self.export_menu.addAction("📄 Export Video Subtitles (.srt - YouTube / TikTok)", lambda: self._export("srt"))
-        self.export_menu.addAction("🎵 Export Timed Karaoke (.lrc - Spotify / Players)", lambda: self._export("lrc"))
-        self.export_menu.addAction("🎤 Export Clean Singer Sheet (.txt - Vocals Only)", lambda: self._export("vocal"))
-        self.export_menu.addAction("🎸 Export ChordPro Lead Sheet (.cho - Music Stands)", lambda: self._export("chordpro"))
-        self.export_menu.addAction("Export as Printable PDF Lead Sheet (.pdf)", lambda: self._export("pdf"))
-        self.export_menu.addAction("Export as Printable HTML Lead Sheet (.html)", lambda: self._export("html"))
-        self.export_menu.addAction("Export as Structured JSON (.json)", lambda: self._export("json"))
-        self.export_menu.addSeparator()
-        self.export_menu.addAction("🎼 Export Vocal Topline MIDI (.mid with Lyrics)", self._export_topline_midi)
-        self.export_menu.addAction("📄 Export MusicXML Sheet Music (.musicxml)", self._export_musicxml)
-        self.export_menu.addAction("🖼️ Export Album Cover Artwork (.png)", self._export_album_cover)
-        self.export_menu.addSeparator()
-        self.export_menu.addAction("📦 Export Suno & Udio Production Bundle (.zip)", self._export_bundle)
-        self.export_menu.addSeparator()
-        self.export_menu.addAction("📥 Download Suno Music by Link...  [Ctrl+Shift+D]", self._open_suno_link_downloader)
+        self.export_menu.addAction("📦 Suno && Udio Production Bundle (.zip)", self._export_bundle)
         self.btn_export.setMenu(self.export_menu)
         cp_layout.addWidget(self.btn_export)
         right_box.addWidget(self.capsule_prod)
 
-        # Utilities Capsule (Model, History, Theme, Settings, Update, Pro)
+        # Utilities Capsule (Model, Settings, Update pill, More ⋯)
         self.capsule_util = QFrame()
         self.capsule_util.setObjectName("headerCapsuleUtil")
         cu_layout = QHBoxLayout(self.capsule_util)
         cu_layout.setContentsMargins(3, 2, 3, 2)
         cu_layout.setSpacing(3)
-        cu_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         # Quick Model Engine Selector (Clear legible width)
         self.header_model_combo = QComboBox()
-        self.header_model_combo.setFixedHeight(28)
+        self.header_model_combo.setFixedHeight(26)
         self.header_model_combo.setFixedWidth(134)
-        self.header_model_combo.addItems(GEMINI_MODELS)
+        self.header_model_combo.addItems(AI_MODELS)
         current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.header_model_combo.findText(current_model)
         if idx >= 0:
             self.header_model_combo.setCurrentIndex(idx)
         else:
             self.header_model_combo.setCurrentText(current_model)
-        self.header_model_combo.setToolTip("Select Gemini Model Engine")
+        self.header_model_combo.setToolTip("Select AI Engine (Gemini / OpenAI GPT / Local Code)")
         self.header_model_combo.currentTextChanged.connect(self._on_header_model_changed)
         cu_layout.addWidget(self.header_model_combo)
 
-        self.header_btn_history = QPushButton("📜")
-        self.header_btn_history.setFixedWidth(34)
-        self.header_btn_history.setFixedHeight(28)
-        self.header_btn_history.setToolTip("Lyric Project History (ប្រវត្តិ) [Ctrl+H]")
-        self.header_btn_history.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header_btn_history.clicked.connect(self._open_history)
-        cu_layout.addWidget(self.header_btn_history)
-
-        self.header_btn_theme = QPushButton("🌌")
-        self.header_btn_theme.setFixedHeight(28)
-        self.header_btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header_btn_theme.setToolTip("Select Studio Theme (5 Modern Clean Palettes) [Ctrl+T]")
-        self.theme_menu = QMenu(self)
-        self._populate_theme_menu()
-        self.header_btn_theme.setMenu(self.theme_menu)
-        self._update_theme_btn_label()
-        cu_layout.addWidget(self.header_btn_theme)
-
         self.header_btn_settings = QPushButton("⚙️ Settings")
-        self.header_btn_settings.setFixedHeight(28)
+        self.header_btn_settings.setFixedHeight(26)
         self.header_btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_settings.setToolTip("Studio Settings & API Keys [Ctrl+,]")
         self.header_btn_settings.clicked.connect(self._open_settings)
         cu_layout.addWidget(self.header_btn_settings)
 
-        # In-App Live Auto-Updater Pill Button
+        # Update pill: only appears when a new version is found
         self.header_btn_update = QPushButton("🚀 Update")
         self.header_btn_update.setObjectName("headerBtnUpdate")
-        self.header_btn_update.setFixedHeight(28)
+        self.header_btn_update.setFixedHeight(26)
         self.header_btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_update.setToolTip("New update available! Click to view details, restart, or download installer")
         self.header_btn_update.clicked.connect(lambda: self._open_update_dialog())
-        self.header_btn_update.hide()  # Hidden until update is found
+        self.header_btn_update.hide()
         cu_layout.addWidget(self.header_btn_update)
 
-        # License Status & Activation Pill Button
-        self.header_btn_license = QPushButton("🔑 Pro")
-        self.header_btn_license.setObjectName("headerBtnLicense")
-        self.header_btn_license.setFixedHeight(28)
-        self.header_btn_license.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header_btn_license.clicked.connect(self._open_license_dialog)
-        cu_layout.addWidget(self.header_btn_license)
+        # More ⋯ menu: History, Theme & Density, Updates, License
+        self.header_btn_more = QPushButton("⋯")
+        self.header_btn_more.setFixedSize(34, 26)
+        self.header_btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header_btn_more.setToolTip("More: History, Theme, Updates, License")
+        self.more_menu = QMenu(self)
+        self.more_menu.addAction("📜 Project History…\tCtrl+H", self._open_history)
+        self.theme_menu = self.more_menu.addMenu("🎨 Theme")
+        self._populate_theme_menu()
+        self.more_menu.addSeparator()
+        self.more_menu.addAction("🔄 Check for Updates…", lambda: self._open_update_dialog())
+        self.act_license = self.more_menu.addAction("🔑 Activate Pro License…", self._open_license_dialog)
+        self.header_btn_more.setMenu(self.more_menu)
+        self._update_theme_btn_label()
+        cu_layout.addWidget(self.header_btn_more)
 
         right_box.addWidget(self.capsule_util)
-        layout.addLayout(right_box)
+        top_row.addLayout(right_box)
 
-        self._apply_header_theme(self.is_dark_theme)
+        header_vbox.addLayout(top_row)
+
+        self._apply_header_theme(self.current_theme)
         return self.header_frame
 
     def _update_brand_logo(self):
@@ -761,12 +713,27 @@ class MainWindow(QMainWindow):
             mark = "✓ " if is_active else "   "
             action = self.theme_menu.addAction(f"{mark}{t_data['icon']} {t_data['name']}")
             action.triggered.connect(lambda _, k=t_key: self.set_theme(k))
+        self.theme_menu.addSeparator()
+        cur_den = getattr(self, "ui_density", "comfortable")
+        for d_key, d_lbl in [("comfortable", "📐 Comfortable UI (Clear)"), ("compact", "📐 Compact UI (Laptop)")]:
+            d_mark = "✓ " if cur_den == d_key else "   "
+            act_d = self.theme_menu.addAction(f"{d_mark}{d_lbl}")
+            act_d.triggered.connect(lambda _, d=d_key: self.set_ui_density(d))
+
+    def set_ui_density(self, density: str):
+        d = "compact" if str(density or "").lower().strip() == "compact" else "comfortable"
+        self.ui_density = d
+        config_manager.set("ui_density", d)
+        self._applied_app_qss_theme = None
+        self._apply_all_themes(self.current_theme)
+        self._populate_theme_menu()
+        self._update_theme_btn_label()
+        self.status_bar.showMessage(f"Switched UI density to {d.title()}", 2500)
 
     def _update_theme_btn_label(self):
         t_data = get_theme(getattr(self, "current_theme", "obsidian"))
-        self.header_btn_theme.setText(f"{t_data['icon']} ▾")
-        self.header_btn_theme.setToolTip(f"Studio Theme: {t_data['name']}\nClick to select from 5 Modern Studio Themes")
-        self.header_btn_theme.setFixedWidth(46)
+        density = getattr(self, "ui_density", "comfortable").title()
+        self.theme_menu.setTitle(f"{t_data['icon']} Theme: {t_data['name']} · {density}")
 
     def set_theme(self, theme_id: str):
         t_data = get_theme(theme_id)
@@ -776,7 +743,9 @@ class MainWindow(QMainWindow):
 
         app = QApplication.instance()
         if app:
-            app.setStyleSheet(t_data["qss"])
+            den = getattr(self, "ui_density", "comfortable")
+            app.setStyleSheet(get_theme_qss(self.current_theme, density=den))
+            self._applied_app_qss_theme = (self.current_theme, den)
 
         self._apply_all_themes(self.current_theme)
         self._update_theme_btn_label()
@@ -800,6 +769,8 @@ class MainWindow(QMainWindow):
         t_data = get_theme(theme_key)
         self.is_dark_theme = t_data["is_dark"]
         self._update_brand_logo()
+        if hasattr(self, "sidebar"):
+            self.sidebar.apply_theme(theme_key)
 
         h_start = t_data.get("header_start", "#111424")
         h_end = t_data.get("header_end", "#0a0c16")
@@ -822,7 +793,7 @@ class MainWindow(QMainWindow):
                     padding: 4px 10px;
                 }}
             """)
-            self.header_title_lbl.setStyleSheet(f"font-size: 15px; font-weight: 800; color: {text_pri}; background: transparent;")
+            self.header_title_lbl.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {text_pri}; background: transparent;")
             self.header_sub_lbl.setStyleSheet(f"font-size: 11px; color: {sub_text}; font-weight: 600; background: transparent;")
             
             if hasattr(self, "header_stage_pill"):
@@ -830,39 +801,14 @@ class MainWindow(QMainWindow):
                     QLabel#headerStagePill {{
                         background: {bg_card};
                         color: {accent};
-                        font-size: 10px;
+                        font-size: 11px;
                         font-weight: 800;
-                        padding: 2px 8px;
-                        border-radius: 11px;
+                        padding: 3px 10px;
+                        border-radius: 12px;
                         border: 1px solid {accent_sec};
                     }}
                 """)
 
-            self.header_mode_box.setStyleSheet(f"background-color: {h_end}; border: 1px solid {border}; border-radius: 8px; padding: 2px;")
-            
-            mode_btn_qss = f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: {text_sec};
-                    font-weight: 700;
-                    padding: 4px 3px;
-                    border: none;
-                    border-radius: 6px;
-                    font-size: 10.5px;
-                }}
-                QPushButton:hover {{
-                    color: {text_pri};
-                    background-color: {btn_hover};
-                }}
-                QPushButton:checked {{
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent_sec}, stop:1 {accent});
-                    color: #ffffff;
-                    font-weight: 800;
-                    border: 1px solid {accent};
-                }}
-            """
-            for btn in [self.btn_mode_wizard, self.btn_mode_visual, self.btn_mode_batch, self.btn_mode_editor, self.btn_mode_clone, self.btn_mode_suno, self.btn_mode_master, self.btn_mode_distro]:
-                btn.setStyleSheet(mode_btn_qss)
 
             capsule_qss = f"""
                 QFrame {{
@@ -911,8 +857,10 @@ class MainWindow(QMainWindow):
                     border-color: {accent};
                 }}
             """
-            for b in [self.header_btn_new, self.btn_export, self.header_btn_history, self.header_btn_theme, self.header_btn_settings]:
+            for b in [self.header_btn_new, self.btn_file, self.btn_export, self.header_btn_settings]:
                 b.setStyleSheet(header_sub_btn_qss)
+            self.header_btn_more.setStyleSheet(
+                header_sub_btn_qss + "QPushButton { font-size: 13pt; padding: 0px; } QPushButton::menu-indicator { image: none; width: 0px; }")
             if hasattr(self, "header_btn_update"):
                 self.header_btn_update.setStyleSheet(f"""
                     QPushButton {{
@@ -930,19 +878,15 @@ class MainWindow(QMainWindow):
                     }}
                 """)
             self.export_menu.setStyleSheet(f"background-color: {bg_card}; color: {text_pri}; border: 1px solid {border_subtle}; padding: 4px;")
-            self.theme_menu.setStyleSheet(f"background-color: {bg_card}; color: {text_pri}; border: 1px solid {border_subtle}; padding: 4px;")
+            for m in (self.file_menu, self.more_menu):
+                m.setStyleSheet(f"background-color: {bg_card}; color: {text_pri}; border: 1px solid {border_subtle}; padding: 4px;")
             self._update_license_btn_style()
 
-            # Style Workflow Ribbon
-            if hasattr(self, "workflow_ribbon"):
-                self.workflow_ribbon.setStyleSheet(f"""
-                    QFrame#workflowRibbon {{
-                        background: {h_end};
-                        border-bottom: 1px solid {border};
-                    }}
-                """)
-                self.lbl_ribbon_info.setStyleSheet(f"color: {text_pri}; font-size: 11px; font-weight: 600; background: transparent;")
-                self.lbl_ribbon_hint.setStyleSheet(f"color: {text_sec}; font-size: 10px; font-weight: 500; background: transparent;")
+            if hasattr(self, "lbl_ribbon_info"):
+                self.lbl_ribbon_info.setStyleSheet(f"color: {text_sec}; font-size: 11px; font-weight: 600; padding: 0 8px; background: transparent;")
+            if hasattr(self, "lbl_pipeline_stage"):
+                self.lbl_pipeline_stage.setStyleSheet(f"color: {sub_text}; font-size: 11px; font-weight: 800; padding: 0 8px; background: transparent;")
+            if hasattr(self, "btn_ribbon_action"):
                 self.btn_ribbon_action.setStyleSheet(f"""
                     QPushButton#btnRibbonAction {{
                         background: {accent_sec};
@@ -1064,29 +1008,6 @@ class MainWindow(QMainWindow):
                     }
                 """)
 
-            self.header_mode_box.setStyleSheet("background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 2px;")
-            mode_btn_qss = """
-                QPushButton {
-                    background-color: transparent;
-                    color: #1e293b;
-                    font-weight: 700;
-                    padding: 4px 3px;
-                    border: none;
-                    border-radius: 6px;
-                    font-size: 10.5px;
-                }
-                QPushButton:hover {
-                    color: #2563eb;
-                    background-color: #e2e8f0;
-                }
-                QPushButton:checked {
-                    background-color: #2563eb;
-                    color: #ffffff;
-                    font-weight: 800;
-                }
-            """
-            for btn in [self.btn_mode_wizard, self.btn_mode_visual, self.btn_mode_batch, self.btn_mode_editor, self.btn_mode_clone, self.btn_mode_suno, self.btn_mode_master, self.btn_mode_distro]:
-                btn.setStyleSheet(mode_btn_qss)
 
             capsule_qss = """
                 QFrame {
@@ -1136,8 +1057,10 @@ class MainWindow(QMainWindow):
                     color: #2563eb;
                 }
             """
-            for b in [self.header_btn_new, self.btn_export, self.header_btn_history, self.header_btn_theme, self.header_btn_settings]:
+            for b in [self.header_btn_new, self.btn_file, self.btn_export, self.header_btn_settings]:
                 b.setStyleSheet(header_sub_btn_qss)
+            self.header_btn_more.setStyleSheet(
+                header_sub_btn_qss + "QPushButton { font-size: 13pt; padding: 0px; } QPushButton::menu-indicator { image: none; width: 0px; }")
             if hasattr(self, "header_btn_update"):
                 self.header_btn_update.setStyleSheet(f"""
                     QPushButton {{
@@ -1155,19 +1078,15 @@ class MainWindow(QMainWindow):
                     }}
                 """)
             self.export_menu.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
-            self.theme_menu.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
+            for m in (self.file_menu, self.more_menu):
+                m.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
             self._update_license_btn_style()
 
-            # Style Workflow Ribbon
-            if hasattr(self, "workflow_ribbon"):
-                self.workflow_ribbon.setStyleSheet("""
-                    QFrame#workflowRibbon {
-                        background: #f1f5f9;
-                        border-bottom: 1px solid #cbd5e1;
-                    }
-                """)
-                self.lbl_ribbon_info.setStyleSheet("color: #0f172a; font-size: 11px; font-weight: 700; background: transparent;")
-                self.lbl_ribbon_hint.setStyleSheet("color: #334155; font-size: 10px; font-weight: 600; background: transparent;")
+            if hasattr(self, "lbl_ribbon_info"):
+                self.lbl_ribbon_info.setStyleSheet("color: #334155; font-size: 11px; font-weight: 600; padding: 0 8px; background: transparent;")
+            if hasattr(self, "lbl_pipeline_stage"):
+                self.lbl_pipeline_stage.setStyleSheet("color: #0284c7; font-size: 11px; font-weight: 800; padding: 0 8px; background: transparent;")
+            if hasattr(self, "btn_ribbon_action"):
                 self.btn_ribbon_action.setStyleSheet("""
                     QPushButton#btnRibbonAction {
                         background: #2563eb;
@@ -1272,17 +1191,7 @@ class MainWindow(QMainWindow):
             self.suno_browser_view._exit_fullscreen_view()
         if index != 7 and hasattr(self, "distro_view") and getattr(self.distro_view, "_is_fullscreen_active", False):
             self.distro_view._exit_fullscreen_view()
-        self.btn_mode_wizard.setChecked(index == 0)
-        self.btn_mode_visual.setChecked(index == 1)
-        self.btn_mode_batch.setChecked(index == 2)
-        self.btn_mode_editor.setChecked(index == 3)
-        self.btn_mode_clone.setChecked(index == 4)
-        if hasattr(self, "btn_mode_suno"):
-            self.btn_mode_suno.setChecked(index == 5)
-        if hasattr(self, "btn_mode_master"):
-            self.btn_mode_master.setChecked(index == 6)
-        if hasattr(self, "btn_mode_distro"):
-            self.btn_mode_distro.setChecked(index == 7)
+        self.sidebar.set_current(index)
         self.stack.setCurrentIndex(index)
         if index == 2 and hasattr(self, "batch_view") and hasattr(self.batch_view, "_update_memory_ui"):
             self.batch_view._update_memory_ui()
@@ -1330,8 +1239,24 @@ class MainWindow(QMainWindow):
         elif index == 5 and hasattr(self, "suno_browser_view"):
             self._sync_tracks_into_suno_browser()
             self.suno_browser_view.ensure_browser_initialized()
+        elif index == 6 and hasattr(self, "master_view"):
+            if hasattr(self.master_view, "ensure_queue_hydrated"):
+                self.master_view.ensure_queue_hydrated()
         elif index == 7 and hasattr(self, "distro_view"):
+            if hasattr(self.distro_view, "ensure_session_hydrated"):
+                self.distro_view.ensure_session_hydrated()
             self.distro_view.ensure_browser_initialized()
+
+    def show_master_release_step(self) -> bool:
+        """Open Mode 8 on dock step '6.Master' (the Master view's release page)."""
+        if not hasattr(self, "distro_view"):
+            return False
+        self._set_studio_mode(7)
+        return self.distro_view.show_master_release_step()
+
+    def _on_hidden_modes_changed(self, hidden: list):
+        if self.stack.currentIndex() in hidden:
+            self._set_studio_mode(self.sidebar.first_visible_mode())
 
     def _setup_global_shortcuts(self):
         # Studio Modes 1-8
@@ -1381,8 +1306,8 @@ class MainWindow(QMainWindow):
         if is_fs:
             if hasattr(self, "header_frame"):
                 self.header_frame.hide()
-            if hasattr(self, "workflow_ribbon"):
-                self.workflow_ribbon.hide()
+            if hasattr(self, "sidebar"):
+                self.sidebar.hide()
             if hasattr(self, "status_bar"):
                 self.status_bar.hide()
             if not self.isFullScreen():
@@ -1390,8 +1315,8 @@ class MainWindow(QMainWindow):
         else:
             if hasattr(self, "header_frame"):
                 self.header_frame.show()
-            if hasattr(self, "workflow_ribbon"):
-                self.workflow_ribbon.show()
+            if hasattr(self, "sidebar"):
+                self.sidebar.show()
             if hasattr(self, "status_bar"):
                 self.status_bar.show()
             if self.isFullScreen():
@@ -1435,32 +1360,30 @@ class MainWindow(QMainWindow):
         self.is_dark_theme = is_dark
 
         app = QApplication.instance()
-        if app:
-            app.setStyleSheet(t_data["qss"])
+        den = getattr(self, "ui_density", "comfortable")
+        if app and getattr(self, "_applied_app_qss_theme", None) != (self.current_theme, den):
+            app.setStyleSheet(get_theme_qss(self.current_theme, density=den))
+            self._applied_app_qss_theme = (self.current_theme, den)
 
         self._apply_header_theme(theme_key)
-        if hasattr(self, "generator_panel"):
-            self.generator_panel.apply_theme(theme_key)
-        if hasattr(self, "editor_panel"):
-            self.editor_panel.apply_theme(theme_key)
-        if hasattr(self, "tools_panel"):
-            self.tools_panel.apply_theme(theme_key)
-        if hasattr(self, "visual_studio"):
-            self.visual_studio.apply_theme(theme_key)
-        if hasattr(self, "wizard_view"):
-            self.wizard_view.apply_theme(theme_key)
-        if hasattr(self, "batch_view"):
-            self.batch_view.apply_theme(theme_key)
-        if hasattr(self, "clone_view") and self.clone_view:
-            self.clone_view.apply_theme(theme_key)
-        if hasattr(self, "suno_browser_view") and self.suno_browser_view:
-            self.suno_browser_view.apply_theme(theme_key)
-        if hasattr(self, "master_view") and self.master_view:
-            self.master_view.apply_theme(theme_key)
-        if hasattr(self, "distro_view") and self.distro_view:
-            self.distro_view.apply_theme(theme_key)
-        if getattr(self, "suno_hud", None):
-            self.suno_hud.apply_theme(theme_key)
+        for attr in (
+            "generator_panel",
+            "editor_panel",
+            "tools_panel",
+            "visual_studio",
+            "wizard_view",
+            "batch_view",
+            "clone_view",
+            "suno_browser_view",
+            "master_view",
+            "distro_view",
+            "suno_hud",
+        ):
+            view = getattr(self, attr, None)
+            if view is not None and hasattr(view, "apply_theme"):
+                if getattr(view, "_last_applied_theme_key", None) != self.current_theme:
+                    view.apply_theme(theme_key)
+                    view._last_applied_theme_key = self.current_theme
 
     def _connect_panels(self):
         # Master Studio Transport Bar removed: each tab has its own dedicated controls
@@ -1486,6 +1409,10 @@ class MainWindow(QMainWindow):
         self.batch_view.open_visual_requested.connect(self._load_song_into_visual_arranger)
         if hasattr(self.batch_view, "suno_hud_requested"):
             self.batch_view.suno_hud_requested.connect(self._open_suno_hud)
+        if hasattr(self.batch_view, "send_to_distro_requested"):
+            self.batch_view.send_to_distro_requested.connect(self._send_batch_payload_to_distro)
+        if hasattr(self.batch_view, "send_to_suno_browser_requested"):
+            self.batch_view.send_to_suno_browser_requested.connect(self._send_batch_track_to_suno_browser)
 
         # Editor Panel signals
         self.editor_panel.visual_arranger_requested.connect(lambda: self._set_studio_mode(1))
@@ -1732,13 +1659,19 @@ class MainWindow(QMainWindow):
 
     def _on_generation_finished(self, title: str, lyrics: str):
         self.generator_panel.set_loading(False)
+        params = self.generator_panel.get_generation_parameters()
+        # Auto-Humanize & Anti-Cliché Gate before entering Editor
+        try:
+            from app.humanizer_engine import HumanizerEngine
+            lyrics = HumanizerEngine.humanize_lyrics_locally(lyrics, language=params.get("language", "English"))
+        except Exception:
+            pass
         self.editor_panel.set_title(title)
         self.editor_panel.set_lyrics(lyrics)
         self.wizard_view.set_generated_lyrics(title, lyrics)
-        self.status_bar.showMessage(f"Lyrics successfully generated: '{title}'", 5000)
+        self.status_bar.showMessage(f"Lyrics generated & Auto-Humanized: '{title}'", 5000)
 
         # Persist active session + deduplicated history + Global Song Vault across all tabs
-        params = self.generator_panel.get_generation_parameters()
         src_tab = getattr(self, "_last_gen_source_tab", "Studio")
         config_manager.set("last_title", title)
         config_manager.set("last_lyrics", lyrics)
@@ -1851,6 +1784,16 @@ class MainWindow(QMainWindow):
             style_prompt = self.tools_panel.suno_output.toPlainText().strip()
         if not style_prompt and hasattr(self, "visual_studio") and hasattr(self.visual_studio, "txt_suno_prompt"):
             style_prompt = self.visual_studio.txt_suno_prompt.toPlainText().strip()
+        lyrics_now = self.editor_panel.get_lyrics()
+        if not style_prompt and lyrics_now:
+            import re as _re_st
+            m_st = _re_st.search(r"^\s*\[(?:Style|Style\s*Prompt|Genre|Tags):\s*(.*?)\]\s*$", lyrics_now, _re_st.IGNORECASE | _re_st.MULTILINE)
+            if m_st:
+                style_prompt = m_st.group(1).strip()
+            else:
+                m_in = _re_st.search(r"^\s*\[Intro:\s*(.*?)\]\s*$", lyrics_now, _re_st.IGNORECASE | _re_st.MULTILINE)
+                if m_in:
+                    style_prompt = m_in.group(1).strip()
 
         negative_prompt = ""
         if hasattr(self, "visual_studio") and hasattr(self.visual_studio, "txt_negative"):
@@ -2099,8 +2042,38 @@ class MainWindow(QMainWindow):
 
     def _export_album_cover(self):
         title = self.editor_panel.get_title()
+        artist = "SMG Studio"
+        tracks = []
+        if hasattr(self, "distro_view"):
+            try:
+                if hasattr(self.distro_view, "txt_artist") and self.distro_view.txt_artist.text().strip():
+                    artist = self.distro_view.txt_artist.text().strip()
+                if getattr(self.distro_view, "tracks", None):
+                    tracks = list(self.distro_view.tracks)
+            except Exception:
+                pass
+        if not tracks and hasattr(self, "batch_view"):
+            try:
+                if getattr(self.batch_view, "all_songs", None):
+                    tracks = [{"title": s.get("title", "")} for s in self.batch_view.all_songs if s.get("title")]
+            except Exception:
+                pass
+        first_audio = ""
+        for tr in tracks:
+            ap = str(tr.get("audio_path") or "")
+            if ap and Path(ap).exists():
+                first_audio = ap
+                break
         from app.ui.cover_art_dialog import CoverArtDialog
-        dlg = CoverArtDialog(self, is_dark=self.is_dark_theme, title=title, lyrics=self.editor_panel.get_lyrics())
+        dlg = CoverArtDialog(
+            self,
+            is_dark=self.is_dark_theme,
+            title=title,
+            artist=artist,
+            lyrics=self.editor_panel.get_lyrics(),
+            tracks=tracks,
+            audio_path=first_audio,
+        )
         dlg.exec()
 
     def _open_history(self):
@@ -2227,13 +2200,17 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage("🚀 Suno Quick-Paste Companion HUD opened (Always-On-Top)", 3500)
 
     def _sync_tracks_into_suno_browser(self, prefer_batch: bool = True):
-        """Snapshot current active project or Batch Queue and load into Suno Browser Left Dock."""
+        """Snapshot current active project or Batch Queue into Suno Browser Left Dock without clobbering user edits/selection."""
         if not hasattr(self, "suno_browser_view"):
             return
+
+        if hasattr(self.suno_browser_view, "_save_current_track_edits"):
+            self.suno_browser_view._save_current_track_edits(persist=True)
 
         tracks = []
         start_idx = 0
         on_done_cb = None
+        on_saved_cb = None
 
         has_batch_songs = (
             hasattr(self, "batch_view")
@@ -2244,13 +2221,25 @@ class MainWindow(QMainWindow):
         if has_batch_songs and prefer_batch:
             tracks = list(self.batch_view.all_songs)
             sel = getattr(self.batch_view, "selected_song", None)
-            if sel in tracks:
+            prev_sel_id = getattr(self, "_last_suno_batch_sel_id", None)
+            cur_sel_id = id(sel) if sel is not None else None
+            cur_idx = int(getattr(self.suno_browser_view, "current_index", 0) or 0)
+            same_queue = (
+                len(getattr(self.suno_browser_view, "tracks", [])) == len(tracks)
+                and len(tracks) > 0
+            )
+            if cur_sel_id is not None and cur_sel_id != prev_sel_id and sel in tracks:
+                start_idx = tracks.index(sel)
+            elif same_queue and 0 <= cur_idx < len(tracks):
+                start_idx = cur_idx
+            elif sel in tracks:
                 start_idx = tracks.index(sel)
             else:
                 for i, tr in enumerate(tracks):
                     if not tr.get("suno_done") and str(tr.get("status", "")).lower() != "done":
                         start_idx = i
                         break
+            self._last_suno_batch_sel_id = cur_sel_id
 
             def _sync_batch_done(song_dict: dict):
                 song_dict["status"] = "Done"
@@ -2263,9 +2252,22 @@ class MainWindow(QMainWindow):
                     self.batch_view._autosave_batch_session()
                 self._update_status_bar()
 
+            def _sync_batch_saved():
+                if hasattr(self.batch_view, "_autosave_batch_session"):
+                    self.batch_view._autosave_batch_session()
+
             on_done_cb = _sync_batch_done
+            on_saved_cb = _sync_batch_saved
         else:
             proj = self._build_current_project()
+            has_proj_content = bool((proj.lyrics or "").strip() or (proj.style_prompt or "").strip())
+            existing_tracks = list(getattr(self.suno_browser_view, "tracks", []) or [])
+            if not has_proj_content and existing_tracks:
+                if len(existing_tracks) > 1 or any(
+                    str(t.get("lyrics") or "").strip() or str(t.get("style_prompt") or "").strip()
+                    for t in existing_tracks
+                ):
+                    return
             tracks = [{
                 "title": proj.title or "Untitled Song",
                 "style_prompt": proj.style_prompt or "",
@@ -2274,7 +2276,12 @@ class MainWindow(QMainWindow):
             }]
             on_done_cb = lambda _tr: self._update_status_bar()
 
-        self.suno_browser_view.set_tracks(tracks, start_index=start_idx, on_track_done=on_done_cb)
+        self.suno_browser_view.set_tracks(
+            tracks,
+            start_index=start_idx,
+            on_track_done=on_done_cb,
+            on_tracks_saved=on_saved_cb,
+        )
 
     def _load_downloaded_suno_audio_into_editor(self, audio_path: str):
         """Switch to Lyric Editor Workbench and attach downloaded Suno audio into stem player."""
@@ -2291,12 +2298,54 @@ class MainWindow(QMainWindow):
                 self.editor_panel._switch_tool_deck(1)  # Deck 1 is Tempo, Metronome & Audio Stem
             self.status_bar.showMessage(f"🎧 Loaded Suno audio '{p.name}' into Editor Stem Player", 4500)
 
+    def _open_music_video_dialog(self):
+        """Launch 1-Click Music Video & 30s TikTok/Reels Visualizer Studio from Export Menu."""
+        from app.ui.music_video_dialog import MusicVideoDialog
+        proj = self._build_current_project()
+        audio_p = ""
+        cover_p = ""
+        if hasattr(self, "master_view"):
+            mp = getattr(self.master_view, "current_master_path", "")
+            ip = getattr(self.master_view, "current_input_path", "")
+            audio_p = mp if (mp and Path(mp).exists()) else (ip if (ip and Path(ip).exists()) else "")
+        if hasattr(self, "distro_view") and getattr(self.distro_view, "cover_image_path", ""):
+            cover_p = str(self.distro_view.cover_image_path)
+        dlg = MusicVideoDialog(
+            parent=self,
+            theme_key=self.current_theme,
+            audio_path=audio_p,
+            cover_path=cover_p,
+            title=proj.title or "Untitled Track",
+            artist=config_manager.get("suno_account_handle", "") or "SMG Studio",
+            lyrics_text=proj.lyrics or "",
+        )
+        dlg.exec()
+
+    def _open_promo_kit_dialog(self):
+        """Launch 1-Click Release Marketing, Spotify Pitch & Split Sheet Dialog."""
+        from app.ui.promo_kit_dialog import PromoKitDialog
+        proj = self._build_current_project()
+        info = {
+            "title": proj.title or "Untitled Track",
+            "artist": config_manager.get("suno_account_handle", "") or "SMG Studio",
+            "genre": proj.genre or "Modern Pop",
+            "mood": getattr(proj, "mood", "") or "Emotional & Cinematic",
+            "language": proj.language or "English",
+            "lyrics": proj.lyrics or "",
+            "bpm": str(proj.bpm or "110 BPM"),
+            "key": str(proj.key or "Am"),
+        }
+        dlg = PromoKitDialog(parent=self, theme_key=self.current_theme, track_info=info)
+        dlg.exec()
+
     def _open_suno_link_downloader(self, initial_url: str = ""):
         """Launch the Suno Music Downloader dialog to download by link [Ctrl+Shift+D]."""
         dlg = SunoLinkDownloadDialog(parent=self, theme_key=self.current_theme, initial_url=initial_url)
         dlg.load_into_editor_requested.connect(self._load_downloaded_suno_audio_into_editor)
         if hasattr(dlg, "load_into_master_requested"):
             dlg.load_into_master_requested.connect(self._load_audio_into_mastering_studio)
+        if hasattr(dlg, "load_and_auto_master_requested"):
+            dlg.load_and_auto_master_requested.connect(self._load_audio_into_mastering_and_auto_run)
         if hasattr(dlg, "send_to_distro_requested"):
             dlg.send_to_distro_requested.connect(self._load_downloaded_suno_into_distro)
         if hasattr(dlg, "open_in_suno_browser_requested"):
@@ -2341,6 +2390,56 @@ class MainWindow(QMainWindow):
             self._set_studio_mode(6)
             self.status_bar.showMessage(f"🎛️ Loaded '{p.name}' into Pro Mastering Studio & Audio Fixer", 4500)
 
+    def _load_audio_into_mastering_and_auto_run(self, audio_path: str):
+        """Loads downloaded audio into Mode 6, applies DK+TC+YT Safe preset, and starts 1-Click Auto-All."""
+        p = Path(audio_path)
+        if not p.exists() or not hasattr(self, "master_view"):
+            return
+        self.master_view.add_track_file(str(p), auto_select=True)
+        self._set_studio_mode(6)
+        if hasattr(self.master_view, "_apply_distrokid_tunecore_youtube_safe_preset"):
+            self.master_view._apply_distrokid_tunecore_youtube_safe_preset()
+        if hasattr(self.master_view, "chk_auto_feed_distro_tab"):
+            self.master_view.chk_auto_feed_distro_tab.setChecked(True)
+        QTimer.singleShot(150, self.master_view._start_1click_auto_all)
+        self.status_bar.showMessage(
+            f"🛡️ Auto-Mastering '{p.name}' with DistroKid + TuneCore + YouTube Opus Safe (-14.0 LUFS / -1.2 dBTP)...",
+            6000,
+        )
+
+    def _quiet_queue_suno_download_to_master(self, audio_path: str):
+        """Silently adds a finished Mode 5 official download into Mode 6 queue without switching tabs."""
+        p = Path(audio_path)
+        if not p.exists() or not hasattr(self, "master_view"):
+            return
+        if self.master_view.queue_track_quietly(str(p)):
+            self.status_bar.showMessage(f"📥 Auto-queued '{p.name}' into Mode 6 Mastering Queue", 4500)
+
+    def _import_all_suno_downloads_to_master(self):
+        """Imports all official Suno downloads into Mode 6 queue and switches to Mode 6."""
+        if not hasattr(self, "master_view"):
+            return
+        added = self.master_view.import_official_suno_downloads()
+        self._set_studio_mode(6)
+        self.status_bar.showMessage(
+            f"📥 Imported {added} official Suno track(s) into Mode 6 Mastering Queue"
+            if added > 0
+            else "🎛️ Opened Mode 6 Mastering Queue (all official Suno downloads already queued)",
+            4500,
+        )
+
+    def _on_master_target_distro_changed(self, dist_name: str, mode7_platform: str):
+        """Auto-sync Mode 7 DistroKid/TuneCore toggle & YouTube Content ID policy when Mode 6 changes."""
+        if not hasattr(self, "distro_view") or not hasattr(self, "master_view"):
+            return
+        if not (getattr(self.master_view, "chk_auto_feed_distro_tab", None) and self.master_view.chk_auto_feed_distro_tab.isChecked()):
+            return
+        if mode7_platform in ("DistroKid", "TuneCore") and self.distro_view.current_platform != mode7_platform:
+            self.distro_view.set_platform(mode7_platform)
+        info = getattr(self.master_view, "_last_distro_autodetect_info", None)
+        if info and hasattr(self.distro_view, "apply_autodetected_youtube_policy"):
+            self.distro_view.apply_autodetected_youtube_policy(info)
+
     def _on_master_sent_to_distro(self, tracks: list, artist: str, platform: str):
         """Bridge from Mode 6 Mastering Studio straight into Mode 7 DistroKid & TuneCore Studio."""
         self._on_master_sent_to_distro_configured(tracks, artist, platform, "", False)
@@ -2372,9 +2471,50 @@ class MainWindow(QMainWindow):
             composer=composer,
         )
         self._set_studio_mode(7)
+        auto_stage = bool(
+            hasattr(self, "master_view")
+            and getattr(self.master_view, "chk_auto_stage_mode7", None)
+            and self.master_view.chk_auto_stage_mode7.isChecked()
+        )
+        if auto_stage and hasattr(self.distro_view, "_start_build_staged_release_pack_async"):
+            QTimer.singleShot(250, self.distro_view._start_build_staged_release_pack_async)
+            self.status_bar.showMessage(
+                f"📦 Auto-Staging {len(tracks)} track(s) ({eff_mode.title()}) in {self.distro_view.current_platform} Upload Studio...",
+                5500,
+            )
+            return
         verb = "Added" if append else "Sent"
         self.status_bar.showMessage(
             f"🚀 {verb} {len(tracks)} track(s) ({eff_mode.title()}) from Mastering Studio to {self.distro_view.current_platform} Upload Tab",
+            4500,
+        )
+
+    def _on_master_kept_quietly(self, tracks: list, artist: str, platform: str):
+        """Append kept master(s) to Mode 7 Distro Upload Queue without switching away from Mode 6."""
+        if not hasattr(self, "distro_view") or not tracks:
+            return
+        if platform:
+            self.distro_view.set_platform(platform)
+        editor_lyrics = self.editor_panel.get_lyrics() if hasattr(self, "editor_panel") else ""
+        editor_title = (self.editor_panel.get_title() if hasattr(self, "editor_panel") else "").strip().lower()
+        for tr in tracks:
+            if not tr.get("lyrics") and editor_lyrics:
+                t_low = str(tr.get("title", "")).strip().lower()
+                if len(tracks) == 1 and (not editor_title or editor_title in t_low or t_low in editor_title):
+                    tr["lyrics"] = editor_lyrics
+        composer = str(tracks[0].get("composer", "") or "")
+        self.distro_view.load_tracks_from_studio(
+            tracks,
+            release_title=str(tracks[0].get("title", "")),
+            artist_name=artist,
+            release_mode="album" if len(self.distro_view.tracks) >= 1 and (
+                str(self.distro_view.tracks[0].get("audio_path", "")).strip()
+            ) else "single",
+            append=True,
+            composer=composer,
+        )
+        self.status_bar.showMessage(
+            f"📌 Kept '{tracks[0].get('title', 'Track')}' & queued silently to {self.distro_view.current_platform} Upload Queue (Mode 7)",
             4500,
         )
 
@@ -2389,15 +2529,41 @@ class MainWindow(QMainWindow):
         exp_flag = "Explicit" in adv_txt
         inst_flag = "Instrumental" in adv_txt
         if mv.tracks:
+            dist_choice = mv._get_active_target_distributor() if hasattr(mv, "_get_active_target_distributor") else ""
+            target_plat = ""
+            if "tunecore" in dist_choice.lower() or "believe" in dist_choice.lower():
+                target_plat = "TuneCore"
+            elif "distrokid" in dist_choice.lower():
+                target_plat = "DistroKid"
+            else:
+                from app.audio_mastering_engine import AudioMasteringEngine
+                first_tr = mv.tracks[0]
+                rec_d = AudioMasteringEngine.recommend_best_distributor(
+                    analysis=first_tr.get("analysis"),
+                    file_path=str(first_tr.get("master_path") or first_tr.get("path") or ""),
+                    title=str(first_tr.get("title", "") or ""),
+                    prefer_youtube_earning=True,
+                )
+                target_plat = str(rec_d.get("mode7_platform") or "DistroKid")
+            if target_plat and self.distro_view.current_platform != target_plat:
+                self.distro_view.set_platform(target_plat)
+            info = getattr(mv, "_last_distro_autodetect_info", None)
+            if hasattr(self.distro_view, "apply_autodetected_youtube_policy"):
+                self.distro_view.apply_autodetected_youtube_policy(info)
+            from app.distro_packager import find_sibling_cover_art
             payload = []
             for idx, tr in enumerate(mv.tracks):
                 best_p = tr.get("master_path") if (tr.get("master_path") and Path(str(tr["master_path"])).exists()) else tr.get("path", "")
+                cov_p = str(tr.get("cover_path", "") or "").strip()
+                if not cov_p or not Path(cov_p).exists():
+                    cov_p = find_sibling_cover_art(best_p) or find_sibling_cover_art(tr.get("path", ""))
                 payload.append({
                     "title": tr.get("title", f"Track {idx + 1}"),
                     "audio_path": best_p,
                     "lyrics": self.editor_panel.get_lyrics() if (idx == 0 and len(mv.tracks) == 1) else "",
                     "explicit": exp_flag,
                     "instrumental": inst_flag,
+                    "cover_path": cov_p,
                 })
             rel_t = payload[0]["title"] if len(payload) == 1 else f"{artist} — Mastered Album"
             self.distro_view.load_tracks_from_studio(
@@ -2428,6 +2594,43 @@ class MainWindow(QMainWindow):
         album_title = f"{songs[0].get('title', 'Midnight')} (Full Album)" if len(payload) >= 2 else payload[0]["title"]
         self.distro_view.load_tracks_from_studio(payload, release_title=album_title, genre=genre)
         self.status_bar.showMessage(f"⚡ Imported {len(payload)} Batch song(s) into Distro Album Tracklist", 4000)
+
+    def _send_batch_payload_to_distro(self, songs: list, album_title: str = ""):
+        """Direct 1-Click bridge from Mode 2 Batch Tab into Mode 7 Distro Tab."""
+        if not hasattr(self, "distro_view") or not songs:
+            return
+        payload = [
+            {
+                "title": s.get("title", f"Track {i + 1}"),
+                "lyrics": s.get("lyrics", ""),
+                "audio_path": s.get("audio_path", ""),
+            }
+            for i, s in enumerate(songs[:30])
+        ]
+        genre = str(songs[0].get("genre") or songs[0].get("style_prompt") or "Pop")
+        rel_t = album_title or (f"{songs[0].get('title', 'Studio Album')} (Full Album)" if len(payload) >= 2 else payload[0]["title"])
+        self.distro_view.load_tracks_from_studio(payload, release_title=rel_t, genre=genre)
+        self._set_studio_mode(7)
+        self.status_bar.showMessage(f"💿 Loaded {len(payload)} Batch track(s) directly into Mode 7 Distro Tab!", 4500)
+
+    def _send_batch_track_to_suno_browser(self, songs: list, start_idx: int = 0):
+        """Direct 1-Click bridge from Mode 2 Batch Tab into Mode 5 Embedded Suno Browser."""
+        if not hasattr(self, "suno_browser_view") or not songs:
+            return
+        def _mark_done(song_dict: dict):
+            song_dict["status"] = "Done"
+            song_dict["suno_done"] = True
+            if hasattr(self.batch_view, "_update_filter_counts"):
+                self.batch_view._update_filter_counts()
+            if hasattr(self.batch_view, "_update_queue_hud"):
+                self.batch_view._update_queue_hud()
+            if hasattr(self.batch_view, "_autosave_batch_session"):
+                self.batch_view._autosave_batch_session()
+            self._update_status_bar()
+        self.suno_browser_view.set_tracks(list(songs), start_index=max(0, min(start_idx, len(songs) - 1)), on_track_done=_mark_done)
+        self._set_studio_mode(5)
+        tr_name = songs[max(0, min(start_idx, len(songs) - 1))].get("title", "Track")
+        self.status_bar.showMessage(f"🌐 Loaded Batch Track '{tr_name}' into Mode 5 Suno Browser!", 4500)
 
     def _sync_editor_into_distro(self):
         """Pull active song title, stem audio & lyrics from Mode 3 Editor into Mode 7 Distro Tab."""
@@ -2494,22 +2697,49 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(f"AI Engine switched to: {new_model}", 3000)
 
     def _update_status_bar(self):
-        key_count = config_manager.get_key_count()
+        gem_count = config_manager.get_key_count()
+        oai_count = config_manager.get_openai_key_count() if hasattr(config_manager, "get_openai_key_count") else 0
+        cl_count = config_manager.get_claude_key_count() if hasattr(config_manager, "get_claude_key_count") else 0
         model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         lic_info = license_manager.get_license_info()
         lic_badge = "💎 PRO" if lic_info["is_active"] else "🟡 DEMO"
-        if key_count > 0 and model != "local-code-engine":
+        if is_claude_model(model) and (cl_count > 0 or oai_count > 0):
+            badge = f"Claude Pool: {cl_count} keys" if cl_count > 1 else ("Claude Key Verified" if cl_count > 0 else "Claude via OpenRouter")
+            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
+        elif is_openai_model(model) and oai_count > 0:
+            badge = f"OpenAI Pool: {oai_count} keys" if oai_count > 1 else "OpenAI Key Verified"
+            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
+        elif gem_count > 0 and model != "local-code-engine":
             tag = "🟢 Hybrid Studio (Gemini Pro + Local Code)" if "pro" in model else "🟢 Hybrid Studio (Gemini AI + Local Code)"
-            badge = f"Pool: {key_count} keys verified" if key_count > 1 else "Key Verified"
+            badge = f"Pool: {gem_count} keys verified" if gem_count > 1 else "Key Verified"
+            if oai_count > 0:
+                badge += f" + OpenAI ({oai_count})"
+            if cl_count > 0:
+                badge += f" + Claude ({cl_count})"
             self.status_bar.showMessage(f"[{lic_badge}] {tag} | Engine: {model} | ✓ {badge}")
+        elif oai_count > 0 and model != "local-code-engine":
+            badge = f"OpenAI Pool: {oai_count} keys" if oai_count > 1 else "OpenAI Key Verified"
+            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
+        elif cl_count > 0 and model != "local-code-engine":
+            badge = f"Claude Pool: {cl_count} keys" if cl_count > 1 else "Claude Key Verified"
+            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
         else:
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Built-in Local Code Engine Active (All Functions Working 100% • Optional AI Key in Settings)")
+            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Built-in Local Code Engine Active (All Functions Working 100% • Optional Gemini / OpenAI / Claude Key in Settings)")
 
     def _load_last_session(self):
         last_lyrics = config_manager.get("last_lyrics", "")
         last_title = config_manager.get("last_title", "")
         last_bpm = config_manager.get("last_bpm", None)
         last_style = config_manager.get("last_style_prompt", "")
+        if not last_lyrics or last_title == "Test Downloaded Song":
+            try:
+                from app.project_manager import ProjectManager
+                draft = ProjectManager.load_autosave_draft()
+                if draft and (draft.lyrics or "").strip():
+                    last_title = draft.title or last_title
+                    last_lyrics = draft.lyrics
+            except Exception:
+                pass
         if not last_lyrics or last_title == "Test Downloaded Song":
             hist = config_manager.get_history()
             if hist and isinstance(hist[0], dict) and hist[0].get("lyrics"):
@@ -2600,65 +2830,16 @@ class MainWindow(QMainWindow):
         self._update_status_bar()
 
     def _update_license_btn_style(self):
-        """Updates the Header License Button appearance based on activation state."""
-        if not hasattr(self, "header_btn_license"):
+        """Shows the license status on the ⋯ menu entry."""
+        if not hasattr(self, "act_license"):
             return
         info = license_manager.get_license_info()
-        t_data = get_theme(self.current_theme)
-        is_dark = t_data.get("is_dark", True)
-
         if info["is_active"]:
-            self.header_btn_license.setText("💎 PRO")
-            self.header_btn_license.setToolTip(f"{info['plan_name']} (Active) • Click to view license details")
-            if is_dark:
-                self.header_btn_license.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
-                        color: #ffffff;
-                        border: 1px solid #6ee7b7;
-                        font-weight: 800;
-                        font-size: 8.5pt;
-                        padding: 3px 8px;
-                        border-radius: 6px;
-                    }
-                    QPushButton:hover {
-                        opacity: 0.92;
-                    }
-                """)
-            else:
-                self.header_btn_license.setStyleSheet("""
-                    QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
-                        color: #ffffff;
-                        border: 1px solid #047857;
-                        font-weight: 800;
-                        font-size: 8.5pt;
-                        padding: 3px 8px;
-                        border-radius: 6px;
-                    }
-                    QPushButton:hover {
-                        opacity: 0.92;
-                    }
-                """)
+            self.act_license.setText(f"💎 Pro License: {info['plan_name']} (Active)…")
+            self.header_btn_more.setToolTip("More: History, Theme, Updates, License (Pro active)")
         else:
-            self.header_btn_license.setText("🔑 Pro")
-            self.header_btn_license.setToolTip("Free Demo Mode • Click to activate Studio Pro License")
-            self.header_btn_license.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #d97706, stop:1 #f59e0b);
-                    color: #ffffff;
-                    border: 1px solid #fde68a;
-                    font-weight: 800;
-                    font-size: 8.5pt;
-                    padding: 3px 8px;
-                    border-radius: 6px;
-                }
-                QPushButton:hover {
-                    opacity: 0.92;
-                }
-            """)
-        self.capsule_util.adjustSize()
-        self.header_frame.adjustSize()
+            self.act_license.setText("🔑 Activate Pro License…")
+            self.header_btn_more.setToolTip("More: History, Theme, Updates, License (Free demo mode)")
 
     def closeEvent(self, event):
         workers_to_stop = [
@@ -2683,4 +2864,58 @@ class MainWindow(QMainWindow):
         if not style_out and hasattr(self, "visual_studio") and hasattr(self.visual_studio, "txt_suno_prompt"):
             style_out = self.visual_studio.txt_suno_prompt.toPlainText().strip()
         config_manager.set("last_style_prompt", style_out)
+        if hasattr(self, "master_view") and hasattr(self.master_view, "save_queue_state"):
+            self.master_view.save_queue_state()
+        if hasattr(self, "distro_view") and hasattr(self.distro_view, "save_session_state"):
+            self.distro_view.save_session_state()
+        try:
+            from PyQt6.QtCore import QUrl
+            if hasattr(self, "master_view"):
+                qaw = getattr(self.master_view, "queue_analyze_worker", None)
+                if qaw and qaw.isRunning():
+                    qaw.stop()
+                    qaw.wait(400)
+            if hasattr(self, "master_view") and hasattr(self.master_view, "player"):
+                self.master_view.player.stop()
+                self.master_view.player.setSource(QUrl())
+            if hasattr(self, "distro_view") and hasattr(self.distro_view, "hook_player"):
+                self.distro_view.hook_player.stop()
+                self.distro_view.hook_player.setSource(QUrl())
+            if hasattr(self, "suno_browser_view") and hasattr(self.suno_browser_view, "shutdown_browser_sessions"):
+                self.suno_browser_view.shutdown_browser_sessions()
+            if hasattr(self, "distro_view") and hasattr(self.distro_view, "shutdown_browser_sessions"):
+                self.distro_view.shutdown_browser_sessions()
+        except Exception:
+            pass
+        try:
+            self._save_autosave_draft_tick()
+        except Exception:
+            pass
         super().closeEvent(event)
+
+    def _save_autosave_draft_tick(self):
+        try:
+            from app.project_manager import ProjectManager, SongProject
+            lyr = self.editor_panel.get_lyrics().strip() if hasattr(self, "editor_panel") else ""
+            ttl = self.editor_panel.get_title().strip() if hasattr(self, "editor_panel") else ""
+            if lyr or ttl:
+                ProjectManager.save_autosave_draft(SongProject(title=ttl or "Untitled Song", lyrics=lyr))
+            self._update_pipeline_status()
+        except Exception:
+            pass
+
+    def _update_pipeline_status(self):
+        if not hasattr(self, "lbl_pipeline_stage"):
+            return
+        try:
+            has_lyr = bool(hasattr(self, "editor_panel") and len(self.editor_panel.get_lyrics().strip()) > 20)
+            has_suno = bool(hasattr(self, "suno_browser_view") and getattr(self.suno_browser_view, "last_downloaded_audio_path", ""))
+            has_mast = bool(hasattr(self, "master_view") and getattr(self.master_view, "current_master_path", ""))
+            has_dist = bool(hasattr(self, "distro_view") and getattr(self.distro_view, "last_stage_dir", ""))
+            s1 = "✅" if has_lyr else "○"
+            s2 = "✅" if has_suno else "○"
+            s3 = "✅" if has_mast else "○"
+            s4 = "✅" if has_dist else "○"
+            self.lbl_pipeline_stage.setText(f"⚡ 1.Lyrics {s1} → 2.Suno {s2} → 3.Master {s3} → 4.Distro {s4}")
+        except Exception:
+            pass

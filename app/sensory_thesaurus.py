@@ -4,7 +4,7 @@ Provides curated words, metaphors, contrast pairs, and rhyme families across sen
 in English and Khmer to break writer's block and enrich lyrical imagery.
 """
 
-from typing import Dict, List
+from typing import Dict
 
 SENSORY_CATEGORIES: Dict[str, Dict] = {
     "👁️ Sight, Colors & Atmospheric Light (ការមើលឃើញ និងពន្លឺ)": {

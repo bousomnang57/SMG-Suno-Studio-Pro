@@ -278,9 +278,10 @@ def test_audio_mastering_view(tmp_path: Path):
     view = AudioMasteringView()
     view.resize(1100, 750)
 
-    # Verify 4-Tab Top Studio Ribbon, FL Signal-Flow Chain Strip & 6-Tab DSP Rack
-    assert hasattr(view, "top_ribbon_tabs") and view.top_ribbon_tabs.count() == 4
-    assert view.tabs.count() == 6
+    # Verify one-row toolbar (Simple/Pro switch, Tools, Options), FL Signal-Flow Chain Strip & 7-Tab DSP Rack
+    assert hasattr(view, "btn_ui_simple") and hasattr(view, "btn_ui_pro")
+    assert view.master_tools_menu.actions() and hasattr(view, "master_options_menu")
+    assert view.tabs.count() == 6 and hasattr(view, "release_page")
     assert hasattr(view, "maximus_widget") and hasattr(view, "limiter_graph") and hasattr(view, "vectorscope")
     assert hasattr(view, "chk_mod_maximus") and hasattr(view, "chk_linear_phase_eq")
     assert hasattr(view, "list_ai_titles") and view.list_ai_titles.count() == 5

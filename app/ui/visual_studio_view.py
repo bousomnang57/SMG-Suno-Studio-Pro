@@ -10,7 +10,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QScrollArea, QFrame, QGridLayout,
-    QComboBox, QApplication, QInputDialog, QMessageBox
+    QComboBox, QApplication, QInputDialog
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from app.music_data import VISUAL_GENRE_PILLS, KHMER_STUDIO_TAGS, LANGUAGES, ENGLISH_STUDIO_TAGS
@@ -240,7 +240,7 @@ class VisualStudioView(QWidget):
         right_scroll.setFrameShape(QFrame.Shape.NoFrame)
         right_scroll.setStyleSheet("background-color: transparent;")
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        right_scroll.setMinimumWidth(420)
+        right_scroll.setMinimumWidth(330)
         right_scroll.setMaximumWidth(465)
 
         right_panel = self._create_formula_panel()
@@ -690,7 +690,7 @@ class VisualStudioView(QWidget):
         # Pro Readiness Score Badge (Pinned Top)
         self.lbl_pro_status = QLabel("⭐ Pro Ready: Optimal Keyword Density")
         self.lbl_pro_status.setWordWrap(True)
-        self.lbl_pro_status.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 700; font-size: 9.5px; padding: 3px 6px; border-radius: 5px; border: 1px solid #a7f3d0;")
+        self.lbl_pro_status.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 700; font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid #a7f3d0;")
         outer_layout.addWidget(self.lbl_pro_status)
 
         # Scrollable Middle Studio Section so 1366x768 & 1280x720 never cut off bottom action buttons
@@ -715,7 +715,7 @@ class VisualStudioView(QWidget):
         p_layout.setSpacing(3)
 
         self.lbl_presets_head = QLabel("⚡ 1-Click Master Presets:")
-        self.lbl_presets_head.setStyleSheet("font-size: 9.5px; font-weight: 800; color: #475569;")
+        self.lbl_presets_head.setStyleSheet("font-size: 11px; font-weight: 800; color: #475569;")
         p_layout.addWidget(self.lbl_presets_head)
 
         preset_grid = QGridLayout()
@@ -729,7 +729,7 @@ class VisualStudioView(QWidget):
                 QPushButton {
                     background-color: #ffffff;
                     color: #1e293b;
-                    font-size: 9px;
+                    font-size: 11px;
                     font-weight: 700;
                     border: 1px solid #cbd5e1;
                     border-radius: 4px;
@@ -754,7 +754,7 @@ class VisualStudioView(QWidget):
         my_p_row.setSpacing(3)
         self.combo_user_presets = QComboBox()
         self.combo_user_presets.setFixedHeight(22)
-        self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 9.5px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px;")
+        self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px;")
         self.combo_user_presets.currentIndexChanged.connect(self._on_user_preset_selected)
         my_p_row.addWidget(self.combo_user_presets, stretch=1)
 
@@ -762,7 +762,7 @@ class VisualStudioView(QWidget):
         self.btn_save_user_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_user_preset.setToolTip("Save current Genre, Mood, Key, BPM & Suno Style as a reusable custom preset")
         self.btn_save_user_preset.setFixedHeight(22)
-        self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 9px; font-weight: 700;")
+        self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
         self.btn_save_user_preset.clicked.connect(self._save_custom_preset)
         my_p_row.addWidget(self.btn_save_user_preset)
 
@@ -770,7 +770,7 @@ class VisualStudioView(QWidget):
         self.btn_del_user_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_del_user_preset.setToolTip("Delete selected custom preset")
         self.btn_del_user_preset.setFixedSize(22, 22)
-        self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 9px; font-weight: 700; padding: 0px;")
+        self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
         self.btn_del_user_preset.clicked.connect(self._delete_custom_preset)
         my_p_row.addWidget(self.btn_del_user_preset)
 
@@ -906,33 +906,33 @@ class VisualStudioView(QWidget):
         self.btn_optimize = QPushButton("✨ Optimize")
         self.btn_optimize.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_optimize.setToolTip("Smart-compress prompt into engine sweet spot with zero truncation risk")
-        self.btn_optimize.setStyleSheet("background-color: #fdf4ff; color: #86198f; border: 1px solid #f0abfc; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+        self.btn_optimize.setStyleSheet("background-color: #fdf4ff; color: #86198f; border: 1px solid #f0abfc; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
         self.btn_optimize.clicked.connect(self._optimize_prompt)
         prompt_actions.addWidget(self.btn_optimize)
 
         self.btn_studio_cues = QPushButton("⚡ Cues")
         self.btn_studio_cues.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_studio_cues.setToolTip("Inject Suno v6 Studio Cues [Tempo] [Key] [Spatial Stereo] into prompt")
-        self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+        self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
         self.btn_studio_cues.clicked.connect(self._inject_studio_cues)
         prompt_actions.addWidget(self.btn_studio_cues)
 
         self.btn_convert = QPushButton("🔄 Convert")
         self.btn_convert.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_convert.setToolTip("Toggle between Suno dense keyword tags and Udio flowing narrative prose")
-        self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+        self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
         self.btn_convert.clicked.connect(self._convert_syntax)
         prompt_actions.addWidget(self.btn_convert)
 
         self.btn_humanize_style = QPushButton("👤 Humanize")
         self.btn_humanize_style.setToolTip("Inject organic human live pocket, analog tape warmth, and room mic bleed")
-        self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+        self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
         self.btn_humanize_style.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_humanize_style.clicked.connect(self._humanize_current_style)
         prompt_actions.addWidget(self.btn_humanize_style)
 
         self.btn_copy = QPushButton("📋 Copy")
-        self.btn_copy.setStyleSheet("background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+        self.btn_copy.setStyleSheet("background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_prompt)
         prompt_actions.addWidget(self.btn_copy)
@@ -954,7 +954,7 @@ class VisualStudioView(QWidget):
         m_header.addStretch()
 
         self.lbl_macro_status = QLabel("")
-        self.lbl_macro_status.setStyleSheet("color: #059669; font-size: 9.5px; font-weight: 600;")
+        self.lbl_macro_status.setStyleSheet("color: #059669; font-size: 11px; font-weight: 600;")
         m_header.addWidget(self.lbl_macro_status)
         m_inner.addLayout(m_header)
 
@@ -978,7 +978,7 @@ class VisualStudioView(QWidget):
                     border: 1px solid #cbd5e1;
                     border-radius: 3px;
                     padding: 2px 2px;
-                    font-size: 8.5px;
+                    font-size: 11px;
                     font-weight: 600;
                 }
                 QPushButton:hover {
@@ -1000,14 +1000,14 @@ class VisualStudioView(QWidget):
         self.btn_copy_template = QPushButton("📋 Copy Section Template")
         self.btn_copy_template.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_template.setToolTip("Copy complete Suno v6 song structure & lyric skeleton to clipboard")
-        self.btn_copy_template.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #86efac; border-radius: 4px; padding: 4px 6px; font-size: 9.5px; font-weight: 700;")
+        self.btn_copy_template.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #86efac; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-weight: 700;")
         self.btn_copy_template.clicked.connect(self._copy_suno_lyric_template)
         tpl_row.addWidget(self.btn_copy_template, 1)
 
         self.btn_copy_en_hook = QPushButton("🎤 Copy English Hook")
         self.btn_copy_en_hook.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_en_hook.setToolTip("Generate and copy a catchy English chorus hook matching your live formula")
-        self.btn_copy_en_hook.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 4px; padding: 4px 6px; font-size: 9.5px; font-weight: 700;")
+        self.btn_copy_en_hook.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-weight: 700;")
         self.btn_copy_en_hook.clicked.connect(self._copy_english_chorus_hook)
         tpl_row.addWidget(self.btn_copy_en_hook, 1)
 
@@ -1023,7 +1023,7 @@ class VisualStudioView(QWidget):
         e_outer.setSpacing(3)
 
         self.lbl_energy_head = QLabel("📊 Song Energy Curve (Click section to cycle Soft ➔ Build ➔ Peak ➔ Drop):")
-        self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 9px; color: #475569; border: none; background: transparent;")
+        self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 11px; color: #475569; border: none; background: transparent;")
         e_outer.addWidget(self.lbl_energy_head)
 
         e_row = QHBoxLayout()
@@ -1128,7 +1128,7 @@ class VisualStudioView(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
 
         badge = QLabel(f" {letter} ")
-        badge.setStyleSheet(f"background-color: {color}; color: #ffffff; font-weight: 700; font-size: 9.5px; border-radius: 3px; padding: 1px 3px;")
+        badge.setStyleSheet(f"background-color: {color}; color: #ffffff; font-weight: 700; font-size: 11px; border-radius: 3px; padding: 1px 3px;")
         badge.setFixedWidth(18)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(badge)
@@ -1787,7 +1787,7 @@ We only stop when the race is won!
             btn.setText(f"{sec}\n{lvl}")
             btn.setStyleSheet(
                 f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
-                f"border-radius: 4px; font-size: 8px; font-weight: 800; padding: 1px;"
+                f"border-radius: 4px; font-size: 11px; font-weight: 800; padding: 1px;"
             )
 
     def get_generation_parameters(self) -> dict:
@@ -2014,7 +2014,7 @@ We only stop when the race is won!
                         QPushButton {{
                             background-color: {t['bg_card']};
                             color: {t['text_primary']};
-                            font-size: 9px;
+                            font-size: 11px;
                             font-weight: 700;
                             border: 1px solid {t['border']};
                             border-radius: 4px;
@@ -2053,27 +2053,27 @@ We only stop when the race is won!
             if hasattr(self, "txt_suno_prompt"):
                 self.txt_suno_prompt.setStyleSheet(f"background: transparent; border: none; font-size: 11px; color: {t['text_primary']};")
             if hasattr(self, "btn_optimize"):
-                self.btn_optimize.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_optimize.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_studio_cues"):
-                self.btn_studio_cues.setStyleSheet("background-color: #422006; color: #fef08a; border: 1px solid #eab308; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_studio_cues.setStyleSheet("background-color: #422006; color: #fef08a; border: 1px solid #eab308; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_convert"):
-                self.btn_convert.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+                self.btn_convert.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "btn_humanize_style"):
-                self.btn_humanize_style.setStyleSheet("background-color: #042f2e; color: #5eead4; border: 1px solid #0f766e; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_humanize_style.setStyleSheet("background-color: #042f2e; color: #5eead4; border: 1px solid #0f766e; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_copy"):
-                self.btn_copy.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+                self.btn_copy.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "macro_box"):
                 self.macro_box.setStyleSheet(f"background-color: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 4px;")
             if hasattr(self, "energy_frame"):
                 self.energy_frame.setStyleSheet(f"background-color: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 3px;")
             if hasattr(self, "lbl_energy_head"):
-                self.lbl_energy_head.setStyleSheet(f"font-weight: 700; font-size: 9px; color: {t['text_secondary']}; border: none; background: transparent;")
+                self.lbl_energy_head.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {t['text_secondary']}; border: none; background: transparent;")
             if hasattr(self, "combo_user_presets"):
-                self.combo_user_presets.setStyleSheet(f"padding: 1px 4px; font-size: 9.5px; font-weight: 600; border: 1px solid {t['border']}; border-radius: 4px; background: {t['bg_input']}; color: {t['text_primary']};")
+                self.combo_user_presets.setStyleSheet(f"padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid {t['border']}; border-radius: 4px; background: {t['bg_input']}; color: {t['text_primary']};")
             if hasattr(self, "btn_save_user_preset"):
-                self.btn_save_user_preset.setStyleSheet("background-color: #422006; color: #fde047; border: 1px solid #a16207; border-radius: 4px; padding: 1px 6px; font-size: 9px; font-weight: 700;")
+                self.btn_save_user_preset.setStyleSheet("background-color: #422006; color: #fde047; border: 1px solid #a16207; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_del_user_preset"):
-                self.btn_del_user_preset.setStyleSheet("background-color: #450a0a; color: #fca5a5; border: 1px solid #b91c1c; border-radius: 4px; font-size: 9px; font-weight: 700; padding: 0px;")
+                self.btn_del_user_preset.setStyleSheet("background-color: #450a0a; color: #fca5a5; border: 1px solid #b91c1c; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
             if hasattr(self, "macro_btns"):
                 for b in self.macro_btns:
                     b.setStyleSheet(f"""
@@ -2083,7 +2083,7 @@ We only stop when the race is won!
                             border: 1px solid {t['border']};
                             border-radius: 3px;
                             padding: 2px 2px;
-                            font-size: 8.5px;
+                            font-size: 11px;
                             font-weight: 600;
                         }}
                         QPushButton:hover {{
@@ -2279,7 +2279,7 @@ We only stop when the race is won!
                         QPushButton {
                             background-color: #ffffff;
                             color: #0f172a;
-                            font-size: 9px;
+                            font-size: 11px;
                             font-weight: 700;
                             border: 1px solid #cbd5e1;
                             border-radius: 4px;
@@ -2318,27 +2318,27 @@ We only stop when the race is won!
             if hasattr(self, "txt_suno_prompt"):
                 self.txt_suno_prompt.setStyleSheet("background: transparent; border: none; font-size: 11px; color: #0f172a;")
             if hasattr(self, "btn_optimize"):
-                self.btn_optimize.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_optimize.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_studio_cues"):
-                self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #a16207; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #a16207; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_convert"):
-                self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+                self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "btn_humanize_style"):
-                self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 700;")
+                self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_copy"):
-                self.btn_copy.setStyleSheet("background-color: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 9.5px; font-weight: 600;")
+                self.btn_copy.setStyleSheet("background-color: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
             if hasattr(self, "macro_box"):
                 self.macro_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px;")
             if hasattr(self, "energy_frame"):
                 self.energy_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px;")
             if hasattr(self, "lbl_energy_head"):
-                self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 9px; color: #475569; border: none; background: transparent;")
+                self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 11px; color: #475569; border: none; background: transparent;")
             if hasattr(self, "combo_user_presets"):
-                self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 9.5px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; color: #0f172a;")
+                self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; color: #0f172a;")
             if hasattr(self, "btn_save_user_preset"):
-                self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 9px; font-weight: 700;")
+                self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
             if hasattr(self, "btn_del_user_preset"):
-                self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 9px; font-weight: 700; padding: 0px;")
+                self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
             if hasattr(self, "macro_btns"):
                 for b in self.macro_btns:
                     b.setStyleSheet("""
@@ -2348,7 +2348,7 @@ We only stop when the race is won!
                             border: 1px solid #cbd5e1;
                             border-radius: 3px;
                             padding: 2px 2px;
-                            font-size: 8.5px;
+                            font-size: 11px;
                             font-weight: 600;
                         }
                         QPushButton:hover {

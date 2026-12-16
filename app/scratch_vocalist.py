@@ -5,13 +5,12 @@ Provides diverse Cambodian and international studio singers, pitch/speed tuning,
 vocal style presets, and exportable scratch audio tracks.
 """
 
-import os
 import re
 import asyncio
 import tempfile
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
-from PyQt6.QtCore import QObject, pyqtSignal, QThread
+from typing import List, Dict
+from PyQt6.QtCore import pyqtSignal, QThread
 
 # Pro Studio Vocal Roster
 STUDIO_VOCALISTS: List[Dict[str, str]] = [

@@ -4,7 +4,7 @@ Enables songwriters to instantly draft radio-ready pop hits, Khmer golden era ba
 rap 16-bar verses, EDM drops, and R&B turnarounds.
 """
 
-from typing import Dict, List
+from typing import Dict
 
 SONG_BLUEPRINTS: Dict[str, Dict] = {
     "Global Pop Radio (3-Minute Hit)": {

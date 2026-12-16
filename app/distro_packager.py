@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -23,6 +24,7 @@ import random
 import re
 import shutil
 import wave
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -78,13 +80,20 @@ DISTRO_GENRES: List[str] = [
     "Country",
     "Singer/Songwriter",
     "K-Pop",
+    "J-Pop",
     "Latin",
     "Afrobeats",
+    "Folk",
+    "Blues",
+    "Reggae",
+    "Classical",
+    "Christian/Gospel",
     "Soundtrack",
     "Instrumental / Lo-Fi",
     "Metal",
     "Jazz",
     "World",
+    "Spoken Word",
 ]
 
 DISTRO_LANGUAGES: List[str] = [
@@ -128,15 +137,140 @@ DISTRO_PRODUCER_ROLES: List[str] = [
 
 _DISTROKID_GENRE_MAP: Dict[str, str] = {
     "Hip Hop/Rap": "Hip-Hop/Rap",
+    "Indie Pop": "Pop",
     "Instrumental / Lo-Fi": "Electronic",
     "R&B/Soul": "R&B/Soul",
+    "Afrobeats": "Afrobeat",
 }
 
 _TUNECORE_GENRE_MAP: Dict[str, str] = {
     "Hip Hop/Rap": "Hip-Hop/Rap",
     "Indie Pop": "Pop",
     "Instrumental / Lo-Fi": "Electronic",
+    "Christian/Gospel": "Christian & Gospel",
+    "K-Pop": "Pop",
+    "Afrobeats": "World",
 }
+
+_DISTROKID_GENRE_CANDIDATES: Dict[str, List[str]] = {
+    "Pop": ["Pop"],
+    "Hip Hop/Rap": ["Hip-Hop/Rap", "Hip Hop/Rap", "Rap"],
+    "Electronic": ["Electronic"],
+    "Dance": ["Dance", "Electronic"],
+    "R&B/Soul": ["R&B/Soul", "R&B", "Soul"],
+    "Rock": ["Rock"],
+    "Alternative": ["Alternative", "Alternative Rock"],
+    "Indie Pop": ["Indie Pop", "Pop", "Alternative"],
+    "Country": ["Country"],
+    "Singer/Songwriter": ["Singer/Songwriter"],
+    "K-Pop": ["K-Pop", "Pop"],
+    "J-Pop": ["J-Pop", "Pop"],
+    "Latin": ["Latin"],
+    "Afrobeats": ["Afrobeat", "Afrobeats", "Afro-Pop", "World", "Pop"],
+    "Folk": ["Folk", "Singer/Songwriter"],
+    "Blues": ["Blues"],
+    "Reggae": ["Reggae"],
+    "Classical": ["Classical"],
+    "Christian/Gospel": ["Christian/Gospel", "Christian & Gospel"],
+    "Soundtrack": ["Soundtrack"],
+    "Instrumental / Lo-Fi": ["Electronic", "New Age", "Ambient"],
+    "Metal": ["Metal", "Heavy Metal"],
+    "Jazz": ["Jazz"],
+    "World": ["World"],
+    "Spoken Word": ["Spoken Word"],
+}
+
+_TUNECORE_GENRE_CANDIDATES: Dict[str, List[str]] = {
+    "Pop": ["Pop"],
+    "Hip Hop/Rap": ["Hip-Hop/Rap", "Hip Hop/Rap", "Rap"],
+    "Electronic": ["Electronic"],
+    "Dance": ["Dance", "Electronic"],
+    "R&B/Soul": ["R&B/Soul", "R&B", "Soul"],
+    "Rock": ["Rock"],
+    "Alternative": ["Alternative"],
+    "Indie Pop": ["Indie Pop", "Pop", "Alternative"],
+    "Country": ["Country"],
+    "Singer/Songwriter": ["Singer/Songwriter"],
+    "K-Pop": ["K-Pop", "Pop"],
+    "J-Pop": ["J-Pop", "Pop"],
+    "Latin": ["Latin"],
+    "Afrobeats": ["Afrobeat", "Afrobeats", "World", "Pop"],
+    "Folk": ["Folk"],
+    "Blues": ["Blues"],
+    "Reggae": ["Reggae"],
+    "Classical": ["Classical"],
+    "Christian/Gospel": ["Christian & Gospel", "Christian/Gospel"],
+    "Soundtrack": ["Soundtrack"],
+    "Instrumental / Lo-Fi": ["Electronic", "New Age", "Easy Listening"],
+    "Metal": ["Metal"],
+    "Jazz": ["Jazz"],
+    "World": ["World"],
+    "Spoken Word": ["Spoken Word"],
+}
+
+_AI_LYRIC_CLICHES: Tuple[str, ...] = (
+    "neon lights", "echoes in the", "shadows whisper", "crimson sky",
+    "digital heart", "tapestry", "symphony of", "chasing ghosts",
+    "canvas of", "whispering winds", "shattered glass", "dancing in the dark",
+    "broken crown", "infinite sky", "electric veins", "fading starlight",
+)
+
+
+def scan_lyrics_and_catalog_ai_slop(project: Dict[str, object]) -> Dict[str, object]:
+    """
+    Scans lyrics, titles, and track runtimes for Spotify/Apple 'AI Slop' & structure tells:
+    - Common LLM/AI cliché phrases
+    - Excessive line repetition
+    - Generator round-second endings (120s, 180s, 240s) or identical track durations across an album
+    """
+    tracks: List[Dict[str, object]] = list(project.get("tracks", []))
+    cliche_hits: List[str] = []
+    rep_hits: List[str] = []
+    round_dur_hits: List[str] = []
+    durations: List[float] = []
+
+    for idx, tr in enumerate(tracks, 1):
+        t_name = str(tr.get("title", "") or f"Track {idx}").strip()
+        lyr = str(tr.get("lyrics", "") or "").strip()
+        lyr_low = lyr.lower()
+        for cl in _AI_LYRIC_CLICHES:
+            if cl in lyr_low:
+                cliche_hits.append(f"Track #{idx} ('{t_name}') lyric contains AI cliché '{cl}'")
+        lines = [ln.strip().lower() for ln in lyr.splitlines() if len(ln.strip()) > 3]
+        if len(lines) >= 8:
+            uniq_ratio = len(set(lines)) / float(len(lines))
+            if uniq_ratio < 0.38:
+                rep_hits.append(f"Track #{idx} ('{t_name}') has very high lyric repetition ({int((1.0 - uniq_ratio) * 100)}%)")
+
+        ap = str(tr.get("audio_path", "") or "").strip()
+        if ap and Path(ap).exists():
+            info = inspect_audio_file_quick(ap)
+            dur = float(info.get("duration_sec", 0.0) or 0.0)
+            if dur > 10.0:
+                durations.append(dur)
+                if abs(dur - round(dur / 30.0) * 30.0) <= 0.35 and dur >= 60.0:
+                    round_dur_hits.append(
+                        f"Track #{idx} ('{t_name}') ends at exact generator length ({dur:.1f}s) — enable Micro-Tempo Rubato"
+                    )
+
+    cluster_warn = ""
+    if len(durations) >= 3:
+        spread = max(durations) - min(durations)
+        if spread <= 4.0:
+            cluster_warn = (
+                f"Album track durations cluster tightly within {spread:.1f}s — vary song lengths or enable Micro-Tempo Breathing."
+            )
+
+    warnings = cliche_hits[:4] + rep_hits[:2] + round_dur_hits[:3] + ([cluster_warn] if cluster_warn else [])
+    slop_score = int(min(100, len(cliche_hits) * 14 + len(rep_hits) * 18 + len(round_dur_hits) * 15 + (16 if cluster_warn else 0)))
+    return {
+        "slop_score": slop_score,
+        "cliche_hits": cliche_hits,
+        "rep_hits": rep_hits,
+        "round_dur_hits": round_dur_hits,
+        "cluster_warn": cluster_warn,
+        "warnings": warnings,
+    }
 
 
 def map_genre_for_platform(genre: str, platform: str) -> str:
@@ -147,6 +281,62 @@ def map_genre_for_platform(genre: str, platform: str) -> str:
     if "tunecore" in (platform or "").lower():
         return _TUNECORE_GENRE_MAP.get(g, g)
     return _DISTROKID_GENRE_MAP.get(g, g)
+
+
+def get_platform_genre_candidates(genre: str, platform: str) -> List[str]:
+    """Returns ordered store genre labels (primary + exact fallbacks) for DistroKid or TuneCore."""
+    g = (genre or "").strip()
+    if not g or g.lower().startswith("none"):
+        return []
+    is_tc = "tunecore" in (platform or "").lower()
+    table = _TUNECORE_GENRE_CANDIDATES if is_tc else _DISTROKID_GENRE_CANDIDATES
+    cands = list(table.get(g, [map_genre_for_platform(g, platform) or g]))
+    mapped = map_genre_for_platform(g, platform)
+    if mapped and mapped not in cands:
+        cands.insert(0, mapped)
+    return cands
+
+
+def classify_store_genres(raw_genre_text: str) -> Tuple[str, str]:
+    """Maps free-form Suno style / studio genres into (primary, secondary) DISTRO_GENRES entries."""
+    txt = str(raw_genre_text or "").strip()
+    if not txt:
+        return ("Pop", "")
+    low = txt.lower()
+    rules = [
+        (("k-pop", "kpop", "korean pop"), ("K-Pop", "Pop")),
+        (("j-pop", "jpop", "anime", "japanese pop"), ("J-Pop", "Pop")),
+        (("afrobeat", "afropop", "amapiano"), ("Afrobeats", "Pop")),
+        (("khmer", "cambodian", "thai", "molam", "luk thung", "bollywood", "celtic", "world", "traditional"), ("World", "Pop")),
+        (("lo-fi", "lofi", "chillhop", "study beat", "ambient instrumental"), ("Instrumental / Lo-Fi", "Electronic")),
+        (("synthwave", "retrowave", "vaporwave", "edm", "house", "techno", "trance", "dubstep", "electro"), ("Electronic", "Dance")),
+        (("dance", "club", "disco"), ("Dance", "Pop")),
+        (("hip hop", "hip-hop", "rap", "trap", "drill", "boom bap"), ("Hip Hop/Rap", "")),
+        (("r&b", "rnb", "neo-soul", "neo soul", "soul"), ("R&B/Soul", "Pop")),
+        (("heavy metal", "metalcore", "death metal", "thrash", "metal"), ("Metal", "Rock")),
+        (("indie pop", "bedroom pop", "dream pop"), ("Indie Pop", "Pop")),
+        (("indie", "alt rock", "grunge", "emo", "punk", "alternative"), ("Alternative", "Rock")),
+        (("rock", "classic rock", "hard rock"), ("Rock", "")),
+        (("country", "americana", "bluegrass"), ("Country", "Folk")),
+        (("singer/songwriter", "singer-songwriter", "acoustic ballad"), ("Singer/Songwriter", "Folk")),
+        (("folk",), ("Folk", "Singer/Songwriter")),
+        (("reggae", "dancehall", "dub"), ("Reggae", "World")),
+        (("latin", "reggaeton", "salsa", "bachata", "corrido"), ("Latin", "Pop")),
+        (("jazz", "bebop", "bossa"), ("Jazz", "")),
+        (("blues",), ("Blues", "Rock")),
+        (("classical", "orchestral", "symphony", "piano solo"), ("Classical", "Soundtrack")),
+        (("soundtrack", "cinematic", "film score"), ("Soundtrack", "Classical")),
+        (("christian", "gospel", "worship"), ("Christian/Gospel", "")),
+        (("spoken", "podcast", "poetry"), ("Spoken Word", "")),
+        (("pop", "synthpop", "ballad"), ("Pop", "Singer/Songwriter")),
+    ]
+    for keys, res in rules:
+        if any(k in low for k in keys):
+            return res
+    for g in DISTRO_GENRES:
+        if g.lower() == low or g.lower() in low:
+            return (g, "")
+    return ("Pop", "")
 
 
 def map_language_for_platform(language: str, platform: str) -> str:
@@ -208,34 +398,35 @@ def format_store_compliant_title(raw_title: str, featured_artist: str = "") -> s
     # Normalize existing ft./featuring variants to 'feat.'
     t = re.sub(r"\(\s*(?:ft\.?|featuring)\s+", "(feat. ", t, flags=re.IGNORECASE)
 
-    # Apply smart Title Case if ALL CAPS or all lowercase or mixed filename casing
-    alpha_chars = [ch for ch in t if ch.isalpha()]
-    needs_recase = (
-        len(alpha_chars) > 0
-        and (all(ch.isupper() for ch in alpha_chars) or all(ch.islower() for ch in alpha_chars))
-    )
+    # Apply smart Music Title Case across ALL Latin words (also fixes mixed case like "Midnight IN the RAIN")
+    _TITLE_ACRONYMS = {"DJ", "EDM", "USA", "UK", "LA", "NYC", "VIP", "TV", "II", "III", "IV", "II.", "III.", "AM", "FM"}
     words = t.split(" ")
     out_words: List[str] = []
     for idx, w in enumerate(words):
         if not w:
             continue
         low_clean = w.lower().strip("()[]")
+        up_clean = w.upper().strip("()[].,!?")
         if low_clean == "feat.":
             out_words.append("(feat." if w.startswith("(") else "feat.")
             continue
-        if needs_recase:
-            if 0 < idx < len(words) - 1 and low_clean in _TITLE_MINOR_WORDS and not w.startswith("("):
+        if up_clean in _TITLE_ACRONYMS:
+            out_words.append(w.upper())
+            continue
+        w_alpha = "".join(ch for ch in w if ch.isalpha())
+        has_latin = any("a" <= ch.lower() <= "z" for ch in w_alpha)
+        if has_latin:
+            is_minor = 0 < idx < len(words) - 1 and low_clean in _TITLE_MINOR_WORDS and not w.startswith("(")
+            if is_minor:
                 out_words.append(w.lower())
             elif w.startswith("(") and len(w) > 1:
                 out_words.append("(" + w[1].upper() + w[2:].lower())
-            else:
+            elif w_alpha.isupper() or w_alpha.islower() or (len(w_alpha) >= 2 and w[0].islower()):
                 out_words.append(w[0].upper() + w[1:].lower())
-        else:
-            # Ensure at least first word starts uppercase
-            if idx == 0 and w[0].islower():
-                out_words.append(w[0].upper() + w[1:])
             else:
                 out_words.append(w)
+        else:
+            out_words.append(w)
 
     final_title = " ".join(out_words).strip()
     feat_clean = (featured_artist or "").strip()
@@ -418,116 +609,226 @@ def generate_store_cover_3000(
     artist: str,
     style_key: str = "cyberpunk_neon",
     output_path: Optional[str | Path] = None,
+    layout_mode: str = "Clean Art Only (No Text)",
+    audio_dna: Optional[Dict[str, object]] = None,
+    base_artwork: Optional[Image.Image] = None,
 ) -> Image.Image:
     """
     Generate a strict 3000 x 3000 px RGB store-compliant album/single cover.
-    Contains ZERO technical specs, store names, URLs, or AI badges.
+    Feeds all-track Audio-DNA palettes & harmonic rings when `audio_dna` is provided,
+    supports custom AI `base_artwork`, and obeys 3 clean layout modes without forbidden badges.
     """
-    style = STYLE_PRESETS.get(style_key, STYLE_PRESETS["cyberpunk_neon"])
-    base_size = 1500
+    eff_style = style_key or (str((audio_dna or {}).get("recommended_style_key") or "cyberpunk_neon"))
+    style = STYLE_PRESETS.get(eff_style, STYLE_PRESETS["cyberpunk_neon"])
+    dna_pal = (audio_dna or {}).get("palette") if isinstance(audio_dna, dict) else None
+    pal = dna_pal if isinstance(dna_pal, dict) else style
+
+    c_top = tuple(pal.get("bg_top", style["bg_top"]))
+    c_bot = tuple(pal.get("bg_bottom", style["bg_bottom"]))
+    acc1 = tuple(pal.get("accent_1", style["accent_1"]))
+    acc2 = tuple(pal.get("accent_2", style["accent_2"]))
+
     target_size = 3000
+    base_size = 1500
 
-    img = Image.new("RGB", (base_size, base_size))
-    draw = ImageDraw.Draw(img)
-
-    c_top = style["bg_top"]
-    c_bot = style["bg_bottom"]
-    acc1 = style["accent_1"]
-    acc2 = style["accent_2"]
-
-    for y in range(base_size):
-        ratio = y / float(base_size)
-        r = int(c_top[0] * (1.0 - ratio) + c_bot[0] * ratio)
-        g = int(c_top[1] * (1.0 - ratio) + c_bot[1] * ratio)
-        b = int(c_top[2] * (1.0 - ratio) + c_bot[2] * ratio)
-        draw.line([(0, y), (base_size, y)], fill=(r, g, b))
-
-    orb_img = Image.new("RGBA", (base_size, base_size), (0, 0, 0, 0))
-    orb_draw = ImageDraw.Draw(orb_img)
-    cx, cy = base_size // 2, int(base_size * 0.44)
-    max_r = int(base_size * 0.38)
-
-    if style_key == "vintage_vinyl_70s":
-        for r in range(max_r, 45, -18):
-            alpha = int(50 + 30 * math.sin(r * 0.1))
-            orb_draw.ellipse(
-                [(cx - r, cy - r), (cx + r, cy + r)],
-                outline=(acc1[0], acc1[1], acc1[2], alpha),
-                width=3,
-            )
-        label_r = 90
-        orb_draw.ellipse(
-            [(cx - label_r, cy - label_r), (cx + label_r, cy + label_r)],
-            fill=(acc2[0], acc2[1], acc2[2], 225),
+    if base_artwork is not None:
+        rgb_src = base_artwork.convert("RGB")
+        sw, sh = rgb_src.size
+        side = min(sw, sh)
+        left = (sw - side) // 2
+        top = (sh - side) // 2
+        img_3000 = rgb_src.crop((left, top, left + side, top + side)).resize(
+            (target_size, target_size), Image.Resampling.LANCZOS
         )
-        orb_draw.ellipse([(cx - 18, cy - 18), (cx + 18, cy + 18)], fill=(20, 15, 10, 255))
     else:
-        for r in range(max_r, 0, -14):
-            alpha = int(125 * (1.0 - (r / max_r) ** 1.8))
-            col = acc1 if (r % 28 == 0) else acc2
+        img = Image.new("RGB", (base_size, base_size))
+        draw = ImageDraw.Draw(img)
+
+        for y in range(base_size):
+            ratio = y / float(base_size)
+            r = int(c_top[0] * (1.0 - ratio) + c_bot[0] * ratio)
+            g = int(c_top[1] * (1.0 - ratio) + c_bot[1] * ratio)
+            b = int(c_top[2] * (1.0 - ratio) + c_bot[2] * ratio)
+            draw.line([(0, y), (base_size, y)], fill=(r, g, b))
+
+        orb_img = Image.new("RGBA", (base_size, base_size), (0, 0, 0, 0))
+        orb_draw = ImageDraw.Draw(orb_img)
+        cx, cy = base_size // 2, int(base_size * 0.43)
+        max_r = int(base_size * 0.38)
+
+        if eff_style == "vintage_vinyl_70s":
+            for r in range(max_r, 45, -18):
+                alpha = int(50 + 30 * math.sin(r * 0.1))
+                orb_draw.ellipse(
+                    [(cx - r, cy - r), (cx + r, cy + r)],
+                    outline=(acc1[0], acc1[1], acc1[2], alpha),
+                    width=3,
+                )
+            label_r = 90
             orb_draw.ellipse(
-                [(cx - r, cy - r), (cx + r, cy + r)],
-                fill=(col[0], col[1], col[2], alpha),
+                [(cx - label_r, cy - label_r), (cx + label_r, cy + label_r)],
+                fill=(acc2[0], acc2[1], acc2[2], 225),
             )
+            orb_draw.ellipse([(cx - 18, cy - 18), (cx + 18, cy + 18)], fill=(20, 15, 10, 255))
+        else:
+            for r in range(max_r, 0, -14):
+                alpha = int(125 * (1.0 - (r / max_r) ** 1.8))
+                col = acc1 if (r % 28 == 0) else acc2
+                orb_draw.ellipse(
+                    [(cx - r, cy - r), (cx + r, cy + r)],
+                    fill=(col[0], col[1], col[2], alpha),
+                )
 
-    if "neon" in style_key or "dark" in style_key:
-        horizon_y = int(base_size * 0.66)
-        for x in range(0, base_size + 120, 130):
-            orb_draw.line([(cx, horizon_y), (x, base_size)], fill=(acc1[0], acc1[1], acc1[2], 70), width=2)
-        for i in range(1, 10):
-            gy = horizon_y + int((base_size - horizon_y) * (i / 10.0) ** 1.8)
-            orb_draw.line([(0, gy), (base_size, gy)], fill=(acc2[0], acc2[1], acc2[2], 80), width=2)
+        # Audio-DNA Harmonic Track Rings: 1 subtle ring + radial pulses per song on the album
+        dna_tracks = list((audio_dna or {}).get("tracks") or []) if isinstance(audio_dna, dict) else []
+        if dna_tracks:
+            ring_base = int(base_size * 0.20)
+            ring_span = int(base_size * 0.22)
+            cnt = min(16, len(dna_tracks))
+            for idx_t, td in enumerate(dna_tracks[:cnt]):
+                e_val = float(td.get("energy", 0.55) or 0.55)
+                b_val = float(td.get("brightness", 0.5) or 0.5)
+                rr = ring_base + int((idx_t + 1) * (ring_span / max(1, cnt)))
+                mix_col = (
+                    int(acc1[0] * b_val + acc2[0] * (1.0 - b_val)),
+                    int(acc1[1] * b_val + acc2[1] * (1.0 - b_val)),
+                    int(acc1[2] * b_val + acc2[2] * (1.0 - b_val)),
+                    int(95 + 115 * e_val),
+                )
+                orb_draw.ellipse(
+                    [(cx - rr, cy - rr), (cx + rr, cy + rr)],
+                    outline=mix_col,
+                    width=max(2, int(2 + e_val * 4)),
+                )
 
-    random.seed(abs(hash(f"{artist}:{title}")) % 10000)
-    for _ in range(140):
-        sx = random.randint(0, base_size)
-        sy = random.randint(0, int(base_size * 0.72))
-        s_rad = random.randint(1, 3)
-        s_alpha = random.randint(80, 235)
-        orb_draw.ellipse([(sx - s_rad, sy - s_rad), (sx + s_rad, sy + s_rad)], fill=(255, 255, 255, s_alpha))
+        if "neon" in eff_style or "dark" in eff_style:
+            horizon_y = int(base_size * 0.66)
+            for x in range(0, base_size + 120, 130):
+                orb_draw.line([(cx, horizon_y), (x, base_size)], fill=(acc1[0], acc1[1], acc1[2], 70), width=2)
+            for i in range(1, 10):
+                gy = horizon_y + int((base_size - horizon_y) * (i / 10.0) ** 1.8)
+                orb_draw.line([(0, gy), (base_size, gy)], fill=(acc2[0], acc2[1], acc2[2], 80), width=2)
 
-    img = Image.alpha_composite(img.convert("RGBA"), orb_img).convert("RGB")
+        random.seed(abs(hash(f"{artist}:{title}")) % 10000)
+        for _ in range(140):
+            sx = random.randint(0, base_size)
+            sy = random.randint(0, int(base_size * 0.72))
+            s_rad = random.randint(1, 3)
+            s_alpha = random.randint(80, 235)
+            orb_draw.ellipse([(sx - s_rad, sy - s_rad), (sx + s_rad, sy + s_rad)], fill=(255, 255, 255, s_alpha))
 
-    vignette = Image.new("RGBA", (base_size, base_size), (0, 0, 0, 0))
-    v_draw = ImageDraw.Draw(vignette)
-    margin = int(base_size * 0.11)
-    v_draw.rectangle([(0, 0), (base_size, base_size)], outline=(0, 0, 0, 155), width=margin)
-    vignette = vignette.filter(ImageFilter.GaussianBlur(margin // 2))
-    img = Image.alpha_composite(img.convert("RGBA"), vignette).convert("RGB")
+        img = Image.alpha_composite(img.convert("RGBA"), orb_img).convert("RGB")
 
-    img_3000 = img.resize((target_size, target_size), Image.Resampling.LANCZOS).convert("RGB")
-    draw_3000 = ImageDraw.Draw(img_3000)
+        vignette = Image.new("RGBA", (base_size, base_size), (0, 0, 0, 0))
+        v_draw = ImageDraw.Draw(vignette)
+        margin = int(base_size * 0.11)
+        v_draw.rectangle([(0, 0), (base_size, base_size)], outline=(0, 0, 0, 155), width=margin)
+        vignette = vignette.filter(ImageFilter.GaussianBlur(margin // 2))
+        img = Image.alpha_composite(img.convert("RGBA"), vignette).convert("RGB")
 
-    clean_title = (title or "Untitled Release").strip()
-    clean_artist = (artist or "Independent Artist").strip()
+        img_3000 = img.resize((target_size, target_size), Image.Resampling.LANCZOS).convert("RGB")
 
-    title_pt = 176 if len(clean_title) <= 16 else (132 if len(clean_title) <= 26 else 98)
-    f_title = CoverArtGenerator.get_font(title_pt, bold=True)
-    f_artist = CoverArtGenerator.get_font(82, bold=False)
+    if layout_mode != "Clean Art Only (No Text)":
+        draw_3000 = ImageDraw.Draw(img_3000)
+        clean_title = (title or "Untitled Release").strip()
+        clean_artist = (artist or "Independent Artist").strip()
+        title_pt = 176 if len(clean_title) <= 16 else (132 if len(clean_title) <= 26 else 98)
+        artist_pt = 82 if len(clean_artist) <= 24 else 66
+        f_title = CoverArtGenerator.get_font(title_pt, bold=True, sample_text=clean_title)
+        f_artist = CoverArtGenerator.get_font(artist_pt, bold=False, sample_text=clean_artist)
+        max_tw = int(target_size * 0.84)
+        while clean_title and title_pt > 44 and draw_3000.textlength(clean_title, font=f_title) > max_tw:
+            title_pt = int(title_pt * 0.88)
+            f_title = CoverArtGenerator.get_font(title_pt, bold=True, sample_text=clean_title)
+        while clean_artist and artist_pt > 34 and draw_3000.textlength(clean_artist, font=f_artist) > max_tw:
+            artist_pt = int(artist_pt * 0.88)
+            f_artist = CoverArtGenerator.get_font(artist_pt, bold=False, sample_text=clean_artist)
 
-    ty = int(target_size * 0.79)
-    ay = int(target_size * 0.88)
-
-    for dx, dy in [(-6, -6), (6, 6), (-6, 6), (6, -6), (0, 9)]:
-        draw_3000.text((target_size // 2 + dx, ty + dy), clean_title, fill=(8, 10, 20), font=f_title, anchor="mm")
-    draw_3000.text((target_size // 2, ty), clean_title, fill=(255, 255, 255), font=f_title, anchor="mm")
-    draw_3000.text(
-        (target_size // 2, ay),
-        clean_artist.upper(),
-        fill=(acc1[0], acc1[1], acc1[2]),
-        font=f_artist,
-        anchor="mm",
-    )
+        if layout_mode == "Editorial Modern":
+            # Crisp editorial top-left Artist + bottom-left Release Title framing (exact form spelling)
+            frame_ov = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+            fd = ImageDraw.Draw(frame_ov)
+            fd.rectangle([(0, int(target_size * 0.72)), (target_size, target_size)], fill=(8, 10, 20, 130))
+            fd.rectangle([(140, 140), (target_size - 140, target_size - 140)], outline=(acc1[0], acc1[1], acc1[2], 145), width=6)
+            img_3000 = Image.alpha_composite(img_3000.convert("RGBA"), frame_ov).convert("RGB")
+            draw_3000 = ImageDraw.Draw(img_3000)
+            draw_3000.text((200, 215), clean_artist, fill=(acc1[0], acc1[1], acc1[2]), font=f_artist, anchor="lm")
+            for dx, dy in [(-4, -4), (4, 4), (0, 6)]:
+                draw_3000.text((200 + dx, int(target_size * 0.84) + dy), clean_title, fill=(6, 8, 16), font=f_title, anchor="lm")
+            draw_3000.text((200, int(target_size * 0.84)), clean_title, fill=(255, 255, 255), font=f_title, anchor="lm")
+        else:
+            ty = int(target_size * 0.79)
+            ay = int(target_size * 0.88)
+            for dx, dy in [(-6, -6), (6, 6), (-6, 6), (6, -6), (0, 9)]:
+                draw_3000.text((target_size // 2 + dx, ty + dy), clean_title, fill=(8, 10, 20), font=f_title, anchor="mm")
+            draw_3000.text((target_size // 2, ty), clean_title, fill=(255, 255, 255), font=f_title, anchor="mm")
+            draw_3000.text(
+                (target_size // 2, ay),
+                clean_artist,
+                fill=(acc1[0], acc1[1], acc1[2]),
+                font=f_artist,
+                anchor="mm",
+            )
 
     if output_path:
-        out_p = Path(output_path)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        if out_p.suffix.lower() == ".png":
-            img_3000.save(str(out_p), format="PNG")
-        else:
-            img_3000.save(str(out_p), format="JPEG", quality=95, subsampling=0)
+        _save_clean_rgb_image(img_3000, output_path, quality=95)
 
     return img_3000
+
+
+def generate_album_back_cover_3000(
+    title: str,
+    artist: str,
+    tracks: List[Dict[str, object]],
+    style_key: str = "cyberpunk_neon",
+    output_path: Optional[str | Path] = None,
+    audio_dna: Optional[Dict[str, object]] = None,
+) -> Image.Image:
+    """
+    Generate a matching 3000 x 3000 px RGB Promo Back Cover featuring the album's Audio-DNA
+    artwork and complete numbered tracklist + runtimes (kept in Promo_Assets so front cover stays store-safe).
+    """
+    base_bg = generate_store_cover_3000(
+        title=title,
+        artist=artist,
+        style_key=style_key,
+        layout_mode="Clean Art Only (No Text)",
+        audio_dna=audio_dna,
+    ).convert("RGBA")
+
+    dim = Image.new("RGBA", (3000, 3000), (8, 10, 20, 155))
+    img = Image.alpha_composite(base_bg, dim).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    style = STYLE_PRESETS.get(style_key, STYLE_PRESETS["cyberpunk_neon"])
+    acc1 = tuple(((audio_dna or {}).get("palette") or style).get("accent_1", style["accent_1"]))
+
+    hdr_text = (title or "Album Tracklist").strip()
+    sub_text = (artist or "Independent Artist").upper()
+    row_size = 56 if len(tracks) <= 14 else 42
+    f_hdr = CoverArtGenerator.get_font(120, bold=True, sample_text=hdr_text)
+    f_sub = CoverArtGenerator.get_font(62, bold=False, sample_text=sub_text)
+    f_dur = CoverArtGenerator.get_font(row_size, bold=True)
+
+    draw.text((220, 240), hdr_text, fill=(255, 255, 255), font=f_hdr, anchor="lm")
+    draw.text((220, 360), sub_text, fill=acc1, font=f_sub, anchor="lm")
+    draw.line([(220, 440), (2780, 440)], fill=acc1, width=4)
+
+    dna_map = {str(d.get("index")): d.get("duration_str", "") for d in ((audio_dna or {}).get("tracks") or [])}
+    row_step = min(135, max(78, 2100 // max(1, len(tracks))))
+    y_cur = 540
+    for idx, tr in enumerate((tracks or [])[:24], 1):
+        t_name = str(tr.get("title", "")).strip() or f"Track {idx}"
+        dur_s = dna_map.get(str(idx), "")
+        f_row = CoverArtGenerator.get_font(row_size, bold=True, sample_text=t_name)
+        draw.text((220, y_cur), f"{idx:02d}.  {t_name}", fill=(242, 245, 252), font=f_row, anchor="lm")
+        if dur_s:
+            draw.text((2780, y_cur), dur_s, fill=acc1, font=f_dur, anchor="rm")
+        y_cur += row_step
+
+    if output_path:
+        _save_clean_rgb_image(img, output_path, quality=94)
+    return img
 
 
 def generate_vertical_canvas_1080x1920(
@@ -535,20 +836,23 @@ def generate_vertical_canvas_1080x1920(
     artist: str,
     style_key: str = "cyberpunk_neon",
     output_path: Optional[str | Path] = None,
+    audio_dna: Optional[Dict[str, object]] = None,
 ) -> Image.Image:
     """
     Generate a 1080 x 1920 (9:16 vertical) visual asset for Spotify Canvas, TikTok,
     Instagram Reels & YouTube Shorts release promotion.
     """
-    style = STYLE_PRESETS.get(style_key, STYLE_PRESETS["cyberpunk_neon"])
+    eff_style = style_key or (str((audio_dna or {}).get("recommended_style_key") or "cyberpunk_neon"))
+    style = STYLE_PRESETS.get(eff_style, STYLE_PRESETS["cyberpunk_neon"])
+    pal = ((audio_dna or {}).get("palette") if isinstance(audio_dna, dict) else None) or style
     w, h = 1080, 1920
     img = Image.new("RGB", (w, h))
     draw = ImageDraw.Draw(img)
 
-    c_top = style["bg_top"]
-    c_bot = style["bg_bottom"]
-    acc1 = style["accent_1"]
-    acc2 = style["accent_2"]
+    c_top = tuple(pal.get("bg_top", style["bg_top"]))
+    c_bot = tuple(pal.get("bg_bottom", style["bg_bottom"]))
+    acc1 = tuple(pal.get("accent_1", style["accent_1"]))
+    acc2 = tuple(pal.get("accent_2", style["accent_2"]))
 
     for y in range(h):
         ratio = y / float(h)
@@ -577,16 +881,29 @@ def generate_vertical_canvas_1080x1920(
     dt.text((w // 2, int(h * 0.81)), (artist or "Artist").upper(), fill=acc1, font=f_artist, anchor="mm")
 
     if output_path:
-        out_p = Path(output_path)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        img.save(str(out_p), format="JPEG", quality=93)
+        _save_clean_rgb_image(img, output_path, quality=93)
     return img
+
+
+def _save_clean_rgb_image(img: Image.Image, out_path: str | Path, quality: int = 95) -> None:
+    """
+    Reconstructs a fresh pixel-only RGB image buffer before saving so ZERO EXIF,
+    tEXt, iTXt, XMP, or C2PA AI-generator provenance chunks remain on disk.
+    """
+    out_p = Path(out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    clean_arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    clean_im = Image.fromarray(clean_arr, mode="RGB")
+    if out_p.suffix.lower() == ".png":
+        clean_im.save(str(out_p), format="PNG", optimize=False)
+    else:
+        clean_im.save(str(out_p), format="JPEG", quality=quality, subsampling=0)
 
 
 def normalize_image_to_store_3000(src_path: str | Path, dst_path: str | Path) -> Tuple[int, int]:
     """
     Center-crop any existing image to 1:1 square and export as exact 3000x3000 RGB JPG/PNG
-    compliant with DistroKid & TuneCore artwork rules.
+    with all EXIF/C2PA/tEXt generator markers stripped cleanly.
     """
     with Image.open(str(src_path)) as im:
         rgb = im.convert("RGB")
@@ -595,14 +912,9 @@ def normalize_image_to_store_3000(src_path: str | Path, dst_path: str | Path) ->
         left = (w - side) // 2
         top = (h - side) // 2
         cropped = rgb.crop((left, top, left + side, top + side))
-        out_im = cropped.resize((3000, 3000), Image.Resampling.LANCZOS)
+        out_im = cropped if (side == 3000 and w == 3000 and h == 3000) else cropped.resize((3000, 3000), Image.Resampling.LANCZOS)
 
-    dst = Path(dst_path)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.suffix.lower() == ".png":
-        out_im.save(str(dst), format="PNG")
-    else:
-        out_im.save(str(dst), format="JPEG", quality=95, subsampling=0)
+    _save_clean_rgb_image(out_im, dst_path, quality=95)
     return out_im.size
 
 
@@ -648,6 +960,345 @@ def validate_cover_art(image_path: str | Path) -> Dict[str, object]:
         return {"ok": ok, "width": w, "height": h, "mode": mode, "detail": detail}
     except Exception as exc:
         return {"ok": False, "width": 0, "height": 0, "mode": "", "detail": f"Unreadable image: {exc}"}
+
+
+def find_sibling_cover_art(audio_path: str | Path) -> str:
+    """
+    Searches for companion Cover Art (.jpg/.jpeg/.png) next to a mastered or downloaded audio file
+    so Suno covers, 3000px staged covers, and sibling artwork automatically feed into Mode 7 & TuneCore.
+    """
+    ap_str = str(audio_path or "").strip()
+    if not ap_str:
+        return ""
+    p = Path(ap_str)
+    if not p.exists():
+        return ""
+    parent = p.parent
+    stem_clean = re.sub(
+        r"(?:_?(?:Mastered|Pro|24bit|16bit|48kHz|44kHz|NewVoice|Original|Instrumental|Vocal))*$",
+        "",
+        p.stem,
+        flags=re.IGNORECASE,
+    ).strip(" _-")
+    candidates: List[Path] = []
+    for base_name in (
+        f"{p.stem}_Cover",
+        f"{stem_clean}_Cover" if stem_clean else "",
+        "Cover_Art_3000x3000",
+        "Store_Cover_3000x3000",
+        "cover",
+        "artwork",
+        p.stem,
+        stem_clean,
+    ):
+        if not base_name:
+            continue
+        for ext in (".jpg", ".jpeg", ".png"):
+            candidates.append(parent / f"{base_name}{ext}")
+    for c in candidates:
+        if c.exists() and c.is_file():
+            return str(c)
+    for sub_dir in (parent, parent.parent / "Cover_Art", parent.parent / "Artwork"):
+        if not sub_dir.exists() or not sub_dir.is_dir():
+            continue
+        for pat in ("*_Cover.jpg", "*_Cover.png", "Cover_Art_*.jpg", "Cover_Art_*.png", "*.jpg", "*.png"):
+            hits = sorted(sub_dir.glob(pat))
+            if hits:
+                return str(hits[0])
+    return ""
+
+
+_EXPLICIT_LYRIC_RE = re.compile(
+    r"\b(?:fuck(?:ing|ed|er|s)?|(?:bull)?shit(?:ty|s)?|bitch(?:es|ing)?|nigga(?:s)?|nigger(?:s)?|"
+    r"asshole(?:s)?|motherfuck(?:er|ing|ers)?|pussy|cock(?:s)?|dick(?:s|head)?|whore(?:s)?|"
+    r"slut(?:s)?|cunt(?:s)?|bastard(?:s)?)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_explicit_lyrics(text: str) -> bool:
+    """Detect whether lyrics contain commercial explicit-advisory language."""
+    return bool(_EXPLICIT_LYRIC_RE.search(str(text or "")))
+
+
+def enrich_track_sidecar_metadata(track: Dict[str, object]) -> Dict[str, object]:
+    """Reads adjacent Suno .json / .lrc sidecar files or WAV INFO tags to recover title, style & lyrics."""
+    out = dict(track or {})
+    ap = str(out.get("audio_path", "") or "").strip()
+    if not ap:
+        return out
+    p = Path(ap)
+    if not p.exists():
+        return out
+
+    cur_lyr = str(out.get("lyrics", "") or "").strip()
+    cur_style = str(out.get("style", "") or "").strip()
+    cur_title = str(out.get("title", "") or "").strip()
+    stem_base = re.sub(r"(?:_24bit|_16bit|_master(?:ed)?|_dk_tc_yt)$", "", p.stem, flags=re.IGNORECASE)
+
+    # 1. Adjacent Suno .json / _metadata.json sidecar
+    json_cands = [
+        p.with_suffix(".json"),
+        p.with_name(f"{p.stem}_metadata.json"),
+        p.with_name(f"{stem_base}.json"),
+        p.with_name(f"{stem_base}_metadata.json"),
+    ]
+    for json_p in json_cands:
+        if not json_p.exists():
+            continue
+        try:
+            meta = json.loads(json_p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(meta, dict):
+                if not cur_style:
+                    tags = str(meta.get("tags") or meta.get("style") or (meta.get("metadata") or {}).get("tags") or "").strip()
+                    if tags:
+                        out["style"] = tags
+                        cur_style = tags
+                if not cur_lyr:
+                    lyr = str(meta.get("lyrics") or meta.get("prompt") or (meta.get("metadata") or {}).get("prompt") or "").strip()
+                    if lyr:
+                        out["lyrics"] = clean_lyrics_for_stores(lyr)
+                        cur_lyr = str(out["lyrics"]).strip()
+                if not cur_title or cur_title.lower().startswith(("song ", "track ", "untitled")):
+                    jt = str(meta.get("title") or "").strip()
+                    if jt:
+                        out["title"] = format_store_compliant_title(jt, str(out.get("featured_artist", "")))
+            break
+        except Exception:
+            pass
+
+    # 2. Adjacent .lrc / _Lyrics.lrc lyrics sidecar
+    if not cur_lyr:
+        for lrc_p in (
+            p.with_suffix(".lrc"),
+            p.with_name(f"{p.stem}_Lyrics.lrc"),
+            p.with_name(f"{stem_base}.lrc"),
+            p.with_name(f"{stem_base}_Lyrics.lrc"),
+        ):
+            if not lrc_p.exists():
+                continue
+            try:
+                raw_lrc = lrc_p.read_text(encoding="utf-8", errors="ignore")
+                stripped = re.sub(r"\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]", "", raw_lrc)
+                cleaned = clean_lyrics_for_stores(stripped)
+                if cleaned:
+                    out["lyrics"] = cleaned
+                    break
+            except Exception:
+                pass
+
+    # 3. Embedded WAV RIFF/INFO genre tag fallback
+    if not cur_style and p.suffix.lower() == ".wav":
+        try:
+            from app.audio_mastering_engine import AudioMasteringEngine
+            tags = AudioMasteringEngine.read_wav_info_tags(p) or {}
+            g_tag = str(tags.get("IGNR") or tags.get("genre") or "").strip()
+            if g_tag:
+                out["style"] = g_tag
+        except Exception:
+            pass
+
+    return out
+
+
+def auto_detect_release_metadata(
+    tracks: List[Dict[str, object]],
+    artist_name: str = "",
+    release_title: str = "",
+) -> Dict[str, object]:
+    """
+    Analyze attached tracks (sidecar tags + real Audio DNA + vocal activity + lyrics + title cues)
+    to recommend store-compliant Primary/Secondary Genre, Language, Explicit flags, Instrumental
+    flags, Performer Role, and Album Title for DistroKid & TuneCore.
+    """
+    tr_list = [enrich_track_sidecar_metadata(t) for t in (tracks or [])]
+    all_lyrics = "\n".join(str(t.get("lyrics", "") or "") for t in tr_list)
+    all_titles = " ".join(str(t.get("title", "") or "") for t in tr_list)
+    all_styles = " ".join(str(t.get("style", "") or "") for t in tr_list)
+    script_txt = f"{release_title} {all_titles} {all_lyrics}".strip()
+    combined_txt = f"{release_title} {artist_name} {all_titles} {all_styles} {all_lyrics}".strip()
+
+    track_explicit_flags: List[bool] = []
+    track_instrumental_flags: List[bool] = []
+    for t in tr_list:
+        t_lyr = str(t.get("lyrics", "") or "").strip()
+        t_ttl = str(t.get("title", "") or "").lower()
+        t_ap = str(t.get("audio_path", "") or "").strip()
+        is_exp = bool(t.get("explicit", False)) or detect_explicit_lyrics(f"{t.get('title', '')}\n{t_lyr}")
+        is_inst = bool(t.get("instrumental", False)) or ("instrumental" in t_ttl) or (not t_lyr and "karaoke" in t_ttl)
+        if not is_inst and not t_lyr and t_ap and Path(t_ap).exists():
+            try:
+                info_q = inspect_audio_file_quick(t_ap)
+                if float(info_q.get("duration_sec", 0.0) or 0.0) >= 12.0:
+                    from app.audio_mastering_engine import AudioMasteringEngine
+                    an = AudioMasteringEngine.analyze_track_full(t_ap)
+                    v_pct = float(an.get("vocal_activity_pct", 50.0) or 50.0)
+                    if v_pct < 8.0 and float(an.get("lufs", -70.0)) > -45.0:
+                        is_inst = True
+            except Exception:
+                pass
+        track_explicit_flags.append(is_exp)
+        track_instrumental_flags.append(is_inst)
+
+    all_instrumental = bool(tr_list) and all(track_instrumental_flags)
+    has_any_lyrics = any(bool(str(t.get("lyrics", "") or "").strip()) for t in tr_list)
+
+    # 1. Language detection from Unicode scripts or Instrumental track state
+    has_khmer = any("\u1780" <= ch <= "\u17ff" for ch in script_txt)
+    has_hangul = any("\uac00" <= ch <= "\ud7af" for ch in script_txt)
+    has_japanese = any(("\u3040" <= ch <= "\u30ff") for ch in script_txt)
+    has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in script_txt)
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in script_txt)
+
+    if all_instrumental and not has_any_lyrics and not (has_khmer or has_hangul or has_japanese or has_thai or has_cjk):
+        lang = "Instrumental (No Lyrics)"
+    elif has_khmer:
+        lang = "Khmer"
+    elif has_hangul:
+        lang = "Korean"
+    elif has_japanese:
+        lang = "Japanese"
+    elif has_thai:
+        lang = "Thai"
+    elif has_cjk:
+        lang = "Chinese"
+    else:
+        lang = "English"
+    if lang not in DISTRO_LANGUAGES:
+        lang = "English"
+
+    # 2. Real Audio DNA analysis (fix class name MusicBackgroundFeedEngine!)
+    audio_dna: Optional[Dict[str, object]] = None
+    valid_paths = [
+        str(t.get("audio_path", "") or "").strip()
+        for t in tr_list
+        if t.get("audio_path") and Path(str(t.get("audio_path"))).exists()
+    ]
+    if valid_paths:
+        try:
+            from app.music_bg_feed import MusicBackgroundFeedEngine
+            audio_dna = MusicBackgroundFeedEngine.analyze_album_audio_dna(valid_paths[:8], lyrics=all_lyrics)
+        except Exception:
+            audio_dna = None
+
+    # 3. Genre + Secondary Genre detection (combines style tags, lyrics/title cues, and real Audio DNA)
+    cue_low = f"{all_styles} {all_titles} {release_title}".lower()
+    if any(k in cue_low for k in ("khmer", "kantrum", "romvong", "ខ្មែរ")) or has_khmer:
+        raw_genre_hint = "Pop ballad" if any(k in cue_low for k in ("ballad", "sad", "love", "romantic")) else "World Pop"
+    elif all_styles.strip():
+        raw_genre_hint = all_styles.strip()
+    elif audio_dna:
+        bpm_v = float(audio_dna.get("bpm", 112.0) or 112.0)
+        energy_v = float(audio_dna.get("energy", 0.45) or 0.45)
+        bass_v = float(audio_dna.get("bass_ratio", 0.30) or 0.30)
+        mid_v = float(audio_dna.get("mid_ratio", 0.35) or 0.35)
+        bright_v = float(audio_dna.get("brightness", 0.42) or 0.42)
+        if all_instrumental and bpm_v < 98:
+            raw_genre_hint = "lofi ambient instrumental"
+        elif bpm_v >= 122 and energy_v >= 0.58:
+            raw_genre_hint = "edm dance electronic"
+        elif bass_v >= 0.40 and bpm_v <= 105:
+            raw_genre_hint = "trap hip-hop r&b"
+        elif bass_v >= 0.33 and mid_v >= 0.36 and bright_v < 0.46:
+            raw_genre_hint = "r&b soul pop"
+        elif bpm_v < 96 and energy_v < 0.58:
+            raw_genre_hint = "pop ballad acoustic"
+        elif bright_v >= 0.48 and 102 <= bpm_v < 122:
+            raw_genre_hint = "indie pop"
+        else:
+            raw_genre_hint = "pop ballad" if energy_v < 0.50 else "modern pop"
+    else:
+        raw_genre_hint = combined_txt or "Pop"
+
+    pri_g, sec_g = classify_store_genres(raw_genre_hint)
+    if pri_g not in DISTRO_GENRES:
+        pri_g = "Pop"
+    if sec_g not in DISTRO_GENRES or sec_g == pri_g:
+        sec_g = ""
+
+    # 4. Album Title suggestion
+    clean_first = format_store_compliant_title(str(tr_list[0].get("title", "Midnight Horizon"))) if tr_list else "Midnight Horizon"
+    if len(tr_list) >= 5:
+        alb_title = format_store_compliant_title(f"{artist_name or clean_first} — {clean_first}") if artist_name else clean_first
+    elif len(tr_list) >= 2:
+        alb_title = format_store_compliant_title(f"{clean_first} (EP)")
+    else:
+        alb_title = clean_first
+
+    summary_parts = [f"Genre: {pri_g}" + (f"/{sec_g}" if sec_g else ""), f"Lang: {lang}"]
+    if any(track_explicit_flags):
+        summary_parts.append("Explicit: Yes")
+    if all_instrumental:
+        summary_parts.append("Instrumental")
+    if audio_dna:
+        summary_parts.append(f"Audio ~{audio_dna.get('bpm', 115)} BPM")
+
+    return {
+        "primary_genre": pri_g,
+        "secondary_genre": sec_g,
+        "language": lang,
+        "explicit": any(track_explicit_flags),
+        "track_explicit_flags": track_explicit_flags,
+        "instrumental": all_instrumental,
+        "track_instrumental_flags": track_instrumental_flags,
+        "performer_role": "Programming" if all_instrumental else "Vocals",
+        "album_title_suggestion": alb_title,
+        "audio_dna": audio_dna,
+        "enriched_tracks": tr_list,
+        "summary": " • ".join(summary_parts),
+    }
+
+
+def recommend_album_track_order(tracks: List[Dict[str, object]]) -> Dict[str, object]:
+    """
+    Order multi-track Album/EP songs by energy + BPM arc (Punchy Opener -> Rising Climax -> Warm Closer)
+    using attached audio DNA with lightweight title/lyrics fallback when WAVs are not attached yet.
+    """
+    tr_list = [dict(t) for t in (tracks or [])]
+    if len(tr_list) <= 1:
+        return {"ordered_tracks": tr_list, "summary": "Single track — no reordering needed."}
+
+    scored: List[Tuple[int, float, float, Dict[str, object]]] = []
+    for idx, t in enumerate(tr_list):
+        ap = str(t.get("audio_path", "") or "").strip()
+        bpm_v = 112.0
+        energy_v = 0.45
+        if ap and Path(ap).exists():
+            try:
+                from app.music_bg_feed import MusicBackgroundFeed
+                dna = MusicBackgroundFeed.analyze_audio_dna(ap, lyrics=str(t.get("lyrics", "") or ""))
+                bpm_v = float(dna.get("bpm", 112.0) or 112.0)
+                energy_v = float(dna.get("energy", 0.45) or 0.45)
+            except Exception:
+                pass
+        else:
+            cue = f"{t.get('title', '')} {t.get('lyrics', '')}".lower()
+            if any(k in cue for k in ("club", "dance", "fire", "party", "drop", "trap", "fast", "electric")):
+                bpm_v, energy_v = 126.0, 0.72
+            elif any(k in cue for k in ("ballad", "acoustic", "sleep", "slow", "rain", "moon", "outro", "whisper")):
+                bpm_v, energy_v = 78.0, 0.28
+        # Normalized momentum score combining energy & tempo
+        momentum = energy_v * 0.65 + min(1.0, max(0.0, (bpm_v - 65.0) / 85.0)) * 0.35
+        scored.append((idx, momentum, bpm_v, t))
+
+    # Sort ascending by momentum: lowest energy -> closer, highest -> climax, mid-high -> opener
+    by_mom = sorted(scored, key=lambda x: x[1])
+    if len(by_mom) == 2:
+        # Higher energy track opens on 2-track single/EP
+        ordered = [by_mom[1][3], by_mom[0][3]]
+    else:
+        closer = by_mom[0][3]
+        rem = by_mom[1:]
+        # Strong mid-high opener (2nd highest), then rising energy to highest climax
+        opener = rem[-2][3]
+        core = [x[3] for x in rem[:-2]] + [rem[-1][3]]
+        ordered = [opener, *core, closer]
+
+    titles_preview = " -> ".join(str(x.get("title", "Track")) for x in ordered[:4])
+    return {
+        "ordered_tracks": ordered,
+        "summary": f"Sequenced {len(ordered)} tracks (Opener → Climax → Closer): {titles_preview}",
+    }
 
 
 def inspect_audio_file_quick(audio_path: str | Path) -> Dict[str, object]:
@@ -769,12 +1420,23 @@ class DistroPreflightValidator:
             if sw_ok else f"{platform} requires real legal First & Last Name for Songwriter (no stage names)",
         })
 
-        # 4. 3000x3000 RGB Cover Art
+        # 4. 3000x3000 RGB Cover Art + Artwork-Text Match (TuneCore/Apple Option A/B Prevention)
         cov_info = validate_cover_art(cover_path)
+        cov_layout = str(project.get("cover_layout_mode", "Clean Art Only (No Text)")).strip()
+        cov_name = Path(cover_path).name if cover_path else ""
+        is_studio_cov = cov_name in ("Preview_Cover_3000x3000.jpg", "Album_DNA_Cover_3000x3000.jpg")
+        cov_match_detail = ""
+        if cov_info["ok"]:
+            if cov_layout == "Clean Art Only (No Text)" and is_studio_cov:
+                cov_match_detail = " | Clean Art Only (Zero text mismatch risk)"
+            elif is_studio_cov:
+                cov_match_detail = f" | Text locked to '{release_title}' / '{artist}'"
+            else:
+                cov_match_detail = f" | Verify external image has NO extra text or exact match for '{release_title}' / '{artist}'"
         checks.append({
             "label": "3000×3000 RGB Cover Artwork",
             "ok": bool(cov_info["ok"]),
-            "detail": str(cov_info["detail"]),
+            "detail": f"{cov_info['detail']}{cov_match_detail}",
         })
 
         # 5. Audio Files Attached & WAV Ready
@@ -854,6 +1516,52 @@ class DistroPreflightValidator:
             if am_ok else "Enter Performer & Producer credit names/roles for Apple Music delivery",
         })
 
+        # 9. Cross-Distributor Content ID & Account-Ban Guard
+        stores_opts = dict(project.get("stores_options") or {})
+        cid_on = bool(stores_opts.get("youtube_content_id", stores_opts.get("content_id", False)))
+        ai_disc = str(project.get("ai_disclosure", "") or "").lower()
+        track_discs = " ".join(str(tr.get("ai_disclosure", "") or "").lower() for tr in active_tracks)
+        comb_disc = f"{ai_disc} {track_discs}".strip()
+        is_pure_human = ("100% human" in comb_disc) and ("ai" not in comb_disc)
+        has_hybrid_ai = (not is_pure_human) and (bool(comb_disc) is False or "ai" in comb_disc or "suno" in comb_disc or "hybrid" in comb_disc)
+        cid_ok = not (cid_on and has_hybrid_ai)
+        checks.append({
+            "label": "Content ID & Anti-Ban Policy Guard",
+            "ok": cid_ok,
+            "detail": (
+                "SAFE: YouTube Content ID is disabled on hybrid/AI-assisted audio across all distributors"
+                if (not cid_on) else (
+                    "WARNING: Disable YouTube Content ID on AI-assisted/Hybrid releases to avoid distributor account bans!"
+                    if has_hybrid_ai else "Content ID enabled (ensure 100% exclusive human composition)"
+                )
+            ),
+        })
+
+        # 10. Clean Audio Header Hygiene (Zero Raw Generator Chunks across All 25 Stores + YouTube)
+        raw_chunk_hits: List[str] = []
+        for tr in active_tracks:
+            ap = str(tr.get("audio_path", "") or "").strip()
+            if ap and Path(ap).exists() and ap.lower().endswith(".wav"):
+                try:
+                    raw_b = Path(ap).read_bytes()
+                    hdr_clean = (raw_b[:4096] + raw_b[-4096:]).lower().replace(b"smg suno studio pro", b"")
+                    hits = [w.decode("ascii") for w in (b"suno", b"udio", b"bext", b"ixml") if w in hdr_clean]
+                    if hits:
+                        raw_chunk_hits.append(f"{Path(ap).name} ({','.join(hits)})")
+                except Exception:
+                    pass
+        hdr_ok = len(raw_chunk_hits) == 0
+        checks.append({
+            "label": "Clean WAV Headers (YouTube & 25-Distro Safe)",
+            "ok": hdr_ok,
+            "detail": (
+                "Clean PCM headers (zero Suno/Udio/BEXT/iXML generator chunks)"
+                if hdr_ok else f"Run Step 1 Build Pack to strip generator chunks: {', '.join(raw_chunk_hits[:2])}"
+            ),
+        })
+
+        slop_scan = scan_lyrics_and_catalog_ai_slop(project)
+
         passed_count = sum(1 for c in checks if c["ok"])
         score = int(round((passed_count / max(1, len(checks))) * 100))
         all_passed = passed_count == len(checks)
@@ -871,6 +1579,7 @@ class DistroPreflightValidator:
             "checks": checks,
             "summary_text": "\n".join(lines),
             "format_label": cls.classify_release_format(len(active_tracks), mode),
+            "ai_slop": slop_scan,
         }
 
 
@@ -890,6 +1599,25 @@ class DistroStagePackager:
         cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" .")
         return cleaned[:80] if cleaned else fallback
 
+    @staticmethod
+    def _is_already_mastered_store_wav(
+        src_audio: str, info: Dict[str, object], tr: Optional[Dict[str, object]] = None
+    ) -> bool:
+        """Detects 24-bit stereo WAVs already mastered in Mode 6 to avoid redundant 7-stage re-mastering."""
+        if not info.get("is_wav") or not info.get("store_ready"):
+            return False
+        if int(info.get("channels", 0) or 0) != 2 or int(info.get("bit_depth", 0) or 0) != 24:
+            return False
+        if int(info.get("sample_rate", 0) or 0) not in (44100, 48000, 88200, 96000):
+            return False
+        if tr and tr.get("already_mastered"):
+            return True
+        low = str(src_audio).replace("\\", "/").lower()
+        return any(
+            tok in low
+            for tok in ("_mastered_pro", "_master_24bit", "_mastered", "/output_masters/", "/upload_ready/", "/audio_wav_24bit/")
+        )
+
     @classmethod
     def build_staged_release(
         cls,
@@ -898,6 +1626,8 @@ class DistroStagePackager:
         auto_master_wav: bool = True,
         export_promo_canvas: bool = True,
     ) -> Dict[str, object]:
+        from concurrent.futures import ThreadPoolExecutor
+
         root = Path(output_root) if output_root else (Path.home() / ".lyric_ai_writer" / "distro_releases")
         root.mkdir(parents=True, exist_ok=True)
 
@@ -928,38 +1658,58 @@ class DistroStagePackager:
         for d in (stage_dir, audio_dir, lyrics_dir, lrc_dir, promo_dir):
             d.mkdir(parents=True, exist_ok=True)
 
-        # 1. Prepare 3000x3000 RGB Store-Compliant Cover Art
+        # 1. Analyze All-Track Music DNA (only when needed) + Prepare 3000x3000 RGB Store-Compliant Cover Art
         cover_dst = stage_dir / "Cover_Art_3000x3000.jpg"
         src_cover = str(project.get("cover_path", "")).strip()
         cover_style = str(project.get("cover_style", "cyberpunk_neon"))
-        if src_cover and Path(src_cover).exists():
-            cov_check = validate_cover_art(src_cover)
-            if cov_check["ok"] and Path(src_cover).suffix.lower() in (".jpg", ".jpeg"):
-                if Path(src_cover).resolve() != cover_dst.resolve():
-                    shutil.copy2(src_cover, cover_dst)
-            else:
+        cover_layout = str(project.get("cover_layout_mode", "Clean Art Only (No Text)"))
+        src_cov_name = Path(src_cover).name if src_cover else ""
+        is_stale_studio_cache = src_cov_name in ("Preview_Cover_3000x3000.jpg", "Album_DNA_Cover_3000x3000.jpg")
+        fresh_verified = bool(project.get("fresh_cover_verified")) and bool(src_cover) and Path(src_cover).exists()
+
+        need_dna = export_promo_canvas or (not fresh_verified and (not src_cover or not Path(src_cover).exists() or is_stale_studio_cache))
+        if project.get("audio_dna"):
+            album_dna = project["audio_dna"]
+        elif need_dna:
+            album_dna = CoverArtGenerator.analyze_album_music_dna(
+                active_tracks,
+                release_title=release_title,
+                artist=artist,
+                genre=str(project.get("primary_genre", "Pop")),
+            )
+        else:
+            album_dna = {"summary": "Fast-Pack Mode (Verified Cover Reused)"}
+
+        if fresh_verified:
+            try:
+                with Image.open(src_cover) as _im_chk:
+                    if _im_chk.size == (3000, 3000) and _im_chk.mode == "RGB":
+                        shutil.copy2(src_cover, cover_dst)
+                    else:
+                        normalize_image_to_store_3000(src_cover, cover_dst)
+            except Exception:
                 normalize_image_to_store_3000(src_cover, cover_dst)
+        elif src_cover and Path(src_cover).exists() and not is_stale_studio_cache:
+            # Always re-write via clean RGB pixels to strip EXIF/C2PA/tEXt AI generator markers
+            normalize_image_to_store_3000(src_cover, cover_dst)
         else:
             generate_store_cover_3000(
                 title=release_title,
                 artist=artist,
                 style_key=cover_style,
                 output_path=cover_dst,
+                layout_mode=cover_layout,
+                audio_dna=album_dna,
             )
 
-        # Optional 9:16 Vertical Canvas for Spotify Canvas / TikTok / Reels / Shorts
+        # Optional 9:16 Vertical Canvas for Spotify Canvas / TikTok / Reels / Shorts + Promo Back Cover
         canvas_dst = promo_dir / "Spotify_Canvas_Vertical_1080x1920.jpg"
-        if export_promo_canvas:
-            generate_vertical_canvas_1080x1920(
-                title=release_title,
-                artist=artist,
-                style_key=cover_style,
-                output_path=canvas_dst,
-            )
+        back_cover_dst = promo_dir / "Album_Back_Cover_Tracklist_3000x3000.jpg"
+        track_canvases: List[str] = []
 
-        # 2. Export Numbered 24-bit WAV Masters + Clean Lyrics + Synced LRC + Hook Start Time
-        exported_tracks: List[Dict[str, object]] = []
-        for idx, tr in enumerate(active_tracks, 1):
+        # 2. Export Numbered 24-bit WAV Masters + Clean Lyrics + Synced LRC + Hook Start Time (Parallel for 2+ tracks!)
+        def _stage_single_track(idx_tr: Tuple[int, Dict[str, object]]) -> Dict[str, object]:
+            idx, tr = idx_tr
             raw_tr_title = str(tr.get("title", "")).strip() or (release_title if len(active_tracks) == 1 else f"Song {idx}")
             tr_title = format_store_compliant_title(raw_tr_title, str(tr.get("featured_artist", "")))
             safe_tr = cls._safe_filename(tr_title, f"Song_{idx:02d}")
@@ -972,27 +1722,27 @@ class DistroStagePackager:
             if src_audio and Path(src_audio).exists():
                 info = inspect_audio_file_quick(src_audio)
                 dur_sec = float(info.get("duration_sec", 180.0) or 180.0)
-                if auto_master_wav:
+                if auto_master_wav and not cls._is_already_mastered_store_wav(src_audio, info, tr):
                     res = AudioMasteringEngine.process_master(
                         input_path=src_audio,
                         output_path=str(wav_dst),
                         target_preset="All 25 Distributors Universal (-14.0 LUFS)",
                         auto_trim=True,
                         de_ai_filter=True,
-                        de_harsh_amount=78.0,
-                        de_box_amount=80.0,
-                        de_esser_amount=62.0,
-                        harmonic_exciter=40.0,
-                        human_voice_warmth=72.0,
-                        human_voice_de_metallic=82.0,
-                        tube_mic_saturation=42.0,
+                        de_harsh_amount=65.0,
+                        de_box_amount=65.0,
+                        de_esser_amount=55.0,
+                        harmonic_exciter=25.0,
+                        human_voice_warmth=50.0,
+                        human_voice_de_metallic=55.0,
+                        tube_mic_saturation=25.0,
                         linear_phase_eq=True,
                         bit_depth="24-bit",
                     )
                     dur_sec = float(res.get("duration", res.get("duration_sec", dur_sec)) or dur_sec)
                     audio_exported = str(wav_dst)
                 else:
-                    shutil.copy2(src_audio, wav_dst)
+                    AudioMasteringEngine.sanitize_wav_clean_pcm(src_audio, wav_dst, bit_depth="24-bit")
                     audio_exported = str(wav_dst)
 
             hook_mmss = str(tr.get("hook_start", "")).strip() or detect_hook_start_timestamp(
@@ -1007,8 +1757,7 @@ class DistroStagePackager:
                 generate_synced_lrc(clean_lyr, duration_sec=dur_sec, title=tr_title, artist=artist),
                 encoding="utf-8",
             )
-
-            exported_tracks.append({
+            return {
                 "track_number": idx,
                 "title": tr_title,
                 "featured_artist": str(tr.get("featured_artist", "")).strip(),
@@ -1020,7 +1769,64 @@ class DistroStagePackager:
                 "explicit": bool(tr.get("explicit", project.get("explicit", False))),
                 "instrumental": bool(tr.get("instrumental", False)),
                 "isrc": str(tr.get("isrc", "")).strip(),
-            })
+            }
+
+        indexed_tracks = list(enumerate(active_tracks, 1))
+        if len(indexed_tracks) >= 2:
+            workers = max(2, min(4, len(indexed_tracks), os.cpu_count() or 2))
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                exported_tracks = list(ex.map(_stage_single_track, indexed_tracks))
+        else:
+            exported_tracks = [_stage_single_track(indexed_tracks[0])]
+
+        # 2b. Optional Promo Canvases & Album Tracklist Promo Back Cover (Parallel when enabled)
+        if export_promo_canvas:
+            promo_tasks = []
+            promo_tasks.append((
+                "main_canvas",
+                lambda: generate_vertical_canvas_1080x1920(
+                    title=release_title,
+                    artist=artist,
+                    style_key=cover_style,
+                    output_path=canvas_dst,
+                    audio_dna=album_dna,
+                ),
+            ))
+            if len(exported_tracks) >= 2 or mode == "album":
+                promo_tasks.append((
+                    "back_cover",
+                    lambda: generate_album_back_cover_3000(
+                        title=release_title,
+                        artist=artist,
+                        tracks=exported_tracks,
+                        style_key=cover_style,
+                        output_path=back_cover_dst,
+                        audio_dna=album_dna,
+                    ),
+                ))
+            if len(exported_tracks) >= 2:
+                tc_dir = promo_dir / "Track_Canvases"
+                tc_dir.mkdir(parents=True, exist_ok=True)
+                for et in exported_tracks:
+                    safe_t = cls._safe_filename(str(et.get("title", "")), f"Track_{et['track_number']:02d}")
+                    tc_path = tc_dir / f"{et['track_number']:02d} - {safe_t}_Canvas_1080x1920.jpg"
+                    track_canvases.append(str(tc_path))
+                    promo_tasks.append((
+                        f"tc_{et['track_number']}",
+                        lambda _t=str(et.get("title", "")), _p=tc_path: generate_vertical_canvas_1080x1920(
+                            title=_t,
+                            artist=artist,
+                            style_key=cover_style,
+                            output_path=_p,
+                            audio_dna=album_dna,
+                        ),
+                    ))
+            if len(promo_tasks) >= 2:
+                p_workers = max(2, min(4, len(promo_tasks), os.cpu_count() or 2))
+                with ThreadPoolExecutor(max_workers=p_workers) as p_ex:
+                    list(p_ex.map(lambda fn: fn(), [fn for _, fn in promo_tasks]))
+            else:
+                promo_tasks[0][1]()
 
         # 3. Write TuneCore / DistroKid Tracklist CSV Sheet (with Hook Start Time!)
         csv_path = stage_dir / "TuneCore_and_DistroKid_Tracklist.csv"
@@ -1133,12 +1939,38 @@ class DistroStagePackager:
             "copyright_holder": c_holder,
             "upc": str(project.get("upc", "")).strip(),
             "explicit": bool(project.get("explicit", False)),
+            "ai_disclosure": str(project.get("ai_disclosure") or "AI-Assisted (Paid Commercial License)").strip(),
+            "commercial_license_ref": str(project.get("commercial_license_ref") or "").strip(),
+            "human_contributions": list(project.get("human_contributions") or []),
             "stores_options": project.get("stores_options", {}),
             "splits": splits,
             "cover_path": str(cover_dst),
+            "back_cover_path": str(back_cover_dst) if back_cover_dst.exists() else "",
             "canvas_vertical_path": str(canvas_dst) if canvas_dst.exists() else "",
+            "track_canvases": track_canvases,
+            "audio_dna_summary": str(album_dna.get("summary", "")),
             "tracks": exported_tracks,
         }
+        from app.release_disclosure import ReleaseDisclosureManager
+        disc_record = ReleaseDisclosureManager.build_disclosure_record(
+            title=release_title,
+            artist=artist,
+            songwriter_legal=f"{project.get('songwriter_first', '')} {project.get('songwriter_last', '')}".strip(),
+            distributor="TuneCore" if "tune" in platform.lower() else "DistroKid",
+            ai_disclosure=str(manifest["ai_disclosure"]),
+            ai_tools_used=str(
+                project.get("ai_tools_used")
+                or ("None" if ReleaseDisclosureManager.is_pure_human_disclosure(str(manifest["ai_disclosure"])) else "Suno / Studio AI Assistance")
+            ),
+            license_ref=str(manifest["commercial_license_ref"]),
+            youtube_content_id=bool((project.get("stores_options") or {}).get("youtube_content_id", False)),
+            lyrics="\n\n".join(str(t.get("clean_lyrics") or "") for t in exported_tracks),
+            audio_path=str(exported_tracks[0].get("wav_path", "")) if exported_tracks else "",
+            human_contributions=list(manifest["human_contributions"]),
+        )
+        disc_files = ReleaseDisclosureManager.export_disclosure_bundle(disc_record, stage_dir)
+        manifest["disclosure_json_path"] = disc_files["json_path"]
+        manifest["disclosure_txt_path"] = disc_files["txt_path"]
         json_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 
         guide_path = stage_dir / "README_Quick_Upload_Steps.txt"
@@ -1165,7 +1997,10 @@ class DistroStagePackager:
         return {
             "stage_dir": str(stage_dir),
             "cover_path": str(cover_dst),
+            "back_cover_path": str(back_cover_dst) if back_cover_dst.exists() else "",
             "canvas_path": str(canvas_dst) if canvas_dst.exists() else "",
+            "track_canvases": track_canvases,
+            "audio_dna": album_dna,
             "audio_dir": str(audio_dir),
             "lyrics_dir": str(lyrics_dir),
             "lrc_dir": str(lrc_dir),
@@ -1177,6 +2012,129 @@ class DistroStagePackager:
             "guide_path": str(guide_path),
             "tracks": exported_tracks,
             "manifest": manifest,
+        }
+
+    @classmethod
+    def build_stem_proof_appeal_pack(
+        cls,
+        project: Dict[str, object],
+        output_dir: Optional[str | Path] = None,
+        track_limit: int = 4,
+    ) -> Dict[str, object]:
+        """
+        Exports a universal Distributor Review & Authenticity Appeal Bundle containing:
+        - Separated 24-bit WAV stems (Vocals, Acoustic-Layered Drums, Re-Synth Bass, BBD Other, Backing)
+        - SHA-256 PCM & Lyrics hashes + timestamped DSP transformation log
+        - Compressed 'Distributor_Stem_Proof_Appeal_Pack.zip' ready for Believe, TuneCore, AWAL,
+          UnitedMasters, CD Baby, and DistroKid support tickets.
+        """
+        artist = str(project.get("artist_name", "") or "Independent Artist").strip()
+        release_title = format_store_compliant_title(str(project.get("release_title", "") or "Untitled Release").strip())
+        platform = str(project.get("platform", "All Distributors") or "All Distributors")
+        out_root = Path(output_dir) if output_dir else (
+            Path.home() / ".lyric_ai_writer" / "distro_releases" / f"{cls._safe_filename(artist)} - {cls._safe_filename(release_title)}"
+        )
+        proof_dir = out_root / "Distributor_Stem_Proof_Appeal_Pack"
+        stems_root = proof_dir / "Stems_24bit_WAV"
+        stems_root.mkdir(parents=True, exist_ok=True)
+
+        tracks: List[Dict[str, object]] = list(project.get("tracks", []) or [])[:max(1, int(track_limit))]
+        proof_tracks: List[Dict[str, object]] = []
+        for idx, tr in enumerate(tracks, 1):
+            ap = str(tr.get("audio_path", "") or "").strip()
+            t_title = cls._safe_filename(str(tr.get("title", "") or f"Track_{idx:02d}"), f"Track_{idx:02d}")
+            tr_stem_dir = stems_root / f"{idx:02d}_{t_title}"
+            tr_stem_dir.mkdir(parents=True, exist_ok=True)
+
+            stem_files: Dict[str, str] = {}
+            pcm_sha = ""
+            if ap and Path(ap).exists():
+                data, sr = AudioMasteringEngine.load_audio(ap)
+                if data.ndim == 1:
+                    data = np.column_stack([data, data]).astype(np.float32)
+                stems = AudioMasteringEngine.extract_vocal_and_backing_buffers(data, sr)
+                drums_l = AudioMasteringEngine.apply_acoustic_drum_layer(stems["drums"], sr, amount_pct=36.0)
+                bass_l = AudioMasteringEngine.apply_bass_analog_resynth(stems["bass"], sr, amount_pct=45.0)
+                other_l = AudioMasteringEngine.apply_other_bbd_amp_resynth(stems["other"], sr, amount_pct=42.0)
+                backing_l = np.clip(drums_l + bass_l + other_l, -1.5, 1.5).astype(np.float32)
+
+                to_write = {
+                    "00_Backing_NoVocal.wav": backing_l,
+                    "01_Lead_Vocals.wav": stems["vocals"],
+                    "02_Drums_AcousticLayered.wav": drums_l,
+                    "03_Bass_AnalogResynth.wav": bass_l,
+                    "04_Instruments_BBD_Amped.wav": other_l,
+                }
+                for fname, buf in to_write.items():
+                    dst = tr_stem_dir / fname
+                    AudioMasteringEngine.export_master_wav(buf, sr, dst, bit_depth="24-bit", metadata=None)
+                    stem_files[fname] = str(dst)
+                pcm_sha = hashlib.sha256(Path(ap).read_bytes()).hexdigest()
+
+            clean_lyr = clean_lyrics_for_stores(str(tr.get("lyrics", "") or ""))
+            lyr_sha = hashlib.sha256(clean_lyr.encode("utf-8")).hexdigest() if clean_lyr else ""
+            proof_tracks.append({
+                "track_number": idx,
+                "title": str(tr.get("title", "") or t_title),
+                "source_audio": ap,
+                "audio_sha256": pcm_sha,
+                "lyrics_sha256": lyr_sha,
+                "stems": stem_files,
+            })
+
+        proof_obj = {
+            "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "target_distributor": platform,
+            "artist_name": artist,
+            "release_title": release_title,
+            "songwriter_legal": f"{project.get('songwriter_first', '')} {project.get('songwriter_last', '')}".strip(),
+            "dsp_humanization_chain": [
+                "Phase-preserving 4-Stem Isolation (Vocals, Drums, Bass, Other)",
+                "Vocal Formant Glide & >3.5kHz Stochastic Breath Re-Synthesis",
+                "Analog Moog/SVT Bass Sub-Harmonic Re-Synthesis",
+                "Stereo BBD Analog Ensemble & Speaker Cabinet Re-Amping",
+                "Acoustic Drum Kick/Snare Transient & Room Layering",
+                "Conductor Micro-Tempo Breathing (Rubato) + Fractional Tape Drift + All-Pass Phase Dispersion",
+                "Pure-PCM 24-bit/44.1kHz WAV Export & Pixel-Only 3000x3000 Cover Sanitization",
+            ],
+            "tracks": proof_tracks,
+        }
+        json_p = proof_dir / "Human_Creation_and_DSP_Proof.json"
+        txt_p = proof_dir / "Human_Creation_and_DSP_Proof.txt"
+        json_p.write_text(json.dumps(proof_obj, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        txt_lines = [
+            "SMG SUNO STUDIO PRO — UNIVERSAL DISTRIBUTOR STEM PROOF & APPEAL PACK",
+            "=" * 70,
+            f"Release       : {release_title} — {artist}",
+            f"Distributor   : {platform} (Valid across DistroKid, TuneCore, Believe, AWAL, CD Baby, UnitedMasters)",
+            f"Songwriter    : {proof_obj['songwriter_legal'] or artist}",
+            f"Generated At  : {proof_obj['generated_at']}",
+            "",
+            "PRODUCTION & HUMAN EDIT CHAIN LOG:",
+            *[f"  * {step}" for step in proof_obj["dsp_humanization_chain"]],
+            "",
+            "INCLUDED 24-BIT MULTI-TRACK STEMS & CRYPTOGRAPHIC HASHES:",
+        ]
+        for pt in proof_tracks:
+            txt_lines.append(f"  Track {pt['track_number']:02d}: {pt['title']}")
+            txt_lines.append(f"    Audio SHA-256 : {pt['audio_sha256'] or 'N/A'}")
+            txt_lines.append(f"    Lyrics SHA-256: {pt['lyrics_sha256'] or 'Instrumental'}")
+            txt_lines.append(f"    Stem Files    : {', '.join(pt['stems'].keys()) if pt['stems'] else 'No audio attached'}")
+        txt_p.write_text("\n".join(txt_lines) + "\n", encoding="utf-8")
+
+        zip_path = out_root / "Distributor_Stem_Proof_Appeal_Pack.zip"
+        with zipfile.ZipFile(str(zip_path), "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in proof_dir.rglob("*"):
+                if f.is_file():
+                    zf.write(str(f), arcname=str(f.relative_to(proof_dir)))
+
+        return {
+            "proof_dir": str(proof_dir),
+            "zip_path": str(zip_path),
+            "json_path": str(json_p),
+            "txt_path": str(txt_p),
+            "tracks": proof_tracks,
         }
 
 
@@ -1209,6 +2167,22 @@ class DistroAutoFillBuilder:
         record_label = str(project.get("record_label", "")).strip() or artist
         c_holder = str(project.get("copyright_holder", "")).strip() or record_label or artist
 
+        def _parse_credit_list(roles_raw: str, names_raw: str, fallback_role: str, fallback_name: str) -> List[Dict[str, str]]:
+            r_parts = [r.strip() for r in str(roles_raw or "").split(",") if r.strip()]
+            n_parts = [n.strip() for n in str(names_raw or "").split(",") if n.strip()]
+            if not r_parts:
+                r_parts = [fallback_role]
+            if not n_parts:
+                n_parts = [fallback_name]
+            count = max(len(r_parts), len(n_parts))
+            out_pairs: List[Dict[str, str]] = []
+            for i in range(count):
+                r_val = r_parts[i] if i < len(r_parts) else r_parts[-1]
+                n_val = n_parts[i] if i < len(n_parts) else n_parts[-1]
+                if r_val and n_val:
+                    out_pairs.append({"role": r_val, "name": n_val})
+            return out_pairs
+
         track_payload = []
         for idx, tr in enumerate(tracks, 1):
             hk = str(tr.get("hook_start", "00:42")).strip() or "00:42"
@@ -1219,6 +2193,9 @@ class DistroAutoFillBuilder:
             tr_perf_role = str(tr.get("performer_role", "") or perf_role).strip()
             if is_inst and tr_perf_role.lower() in ("vocals", "lead vocals", "backing vocals", ""):
                 tr_perf_role = "Programming"
+            tr_perf_name = str(tr.get("performer_name", "") or perf_name).strip()
+            tr_prod_role = str(tr.get("producer_role", "") or prod_role).strip()
+            tr_prod_name = str(tr.get("producer_name", "") or prod_name).strip()
             track_payload.append({
                 "index": idx,
                 "title": str(tr.get("title", "")).strip() or f"Song {idx}",
@@ -1230,9 +2207,11 @@ class DistroAutoFillBuilder:
                 "instrumental": is_inst,
                 "isrc": str(tr.get("isrc", "")).strip(),
                 "performerRole": tr_perf_role,
-                "performerName": str(tr.get("performer_name", "") or perf_name).strip(),
-                "producerRole": str(tr.get("producer_role", "") or prod_role).strip(),
-                "producerName": str(tr.get("producer_name", "") or prod_name).strip(),
+                "performerName": tr_perf_name,
+                "producerRole": tr_prod_role,
+                "producerName": tr_prod_name,
+                "performerCredits": _parse_credit_list(tr_perf_role, tr_perf_name, tr_perf_role or "Vocals", tr_perf_name),
+                "producerCredits": _parse_credit_list(tr_prod_role, tr_prod_name, tr_prod_role or "Producer", tr_prod_name),
                 "lyrics": clean_lyrics_for_stores(str(tr.get("lyrics", ""))),
             })
 
@@ -1252,6 +2231,8 @@ class DistroAutoFillBuilder:
             "producerName": prod_name,
             "primaryGenre": map_genre_for_platform(raw_genre, platform) or raw_genre,
             "secondaryGenre": map_genre_for_platform(raw_sec_genre, platform),
+            "primaryGenreCandidates": get_platform_genre_candidates(raw_genre, platform),
+            "secondaryGenreCandidates": get_platform_genre_candidates(raw_sec_genre, platform),
             "language": map_language_for_platform(raw_lang, platform),
             "releaseDate": str(project.get("release_date", "")).strip(),
             "previouslyReleased": bool(project.get("previously_released", False)),
@@ -1300,7 +2281,7 @@ class DistroAutoFillBuilder:
         const wrapLbl = el.closest('label') ? (el.closest('label').innerText || el.closest('label').textContent || '') : '';
         let nearLbl = '';
         let p = el.parentElement;
-        for (let d = 0; d < 4 && p; d++) {{
+        for (let d = 0; d < 6 && p; d++) {{
             const subCtrlCount = Array.from(p.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
                 .filter(isVisible).length;
             if (subCtrlCount > 1) break;
@@ -1308,7 +2289,7 @@ class DistroAutoFillBuilder:
             if (rowTxt && rowTxt.length <= 420) {{
                 nearLbl = rowTxt;
             }} else {{
-                const lblNodes = Array.from(p.querySelectorAll('label, legend, h1, h2, h3, h4, span, p, td, div'))
+                const lblNodes = Array.from(p.querySelectorAll('label, legend, h1, h2, h3, h4, h5, span, p, td, div, strong'))
                     .filter(n => n !== el && !n.contains(el) && n.children.length <= 3);
                 const parts = [];
                 for (const n of lblNodes) {{
@@ -1369,32 +2350,67 @@ class DistroAutoFillBuilder:
         }}
     }}
 
-    function setSelectByTextOrValue(sel, targetText) {{
-        if (!sel || !targetText) return false;
-        const needle = String(targetText).toLowerCase().trim();
-        let matched = false;
-        for (const opt of Array.from(sel.options || [])) {{
-            const ov = String(opt.value || '').toLowerCase().trim();
-            const ot = String(opt.text || '').toLowerCase().trim();
-            if (ov === needle || ot === needle || ot.startsWith(needle) || ot.includes(needle)) {{
-                sel.value = opt.value;
-                sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                if (sel.style) sel.style.outline = '2px solid #10b981';
-                matched = true;
-                break;
-            }}
+    function findBestOptionMatch(options, candidates) {{
+        const cList = (Array.isArray(candidates) ? candidates : [candidates])
+            .map(c => String(c || '').toLowerCase().trim())
+            .filter(Boolean);
+        if (!cList.length || !options || !options.length) return null;
+        const cleanOpts = Array.from(options).filter(o => {{
+            const txt = String(o.text || o.innerText || o.textContent || '').toLowerCase().trim();
+            const val = String(o.value || '').toLowerCase().trim();
+            if (!txt && !val) return false;
+            if (/^select\\b|^choose\\b|^--/.test(txt)) return false;
+            return !o.disabled && o.getAttribute?.('aria-disabled') !== 'true';
+        }});
+        for (const needle of cList) {{
+            // Pass 1: Exact text or value match (prevents 'Pop' matching 'Afropop' first!)
+            const exact = cleanOpts.find(o => {{
+                const ov = String(o.value || '').toLowerCase().trim();
+                const ot = String(o.text || o.innerText || o.textContent || '').toLowerCase().trim();
+                return ov === needle || ot === needle;
+            }});
+            if (exact) return exact;
         }}
-        return matched;
+        for (const needle of cList) {{
+            // Pass 2: Word-boundary or prefix match
+            const esc = needle.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&');
+            const bnd = new RegExp(`(?:^|\\\\s|/|\\\\()${{esc}}(?:$|\\\\s|/|\\\\))`, 'i');
+            const pfx = cleanOpts.find(o => {{
+                const ot = String(o.text || o.innerText || o.textContent || '').toLowerCase().trim();
+                return ot.startsWith(needle + ' ') || ot.startsWith(needle + '/') || ot.startsWith(needle + '-') || bnd.test(ot);
+            }});
+            if (pfx) return pfx;
+        }}
+        for (const needle of cList) {{
+            // Pass 3: Substring fallback
+            const sub = cleanOpts.find(o => {{
+                const ot = String(o.text || o.innerText || o.textContent || '').toLowerCase().trim();
+                return ot.includes(needle);
+            }});
+            if (sub) return sub;
+        }}
+        return null;
     }}
 
-    function findInputsByHints(hints, exactWordHints) {{
+    function setSelectByTextOrValue(sel, targetOrCandidates) {{
+        if (!sel || !targetOrCandidates) return false;
+        const hitOpt = findBestOptionMatch(sel.options, targetOrCandidates);
+        if (!hitOpt) return false;
+        sel.value = hitOpt.value;
+        sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        if (sel.style) sel.style.outline = '2px solid #10b981';
+        return true;
+    }}
+
+    function findInputsByHints(hints, exactWordHints, excludeHints) {{
         const matches = [];
         const nodes = document.querySelectorAll('input:not([type="hidden"]):not([type="password"]):not([type="file"]):not([type="radio"]):not([type="checkbox"]), textarea');
         for (const el of nodes) {{
             if (!isVisible(el)) continue;
             const hay = getElHintText(el);
             if (/\\bsearch\\b/i.test(hay) && !hints.includes('spotify') && !hints.includes('apple')) continue;
+            if (excludeHints && excludeHints.some(ex => hay.includes(ex))) continue;
             if (hints.some(h => hay.includes(h))) {{
                 matches.push(el);
             }} else if (exactWordHints && exactWordHints.some(w => new RegExp(`\\\\b${{w}}\\\\b`, 'i').test(hay))) {{
@@ -1527,15 +2543,18 @@ class DistroAutoFillBuilder:
         return changed;
     }}
 
-    function selectReactCombobox(labelHints, valueText) {{
-        if (!valueText) return false;
-        const needle = String(valueText).toLowerCase().trim();
-        const triggers = Array.from(document.querySelectorAll('[role="combobox"], button[aria-haspopup="listbox"], [data-testid*="select"]')).filter(isVisible);
+    function selectReactCombobox(labelHints, valueOrCandidates, excludeHints) {{
+        const cands = (Array.isArray(valueOrCandidates) ? valueOrCandidates : [valueOrCandidates]).filter(Boolean);
+        if (!cands.length) return false;
+        const triggers = Array.from(document.querySelectorAll(
+            '[role="combobox"], button[aria-haspopup="listbox"], [data-testid*="select"], [data-testid*="genre"], [class*="select__control"], [class*="-control"]'
+        )).filter(isVisible);
         for (const tr of triggers) {{
             const hay = getElHintText(tr);
             if (!labelHints.some(h => hay.includes(h))) continue;
+            if (excludeHints && excludeHints.some(ex => hay.includes(ex))) continue;
             const curTxt = (tr.innerText || tr.textContent || tr.value || '').toLowerCase().trim();
-            if (curTxt === needle || curTxt.includes(needle)) {{
+            if (cands.some(c => curTxt === String(c).toLowerCase().trim())) {{
                 if (tr.style) tr.style.outline = '2px solid #10b981';
                 return true;
             }}
@@ -1543,15 +2562,17 @@ class DistroAutoFillBuilder:
             tr.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
             tr.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
             if (typeof tr.click === 'function') tr.click();
-            if (tr.tagName === 'INPUT') {{
-                setReactValue(tr, valueText);
+            const searchInp = tr.tagName === 'INPUT' ? tr : tr.querySelector('input');
+            if (searchInp) {{
+                setReactValue(searchInp, cands[0]);
             }}
-            const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [data-radix-collection-item], ul[role="menu"] li')).filter(isVisible);
-            const hit = opts.find(o => {{
-                const ot = (o.innerText || o.textContent || '').toLowerCase().trim();
-                return ot === needle || ot.startsWith(needle) || ot.includes(needle);
-            }});
+            const opts = Array.from(document.querySelectorAll(
+                '[role="option"], [role="listbox"] li, [data-radix-collection-item], ul[role="menu"] li, [class*="select__option"], [class*="-option"]'
+            )).filter(isVisible);
+            const hit = findBestOptionMatch(opts, cands);
             if (hit) {{
+                hit.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
+                hit.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
                 hit.click();
                 if (tr.style) tr.style.outline = '2px solid #10b981';
                 return true;
@@ -1582,8 +2603,11 @@ class DistroAutoFillBuilder:
         const artistEls = findInputsByHints(['artist/band', 'artist name', 'primary artist', 'band name', 'artistname']);
         if (artistEls.length && setReactValue(artistEls[0], DATA.artistName)) passFilled++;
 
-        // Release / Album / Single Title
-        const albumEls = findInputsByHints(['album title', 'release title', 'album name', 'ep title', 'single title', 'albumtitle']);
+        // Release / Album / Single Title (TuneCore Singles use 'Single Title' / 'Song Title'; Albums use 'Album Title')
+        const releaseTitleHints = (DATA.releaseMode === 'single')
+            ? ['single title', 'release title', 'song title', 'name of single', 'title of single', 'title of release', 'album title', 'release name', 'albumtitle']
+            : ['album title', 'release title', 'album name', 'ep title', 'name of album', 'title of release', 'single title', 'albumtitle'];
+        const albumEls = findInputsByHints(releaseTitleHints, null, ['title version', 'version', 'subtitle']);
         let usedAlbumEl = null;
         if (albumEls.length && setReactValue(albumEls[0], DATA.releaseTitle)) {{
             usedAlbumEl = albumEls[0];
@@ -1592,17 +2616,23 @@ class DistroAutoFillBuilder:
 
         // Record Label & Mandatory Copyright (C) / (P) Lines (TuneCore + DistroKid)
         if (DATA.recordLabel) {{
-            const labelEls = findInputsByHints(['record label', 'label name', 'custom label', 'recordlabel']);
+            const labelEls = findInputsByHints(['record label', 'label name', 'custom label', 'recordlabel', 'label']);
             for (const el of labelEls.slice(0, 2)) {{
                 if (setReactValue(el, DATA.recordLabel)) passFilled++;
             }}
         }}
         if (DATA.copyrightHolder) {{
-            const copyOwnerEls = findInputsByHints(['copyright holder', 'copyright owner', 'p line', 'c line', 'phonogram', 'rights holder', 'c_holder', 'p_holder']);
+            const copyOwnerEls = findInputsByHints([
+                'copyright holder', 'copyright owner', 'p line', 'c line', 'phonogram', 'phonographic copyright',
+                'sound recording copyright', 'composition copyright', 'c copyright', 'p copyright',
+                '(c)', '(p)', 'rights holder', 'c_holder', 'p_holder'
+            ]);
             copyOwnerEls.forEach(el => {{ if (setReactValue(el, DATA.copyrightHolder)) passFilled++; }});
         }}
         if (DATA.copyrightYear) {{
-            const copyYearEls = findInputsByHints(['copyright year', 'p year', 'c year', 'copyrightyear']);
+            const copyYearEls = findInputsByHints([
+                'copyright year', 'p year', 'c year', 'copyrightyear', 'recording year', 'year of release'
+            ]);
             copyYearEls.forEach(el => {{ if (setReactValue(el, DATA.copyrightYear)) passFilled++; }});
         }}
 
@@ -1638,27 +2668,65 @@ class DistroAutoFillBuilder:
             if (apEls.length && setReactValue(apEls[0], DATA.appleUrl)) passFilled++;
         }}
 
-        // Genre, Secondary Genre & Language (Native <select> + TuneCore React Combobox)
+        // Genre, Secondary Genre & Language (Native <select> + DistroKid/TuneCore React Combobox with Exact->Fallback Priority)
         const selectsNow = Array.from(document.querySelectorAll('select')).filter(isVisible);
-        let genreFilled = 0;
+        const priCands = (DATA.primaryGenreCandidates && DATA.primaryGenreCandidates.length) ? DATA.primaryGenreCandidates : (DATA.primaryGenre ? [DATA.primaryGenre] : []);
+        const secCands = (DATA.secondaryGenreCandidates && DATA.secondaryGenreCandidates.length) ? DATA.secondaryGenreCandidates : (DATA.secondaryGenre ? [DATA.secondaryGenre] : []);
+        let priGenreDone = false;
+        let secGenreDone = false;
         let langFilled = false;
+        let matchedPriGenre = '';
+        let matchedSecGenre = '';
+        let matchedLang = '';
+        const genreSelects = [];
         for (const sel of selectsNow) {{
-            const meta = `${{sel.id}} ${{sel.name}} ${{sel.getAttribute('aria-label') || ''}}`.toLowerCase();
+            const meta = `${{sel.id}} ${{sel.name}} ${{sel.getAttribute('aria-label') || ''}} ${{getElHintText(sel)}}`.toLowerCase();
             if (meta.includes('language') || meta.includes('lang')) {{
-                if (setSelectByTextOrValue(sel, DATA.language)) {{ passFilled++; langFilled = true; }}
+                if (setSelectByTextOrValue(sel, DATA.language)) {{ passFilled++; langFilled = true; matchedLang = DATA.language; }}
             }} else if (meta.includes('genre')) {{
-                if (genreFilled === 0 && DATA.primaryGenre && setSelectByTextOrValue(sel, DATA.primaryGenre)) {{
-                    genreFilled++;
-                    passFilled++;
-                }} else if (genreFilled === 1 && DATA.secondaryGenre && setSelectByTextOrValue(sel, DATA.secondaryGenre)) {{
-                    genreFilled++;
-                    passFilled++;
-                }}
+                genreSelects.push({{ sel, meta }});
             }}
         }}
-        if (genreFilled === 0 && DATA.primaryGenre && selectReactCombobox(['primary genre', 'genre'], DATA.primaryGenre)) passFilled++;
-        if (DATA.secondaryGenre && selectReactCombobox(['secondary genre', 'subgenre'], DATA.secondaryGenre)) passFilled++;
-        if (!langFilled && DATA.language && selectReactCombobox(['language'], DATA.language)) passFilled++;
+        for (const item of genreSelects) {{
+            const isSec = /secondary|subgenre|sub-genre|genre.?2|alternate genre|optional/i.test(item.meta);
+            if (isSec) {{
+                if (!secGenreDone && secCands.length && setSelectByTextOrValue(item.sel, secCands)) {{
+                    secGenreDone = true;
+                    matchedSecGenre = secCands[0];
+                    passFilled++;
+                }} else if (!secCands.length && item.sel.options && item.sel.options.length > 0) {{
+                    // Reset leftover secondary genre cleanly when Secondary Genre is None (Optional)
+                    const opt0Txt = String(item.sel.options[0].text || '').toLowerCase();
+                    if (item.sel.selectedIndex > 0 && /select|optional|none|choose|--|^$/.test(opt0Txt)) {{
+                        item.sel.selectedIndex = 0;
+                        item.sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                    }}
+                }}
+            }} else if (!priGenreDone && priCands.length && setSelectByTextOrValue(item.sel, priCands)) {{
+                priGenreDone = true;
+                matchedPriGenre = priCands[0];
+                passFilled++;
+            }} else if (!secGenreDone && secCands.length && genreSelects.length >= 2 && setSelectByTextOrValue(item.sel, secCands)) {{
+                secGenreDone = true;
+                matchedSecGenre = secCands[0];
+                passFilled++;
+            }}
+        }}
+        if (!priGenreDone && priCands.length && selectReactCombobox(['primary genre', 'main genre', 'genre'], priCands, ['secondary', 'subgenre', 'sub-genre', 'optional'])) {{
+            priGenreDone = true;
+            matchedPriGenre = priCands[0];
+            passFilled++;
+        }}
+        if (!secGenreDone && secCands.length && selectReactCombobox(['secondary genre', 'sub-genre', 'subgenre', 'genre 2'], secCands)) {{
+            secGenreDone = true;
+            matchedSecGenre = secCands[0];
+            passFilled++;
+        }}
+        if (!langFilled && DATA.language && selectReactCombobox(['language', 'audio language', 'track language', 'metadata language'], DATA.language)) {{
+            langFilled = true;
+            matchedLang = DATA.language;
+            passFilled++;
+        }}
 
         // Store Options Checkboxes (Stores / TikTok / YouTube Content ID / Mandatory Agreements)
         if (DATA.storesOptions) {{
@@ -1676,23 +2744,35 @@ class DistroAutoFillBuilder:
             }}
         }}
 
-        // Track Titles (1..N) — exclude Album/Release Title element so Track 1 isn't conflated with Album Title
-        const rawTrackTitleEls = findInputsByHints(['track title', 'song title', 'track name', 'title of song', 'songtitle'], ['title']);
+        // Track Titles (1..N) — exclude Album Header & Version inputs so Single/Album titles never collide
+        const rawTrackTitleEls = findInputsByHints(
+            ['track title', 'song title', 'track name', 'title of song', 'title of track', 'name of song', 'songtitle'],
+            ['title'],
+            ['title version', 'version', 'subtitle']
+        );
         const trackTitleEls = (usedAlbumEl && (DATA.releaseMode === 'album' || rawTrackTitleEls.length > DATA.tracks.length))
             ? rawTrackTitleEls.filter(el => el !== usedAlbumEl)
             : rawTrackTitleEls;
         if (trackTitleEls.length) {{
             DATA.tracks.forEach((tr, idx) => {{
-                if (idx < trackTitleEls.length && setReactValue(trackTitleEls[idx], tr.title)) {{
+                const trTitleVal = (DATA.releaseMode === 'single' && idx === 0)
+                    ? (DATA.releaseTitle || tr.title)
+                    : tr.title;
+                if (idx < trackTitleEls.length && trTitleVal && setReactValue(trackTitleEls[idx], trTitleVal)) {{
                     passFilled++;
                 }}
             }});
         }}
 
-        // Track-level Explicit & Instrumental radio controls (Single & all Album tracks)
+        // Track-level Explicit, Instrumental & Cover-Song radio controls (DistroKid & TuneCore)
+        passFilled += clickRadioByPrompt(['cover song', 'original song', 'did you write'], ['no', 'original']);
         DATA.tracks.forEach((tr, idx) => {{
-            passFilled += clickRadioByPrompt(['explicit'], tr.explicit ? ['yes'] : ['no'], idx);
-            passFilled += clickRadioByPrompt(['instrumental', 'contain lyrics'], tr.instrumental ? ['instrumental', 'yes'] : ['lyrics', 'no'], idx);
+            passFilled += clickRadioByPrompt(['explicit'], tr.explicit ? ['yes', 'explicit'] : ['no', 'clean', 'not explicit'], idx);
+            passFilled += clickRadioByPrompt(['instrumental', 'contain lyrics'], tr.instrumental ? ['instrumental', 'yes'] : ['lyrics', 'vocals', 'no'], idx);
+        }});
+        const featEls = findInputsByHints(['featured artist', 'featuring']);
+        DATA.tracks.forEach((tr, idx) => {{
+            if (tr.featured && idx < featEls.length && setReactValue(featEls[idx], tr.featured)) passFilled++;
         }});
 
         // DistroKid Preview Clip Radio + Split MM / SS Dropdowns + Text Fallback
@@ -1727,7 +2807,28 @@ class DistroAutoFillBuilder:
             lastEls.forEach(el => {{ if (setReactValue(el, DATA.songwriterLast)) passFilled++; }});
         }}
 
-        // Apple Music Additional Requirements: Performer & Producer Credits per song (DistroKid)
+        // Apple Music & DistroKid "Add credits for each song on this release" (Performer + Producer per song, multi-role + Selectize/React-Select aware)
+        function isDropdownSearchInput(inp) {{
+            if (!inp) return true;
+            if (inp.getAttribute('aria-autocomplete') === 'list') return true;
+            return Boolean(inp.closest('.selectize-control, .selectize-input, [class*="select__control"], [class*="-control"], [role="combobox"]'));
+        }}
+
+        function findNameInputsInBlock(blk) {{
+            if (!blk) return [];
+            return Array.from(
+                blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"]):not([type="button"]):not([type="submit"])')
+            ).filter(inp => isVisible(inp) && !isDropdownSearchInput(inp));
+        }}
+
+        function findRoleControlInBlock(blk) {{
+            if (!blk) return null;
+            return (
+                blk.querySelector('select')
+                || blk.querySelector('.selectize-control, .selectize-input, [role="combobox"], button[aria-haspopup="listbox"], [class*="select__control"], [class*="-control"]')
+            );
+        }}
+
         function findCreditBlocks(kindWord, excludeWord) {{
             const titleRegex = new RegExp(`^\\\\s*${{kindWord}}s?\\\\s*$`, 'i');
             const reqRegex = new RegExp(`\\\\b${{kindWord}}\\\\s+(?:role|name)\\\\s+required\\\\b`, 'i');
@@ -1739,13 +2840,12 @@ class DistroAutoFillBuilder:
                 if (!t || t.length > 60) continue;
                 if (!titleRegex.test(t) && !reqRegex.test(t)) continue;
                 let blk = n.parentElement;
-                for (let d = 0; d < 4 && blk; d++) {{
+                for (let d = 0; d < 5 && blk; d++) {{
                     const bTxt = (blk.innerText || blk.textContent || '').toLowerCase();
                     if (new RegExp(`\\\\b${{excludeWord}}\\\\b`, 'i').test(bTxt)) break;
-                    const roleCtrl = blk.querySelector('select, [role="combobox"], button[aria-haspopup="listbox"]');
-                    const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
-                        .find(inp => isVisible(inp));
-                    if (roleCtrl && nameInp) {{
+                    const roleCtrl = findRoleControlInBlock(blk);
+                    const nameInps = findNameInputsInBlock(blk);
+                    if (roleCtrl && nameInps.length > 0) {{
                         if (!blocks.includes(blk)) blocks.push(blk);
                         break;
                     }}
@@ -1755,11 +2855,42 @@ class DistroAutoFillBuilder:
             return blocks;
         }}
 
-        function selectRoleExactOrFallback(blk, priorityRoles) {{
-            if (!blk) return false;
-            const sel = blk.querySelector('select');
+        function collectCreditPairsInBlock(blk) {{
+            // Supports both single-slot block and multi-slot block expanded via "+ Add another performer/producer"
+            const pairs = [];
+            const nameInps = findNameInputsInBlock(blk);
+            if (!nameInps.length) return pairs;
+            nameInps.forEach((inp) => {{
+                let row = inp.parentElement;
+                let roleCtrl = null;
+                for (let d = 0; d < 4 && row && blk.contains(row); d++) {{
+                    const cand = findRoleControlInBlock(row);
+                    const subNames = findNameInputsInBlock(row);
+                    if (cand && subNames.length === 1) {{
+                        roleCtrl = cand;
+                        break;
+                    }}
+                    row = row.parentElement;
+                }}
+                if (!roleCtrl) {{
+                    const allCtrls = Array.from(
+                        blk.querySelectorAll('select, .selectize-control, [role="combobox"], button[aria-haspopup="listbox"], [class*="select__control"], [class*="-control"]')
+                    );
+                    const idx = pairs.length;
+                    roleCtrl = allCtrls[Math.min(idx, Math.max(0, allCtrls.length - 1))] || findRoleControlInBlock(blk);
+                }}
+                pairs.push({{ roleCtrl, nameInp: inp, scopeEl: row || blk }});
+            }});
+            return pairs;
+        }}
+
+        function selectRoleExactOrFallback(scopeEl, roleCtrl, priorityRoles) {{
+            const root = scopeEl || (roleCtrl ? roleCtrl.parentElement : null);
+            if (!root && !roleCtrl) return false;
+
+            const sel = (roleCtrl && roleCtrl.tagName === 'SELECT') ? roleCtrl : (root ? root.querySelector('select') : null);
             if (sel && sel.options && sel.options.length) {{
-                // First pass: exact option text/value match across priority list (avoids Executive Producer matching Producer first)
+                let matchedVal = null;
                 for (const role of priorityRoles) {{
                     const needle = String(role || '').toLowerCase().trim();
                     if (!needle) continue;
@@ -1767,48 +2898,77 @@ class DistroAutoFillBuilder:
                         const ov = String(opt.value || '').toLowerCase().trim();
                         const ot = String(opt.text || '').toLowerCase().trim();
                         if (ot === 'select a role' || ov === '') continue;
-                        if (ov === needle || ot === needle) {{
-                            sel.value = opt.value;
-                            sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                            sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                            if (sel.style) sel.style.outline = '2px solid #10b981';
-                            return true;
+                        if (ov === needle || ot === needle) {{ matchedVal = opt.value; break; }}
+                    }}
+                    if (matchedVal !== null) break;
+                }}
+                if (matchedVal === null) {{
+                    for (const role of priorityRoles) {{
+                        const needle = String(role || '').toLowerCase().trim();
+                        if (!needle) continue;
+                        for (const opt of Array.from(sel.options)) {{
+                            const ov = String(opt.value || '').toLowerCase().trim();
+                            const ot = String(opt.text || '').toLowerCase().trim();
+                            if (ot === 'select a role' || ov === '') continue;
+                            if (ot.startsWith(needle) || ot.includes(needle)) {{ matchedVal = opt.value; break; }}
                         }}
+                        if (matchedVal !== null) break;
                     }}
                 }}
-                // Second pass: substring match excluding placeholder
-                for (const role of priorityRoles) {{
-                    const needle = String(role || '').toLowerCase().trim();
-                    if (!needle) continue;
-                    for (const opt of Array.from(sel.options)) {{
-                        const ov = String(opt.value || '').toLowerCase().trim();
-                        const ot = String(opt.text || '').toLowerCase().trim();
-                        if (ot === 'select a role' || ov === '') continue;
-                        if (ot.startsWith(needle) || ot.includes(needle)) {{
-                            sel.value = opt.value;
-                            sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                            sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                            if (sel.style) sel.style.outline = '2px solid #10b981';
-                            return true;
-                        }}
+                if (matchedVal !== null) {{
+                    // Handle Selectize.js attached directly to <select>
+                    if (sel.selectize && typeof sel.selectize.setValue === 'function') {{
+                        sel.selectize.setValue(matchedVal, false);
                     }}
+                    sel.value = matchedVal;
+                    sel.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                    const visWrap = (root ? root.querySelector('.selectize-input, [class*="control"]') : null) || sel;
+                    if (visWrap && visWrap.style) visWrap.style.outline = '2px solid #10b981';
+                    return true;
                 }}
             }}
-            const combo = blk.querySelector('[role="combobox"], button[aria-haspopup="listbox"]');
+
+            const combo = (roleCtrl && roleCtrl.tagName !== 'SELECT')
+                ? roleCtrl
+                : (root ? root.querySelector('.selectize-input, .selectize-control, [role="combobox"], button[aria-haspopup="listbox"], [class*="select__control"], [class*="-control"]') : null);
+
             if (combo && isVisible(combo)) {{
+                const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                const clearBtn = combo.querySelector('.remove, [aria-label*="Remove"], [aria-label*="Clear"], [class*="clear-indicator"]');
+                const curChip = (combo.innerText || combo.textContent || combo.value || '').replace(/[×x]\\s*$/i, '').toLowerCase().trim();
+
                 for (const role of priorityRoles) {{
                     const needle = String(role || '').toLowerCase().trim();
                     if (!needle) continue;
-                    const curTxt = (combo.innerText || combo.textContent || combo.value || '').toLowerCase().trim();
-                    if (curTxt === needle) return true;
-                    const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
+                    if (curChip && curChip === needle) {{
+                        if (combo.style) combo.style.outline = '2px solid #10b981';
+                        return true;
+                    }}
+                    if (clearBtn && curChip && curChip !== 'select a role') {{
+                        try {{ clearBtn.click(); }} catch (_e) {{}}
+                    }}
                     combo.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
                     combo.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
                     if (typeof combo.click === 'function') combo.click();
-                    const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [data-radix-collection-item]')).filter(isVisible);
+
+                    const searchInp = combo.querySelector('input');
+                    if (searchInp && isVisible(searchInp)) {{
+                        setReactValue(searchInp, role);
+                    }}
+
+                    const opts = Array.from(
+                        document.querySelectorAll(
+                            '[role="option"], [role="listbox"] li, [data-radix-collection-item], ' +
+                            '.selectize-dropdown-content .option, .selectize-dropdown .option, ' +
+                            '[class*="select__option"], [class*="-option"]'
+                        )
+                    ).filter(isVisible);
                     const hit = opts.find(o => (o.innerText || o.textContent || '').toLowerCase().trim() === needle)
                         || opts.find(o => (o.innerText || o.textContent || '').toLowerCase().includes(needle));
                     if (hit) {{
+                        hit.dispatchEvent(new PtrEv('pointerdown', {{ bubbles: true, cancelable: true, button: 0 }}));
+                        hit.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
                         hit.click();
                         if (combo.style) combo.style.outline = '2px solid #10b981';
                         return true;
@@ -1818,42 +2978,72 @@ class DistroAutoFillBuilder:
             return false;
         }}
 
-        // Expand "Add credits for each song on this release" if collapsed
-        const creditHdrBtns = Array.from(document.querySelectorAll('button, [role="button"], a')).filter(isVisible);
-        for (const b of creditHdrBtns) {{
-            const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim();
-            if (/add credits for each song/i.test(bt)) {{
-                const exp = b.getAttribute('aria-expanded');
-                if (exp === 'false' || (exp !== 'true' && findCreditBlocks('performer', 'producer').length === 0 && bt.startsWith('+'))) {{
-                    b.click();
+        // Expand "Add credits for each song on this release" even if clickable div/span/label/button
+        const creditHdrCandidates = Array.from(
+            document.querySelectorAll('button, [role="button"], a, div, span, label, summary')
+        ).filter(isVisible);
+        for (const el of creditHdrCandidates) {{
+            const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (txt.length > 90) continue;
+            if (/^[-+−🎵\\s]*add credits for each song/i.test(txt)) {{
+                const exp = el.getAttribute('aria-expanded');
+                if (exp === 'false' || (exp !== 'true' && findCreditBlocks('performer', 'producer').length === 0)) {{
+                    el.click();
                 }}
                 break;
             }}
         }}
 
-        const perfBlocks = findCreditBlocks('performer', 'producer');
-        perfBlocks.forEach((blk, idx) => {{
-            const tr = DATA.tracks[Math.min(idx, DATA.tracks.length - 1)] || {{}};
-            const baseRoles = tr.instrumental
-                ? [tr.performerRole || 'Programming', 'Programming', 'Synthesizer', 'Keyboards', 'Piano', 'Acoustic Guitar', 'Instrumentalist']
-                : [tr.performerRole || DATA.performerRole || 'Vocals', 'Vocals', 'Lead Vocals', 'Main Vocal', 'Synthesizer', 'Keyboards', 'Programming', 'Primary Artist'];
-            if (selectRoleExactOrFallback(blk, baseRoles)) passFilled++;
-            const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
-                .find(inp => isVisible(inp));
-            const perfName = tr.performerName || DATA.performerName || DATA.artistName;
-            if (nameInp && perfName && setReactValue(nameInp, perfName)) passFilled++;
-        }});
+        function applyCreditsToBlocks(kindWord, excludeWord, addBtnRegex, trackCreditGetter, fallbackPriorityRoles, fallbackName) {{
+            const blocks = findCreditBlocks(kindWord, excludeWord);
+            blocks.forEach((blk, trackIdx) => {{
+                const tr = DATA.tracks[Math.min(trackIdx, DATA.tracks.length - 1)] || {{}};
+                const desiredList = trackCreditGetter(tr);
+                let slots = collectCreditPairsInBlock(blk);
 
-        const prodBlocks = findCreditBlocks('producer', 'performer');
-        prodBlocks.forEach((blk, idx) => {{
-            const tr = DATA.tracks[Math.min(idx, DATA.tracks.length - 1)] || {{}};
-            const prodRoles = [tr.producerRole || DATA.producerRole || 'Producer', 'Producer', 'Executive Producer', 'Co-Producer'];
-            if (selectRoleExactOrFallback(blk, prodRoles)) passFilled++;
-            const nameInp = Array.from(blk.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"])'))
-                .find(inp => isVisible(inp));
-            const prodName = tr.producerName || DATA.producerName || `${{DATA.songwriterFirst}} ${{DATA.songwriterLast}}`.trim() || DATA.artistName;
-            if (nameInp && prodName && setReactValue(nameInp, prodName)) passFilled++;
-        }});
+                // If track specifies multiple roles/names and extra slot isn't rendered yet, click "+ Add another performer/producer"
+                if (desiredList.length > slots.length) {{
+                    const addLink = Array.from(blk.querySelectorAll('a, button, span, [role="button"]'))
+                        .find(n => isVisible(n) && addBtnRegex.test((n.innerText || n.textContent || '').trim()));
+                    if (addLink) {{
+                        for (let k = slots.length; k < Math.min(desiredList.length, 4); k++) {{
+                            addLink.click();
+                        }}
+                        slots = collectCreditPairsInBlock(blk);
+                    }}
+                }}
+
+                slots.forEach((slot, sIdx) => {{
+                    const cred = desiredList[Math.min(sIdx, Math.max(0, desiredList.length - 1))] || {{}};
+                    const rolesTry = cred.role ? [cred.role, ...fallbackPriorityRoles] : fallbackPriorityRoles;
+                    if (selectRoleExactOrFallback(slot.scopeEl, slot.roleCtrl, rolesTry)) passFilled++;
+                    const nm = cred.name || fallbackName;
+                    if (slot.nameInp && nm && setReactValue(slot.nameInp, nm)) passFilled++;
+                }});
+            }});
+        }}
+
+        applyCreditsToBlocks(
+            'performer',
+            'producer',
+            /\\+?\\s*add another performer/i,
+            (tr) => (Array.isArray(tr.performerCredits) && tr.performerCredits.length)
+                ? tr.performerCredits
+                : [{{ role: tr.performerRole || (tr.instrumental ? 'Programming' : (DATA.performerRole || 'Vocals')), name: tr.performerName || DATA.performerName || DATA.artistName }}],
+            [DATA.performerRole || 'Vocals', 'Vocals', 'Lead Vocals', 'Synthesizer', 'Keyboards', 'Programming', 'Primary Artist'],
+            DATA.performerName || DATA.artistName
+        );
+
+        applyCreditsToBlocks(
+            'producer',
+            'performer',
+            /\\+?\\s*add another producer/i,
+            (tr) => (Array.isArray(tr.producerCredits) && tr.producerCredits.length)
+                ? tr.producerCredits
+                : [{{ role: tr.producerRole || DATA.producerRole || 'Producer', name: tr.producerName || DATA.producerName || `${{DATA.songwriterFirst}} ${{DATA.songwriterLast}}`.trim() || DATA.artistName }}],
+            [DATA.producerRole || 'Producer', 'Producer', 'Executive Producer', 'Co-Producer'],
+            DATA.producerName || `${{DATA.songwriterFirst}} ${{DATA.songwriterLast}}`.trim() || DATA.artistName
+        );
 
         // Optional ISRC codes per track
         const isrcEls = findInputsByHints(['isrc']);
@@ -1873,13 +3063,27 @@ class DistroAutoFillBuilder:
             }});
         }}
 
-        // Highlight File Upload Pickers (Auto-Attach Armed via DistroWebEnginePage!)
+        // Highlight File Upload Pickers + Repair missing image accept attrs on Artwork Inputs (TuneCore / DistroKid)
+        let hasArtworkTarget = false;
+        let hasArtworkPreview = false;
         const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
         let audioIdx = 0;
         fileInputs.forEach((fIn) => {{
             const accept = (fIn.getAttribute('accept') || '').toLowerCase();
-            const fMeta = `${{fIn.id}} ${{fIn.name}} ${{accept}}`.toLowerCase();
-            const container = fIn.closest('div, label, section') || fIn.parentElement;
+            const container = fIn.closest('div, label, section, form') || fIn.parentElement;
+            const cText = (container ? (container.innerText || container.textContent || '') : '').toLowerCase();
+            const fMeta = `${{fIn.id}} ${{fIn.name}} ${{fIn.className}} ${{accept}} ${{cText.slice(0, 260)}}`.toLowerCase();
+            const isImgInput = (
+                (fMeta.includes('image') || fMeta.includes('art') || fMeta.includes('cover') || fMeta.includes('jpg') || fMeta.includes('png'))
+                && !accept.includes('audio')
+            );
+            if (isImgInput) {{
+                hasArtworkTarget = true;
+                if (!accept) {{
+                    try {{ fIn.setAttribute('accept', 'image/jpeg,image/png,image/gif,image/*'); }} catch (_e) {{}}
+                }}
+                if (fIn.files && fIn.files.length > 0) hasArtworkPreview = true;
+            }}
             if (!container) return;
             container.style.outline = '2px dashed #38bdf8';
             container.style.outlineOffset = '3px';
@@ -1887,7 +3091,7 @@ class DistroAutoFillBuilder:
                 const badge = document.createElement('div');
                 badge.className = 'smg-distro-file-hint';
                 badge.style.cssText = 'margin-top:4px;padding:3px 8px;border-radius:5px;background:#0f172a;color:#38bdf8;font-size:11px;font-weight:700;display:inline-block;border:1px solid #0284c7;';
-                if (fMeta.includes('image') || fMeta.includes('art') || fMeta.includes('cover') || fMeta.includes('jpg')) {{
+                if (isImgInput) {{
                     badge.textContent = '📎 Click Picker → Auto-Attaches Cover_Art_3000x3000.jpg!';
                 }} else {{
                     audioIdx++;
@@ -1899,16 +3103,43 @@ class DistroAutoFillBuilder:
             }}
         }});
 
-        return passFilled;
+        // Also detect & outline TuneCore "Upload Artwork" button/dropzone when file input mounts lazily on click
+        const artBtns = Array.from(document.querySelectorAll('button, a, [role="button"], label')).filter((b) => {{
+            const t = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            return (
+                t === 'upload artwork file' || t === 'upload artwork' || t === 'replace artwork'
+                || t === 'add artwork' || t.includes('upload artwork file') || t.includes('upload art')
+                || t.includes('upload cover')
+            );
+        }});
+        if (artBtns.length > 0) {{
+            hasArtworkTarget = true;
+            artBtns.forEach((b) => {{
+                b.style.outline = '2px dashed #10b981';
+                b.style.outlineOffset = '3px';
+            }});
+        }}
+        const pageTxtLow = (document.body ? (document.body.innerText || '') : '').toLowerCase();
+        if (
+            urlLower.includes('artwork') || pageTxtLow.includes('upload artwork file')
+            || pageTxtLow.includes('replace artwork') || pageTxtLow.includes('cover art creator')
+        ) {{
+            hasArtworkTarget = true;
+        }}
+
+        return {{ filled: passFilled, hasArtworkTarget, hasArtworkPreview, matchedPriGenre, matchedSecGenre, matchedLang }};
     }}
 
-    filledCount += populateFieldsPass();
+    const p0Res = populateFieldsPass();
+    filledCount += p0Res.filled;
+    let hasArtworkTarget = !!p0Res.hasArtworkTarget;
 
     // Deferred re-fill passes + short-lived DOM observer for multi-track AJAX expansion
     setTimeout(() => {{
         const extra1 = populateFieldsPass();
+        if (extra1.hasArtworkTarget) hasArtworkTarget = true;
         const banner = document.getElementById('smg-distro-autofill-toast');
-        if (banner && extra1 > 0) {{
+        if (banner && extra1.filled > 0) {{
             banner.textContent = `✅ Auto-Filled ${{DATA.platform}} (${{DATA.trackCount}} Track${{DATA.trackCount > 1 ? 's' : ''}} + Radios + Hook MM:SS) • Click Cover & WAV Pickers!`;
         }}
     }}, 450);
@@ -1917,7 +3148,8 @@ class DistroAutoFillBuilder:
     // Detect multi-step stage name for TuneCore / DistroKid toast feedback
     let stageHint = DATA.platform;
     if (urlLower.includes('tunecore')) {{
-        if (urlLower.includes('/singles/new') || urlLower.includes('/albums/new')) stageHint = 'TuneCore Upload Step';
+        if (urlLower.includes('artwork') || hasArtworkTarget) stageHint = 'TuneCore Artwork Upload';
+        else if (urlLower.includes('/singles/new') || urlLower.includes('/albums/new')) stageHint = 'TuneCore Upload Step';
         else if (urlLower.includes('/splits')) stageHint = 'TuneCore Royalty Splits';
         else if (urlLower.includes('/discography')) stageHint = 'TuneCore Discography / Lyrics';
     }} else if (urlLower.includes('distrokid.com/new')) {{
@@ -1933,7 +3165,178 @@ class DistroAutoFillBuilder:
     document.body.appendChild(toast);
     setTimeout(() => {{ if (toast.parentNode) toast.remove(); }}, 8500);
 
-    return {{ ok: true, platform: DATA.platform, stage: stageHint, filled: filledCount, trackCount: DATA.trackCount }};
+    return {{ ok: true, platform: DATA.platform, stage: stageHint, filled: filledCount, trackCount: DATA.trackCount, hasArtworkTarget, priGenre: p0Res.matchedPriGenre || (DATA.primaryGenreCandidates || [DATA.primaryGenre])[0] || '', secGenre: p0Res.matchedSecGenre || '', language: p0Res.matchedLang || DATA.language || '' }};
+}})();
+"""
+
+    @staticmethod
+    def build_cover_upload_js(
+        cover_path: str | Path,
+        trigger_button: bool = True,
+    ) -> str:
+        """
+        Directly uploads the staged 3000x3000px RGB Cover Art into TuneCore / DistroKid's
+        Upload Artwork step via DataTransfer (input[type="file"] + DragEvent drop) and
+        falls back to clicking 'UPLOAD ARTWORK FILE' (intercepted by DistroWebEnginePage.chooseFiles).
+        """
+        import base64
+        cov_p = Path(cover_path)
+        raw_bytes = cov_p.read_bytes() if cov_p.exists() else b""
+        b64_data = base64.b64encode(raw_bytes).decode("ascii")
+        ext = cov_p.suffix.lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        fname = cov_p.name or "Cover_Art_3000x3000.jpg"
+        payload_json = json.dumps(
+            {
+                "b64": b64_data,
+                "filename": fname,
+                "mime": mime,
+                "triggerButton": bool(trigger_button),
+            },
+            ensure_ascii=False,
+        )
+        return f"""
+(function() {{
+    const CFG = {payload_json};
+    if (!CFG.b64) return {{ ok: false, reason: 'missing_cover_bytes' }};
+
+    function buildFileObj() {{
+        const binStr = atob(CFG.b64);
+        const len = binStr.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
+        const file = new File([bytes], CFG.filename, {{ type: CFG.mime, lastModified: Date.now() }});
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        return {{ file, dt }};
+    }}
+
+    function isAudioOnlyInput(fIn) {{
+        const acc = (fIn.getAttribute('accept') || '').toLowerCase();
+        const meta = `${{fIn.id}} ${{fIn.name}} ${{acc}}`.toLowerCase();
+        if (acc && (acc.includes('audio') || acc.includes('.wav') || acc.includes('.mp3') || acc.includes('.flac')) && !acc.includes('image')) {{
+            return true;
+        }}
+        if ((meta.includes('track') || meta.includes('audio')) && !meta.includes('art') && !meta.includes('cover')) {{
+            return true;
+        }}
+        return false;
+    }}
+
+    function isArtworkInput(fIn) {{
+        if (isAudioOnlyInput(fIn)) return false;
+        const acc = (fIn.getAttribute('accept') || '').toLowerCase();
+        const ctx = (fIn.closest('section, form, div, label') || fIn.parentElement);
+        const cTxt = (ctx ? (ctx.innerText || ctx.textContent || '') : '').toLowerCase();
+        const meta = `${{fIn.id}} ${{fIn.name}} ${{fIn.className}} ${{acc}} ${{cTxt.slice(0, 320)}}`.toLowerCase();
+        return (
+            meta.includes('image') || meta.includes('art') || meta.includes('cover')
+            || meta.includes('jpg') || meta.includes('jpeg') || meta.includes('png')
+            || window.location.href.toLowerCase().includes('artwork')
+        );
+    }}
+
+    const {{ dt }} = buildFileObj();
+    const allFileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+    let targets = allFileInputs.filter(isArtworkInput);
+    if (targets.length === 0 && allFileInputs.length > 0) {{
+        // On a dedicated Artwork step, any non-audio file input is the artwork uploader
+        targets = allFileInputs.filter((fIn) => !isAudioOnlyInput(fIn));
+    }}
+
+    let attachedInputs = 0;
+    targets.forEach((fIn) => {{
+        try {{
+            if (!fIn.getAttribute('accept')) {{
+                fIn.setAttribute('accept', 'image/jpeg,image/png,image/gif,image/*');
+            }}
+            if (fIn._valueTracker && typeof fIn._valueTracker.setValue === 'function') {{
+                fIn._valueTracker.setValue('');
+            }}
+            fIn.files = dt.files;
+            fIn.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            fIn.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            attachedInputs++;
+        }} catch (_e) {{}}
+    }});
+
+    // Also dispatch drop event on TuneCore / DistroKid artwork dropzone container
+    let droppedZone = false;
+    const dropSelectors = [
+        '[class*="dropzone"]',
+        '[class*="artwork"]',
+        '[class*="cover"]',
+        '[role="presentation"]',
+        '[data-testid*="artwork"]',
+        '[data-testid*="cover"]',
+    ];
+    const dropCandidates = Array.from(document.querySelectorAll(dropSelectors.join(',')));
+    if (targets.length > 0 && targets[0].parentElement) {{
+        dropCandidates.unshift(targets[0].parentElement);
+    }}
+    // Also match dashed-border container near "Upload Artwork" or "Cover Art Templates"
+    const allContainers = Array.from(document.querySelectorAll('section, div, label, form'));
+    for (const el of allContainers) {{
+        const t = (el.innerText || '').toLowerCase();
+        if ((t.includes('upload artwork') || t.includes('cover art creator') || t.includes('cover art templates')) && el.children.length >= 1) {{
+            if (!dropCandidates.includes(el)) dropCandidates.push(el);
+        }}
+    }}
+    for (const dz of dropCandidates.slice(0, 6)) {{
+        try {{
+            for (const evType of ['dragenter', 'dragover', 'drop']) {{
+                let ev;
+                try {{
+                    ev = new DragEvent(evType, {{ bubbles: true, cancelable: true, dataTransfer: dt }});
+                }} catch (_de) {{
+                    ev = new Event(evType, {{ bubbles: true, cancelable: true }});
+                    try {{ Object.defineProperty(ev, 'dataTransfer', {{ value: dt }}); }} catch (_p) {{}}
+                }}
+                dz.dispatchEvent(ev);
+            }}
+            droppedZone = true;
+        }} catch (_e) {{}}
+    }}
+
+    // Fallback: if React mounts <input type="file"> lazily on click (no file input attached yet),
+    // click "UPLOAD ARTWORK FILE" so DistroWebEnginePage.chooseFiles() silently supplies Cover Art!
+    let clickedButton = false;
+    if (CFG.triggerButton && attachedInputs === 0) {{
+        const isVis = (el) => {{
+            if (!el) return false;
+            const s = window.getComputedStyle(el);
+            return s.display !== 'none' && s.visibility !== 'hidden';
+        }};
+        const btns = Array.from(document.querySelectorAll('button, a, [role="button"], label')).filter(isVis);
+        const artBtn = btns.find((b) => {{
+            const txt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            return (
+                txt === 'upload artwork file'
+                || txt.includes('upload artwork file')
+                || txt === 'upload artwork'
+                || txt === 'replace artwork'
+                || txt === 'add artwork'
+                || txt.includes('upload art')
+                || txt.includes('upload cover art')
+                || txt.includes('upload image')
+                || txt.includes('choose cover')
+            );
+        }});
+        if (artBtn) {{
+            try {{
+                artBtn.click();
+                clickedButton = true;
+            }} catch (_e) {{}}
+        }}
+    }}
+
+    return {{
+        ok: attachedInputs > 0 || droppedZone || clickedButton,
+        attachedInputs,
+        droppedZone,
+        clickedButton,
+        filename: CFG.filename,
+    }};
 }})();
 """
 

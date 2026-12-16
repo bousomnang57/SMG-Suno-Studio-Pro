@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QFrame,
     QComboBox, QSpinBox, QMessageBox, QApplication, QFileDialog,
-    QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView
+    QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+    QScrollArea, QSizePolicy
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThread
 from PyQt6.QtGui import QFont, QColor
@@ -49,8 +50,11 @@ class CloneWorker(QThread):
 
     def run(self):
         from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
+        from app.gemini_client import has_cloud_ai_for_model
 
-        keys = config_manager.get_api_keys()
+        model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model)
+        keys = [True] if has_cloud else []
         track_offset = config_manager.next_track_offset(1)
 
         def _dedup_and_record_clone(title_val: str, style_val: str, lyrics_val: str) -> tuple[str, str, str]:
@@ -169,7 +173,7 @@ class SongDNAClonerView(QWidget):
 
         self.setWindowTitle("🧬 Song DNA & Semantic Meaning Cloner")
         self.resize(1120, 740)
-        self.setMinimumSize(1000, 660)
+        self.setMinimumSize(640, 440)
 
         self._init_ui()
         self._apply_styling()
@@ -177,9 +181,20 @@ class SongDNAClonerView(QWidget):
         self._load_instant_clone_preview()
 
     def _init_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(18, 14, 18, 14)
-        main_layout.setSpacing(10)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        sa = QScrollArea()
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setWidgetResizable(True)
+        sa.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        body = QWidget()
+        main_layout = QVBoxLayout(body)
+        main_layout.setContentsMargins(14, 10, 14, 10)
+        main_layout.setSpacing(8)
+        sa.setWidget(body)
+        outer_layout.addWidget(sa)
 
         # 1. Header Box
         header_box = QHBoxLayout()
@@ -192,9 +207,10 @@ class SongDNAClonerView(QWidget):
 
         self.lbl_sub_title = QLabel("Re-imagine hits with identical meaning, artist personas, strict sing-along meter, and 100% original melodies.")
         self.lbl_sub_title.setFont(QFont("Segoe UI", 9))
+        self.lbl_sub_title.setWordWrap(True)
+        self.lbl_sub_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_vbox.addWidget(self.lbl_sub_title)
-        header_box.addLayout(title_vbox)
-        header_box.addStretch()
+        header_box.addLayout(title_vbox, stretch=1)
 
         # Preset Reference Selector
         lbl_pr = QLabel("📚 Reference Preset:")
@@ -406,10 +422,11 @@ class SongDNAClonerView(QWidget):
         split_layout = QHBoxLayout()
         split_layout.setSpacing(12)
 
-        # Left Column: Reference Song & Extracted DNA (~450px)
+        # Left Column: Reference Song & Extracted DNA (flexible 290..450px)
         self.left_card = QFrame()
         self.left_card.setObjectName("card")
-        self.left_card.setFixedWidth(450)
+        self.left_card.setMinimumWidth(290)
+        self.left_card.setMaximumWidth(450)
         l_layout = QVBoxLayout(self.left_card)
         l_layout.setContentsMargins(10, 10, 10, 10)
         l_layout.setSpacing(6)
@@ -424,21 +441,21 @@ class SongDNAClonerView(QWidget):
         self.btn_ref_paste = QPushButton("📋 Paste")
         self.btn_ref_paste.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_paste.setToolTip("Paste reference song lyrics from clipboard")
-        self.btn_ref_paste.setStyleSheet("font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        self.btn_ref_paste.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
         self.btn_ref_paste.clicked.connect(self._paste_reference_clipboard)
         l_top_row.addWidget(self.btn_ref_paste)
 
         self.btn_ref_pull_editor = QPushButton("⚡ Editor")
         self.btn_ref_pull_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_pull_editor.setToolTip("Pull current song lyrics from the Lyric Editor Workbench")
-        self.btn_ref_pull_editor.setStyleSheet("font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        self.btn_ref_pull_editor.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
         self.btn_ref_pull_editor.clicked.connect(self._pull_reference_from_editor)
         l_top_row.addWidget(self.btn_ref_pull_editor)
 
         self.btn_ref_random = QPushButton("🎲 Random Hit")
         self.btn_ref_random.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_random.setToolTip("Pick a random famous reference track and clone its DNA")
-        self.btn_ref_random.setStyleSheet("font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        self.btn_ref_random.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
         self.btn_ref_random.clicked.connect(self._pick_random_reference_preset)
         l_top_row.addWidget(self.btn_ref_random)
 
@@ -681,6 +698,10 @@ class SongDNAClonerView(QWidget):
         split_layout.addWidget(self.right_card, stretch=1)
 
         main_layout.addLayout(split_layout, stretch=1)
+        for cb in self.findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            if cb.minimumContentsLength() == 0:
+                cb.setMinimumContentsLength(10)
 
     def _set_clone_mode(self, mode_key: str):
         self.active_mode_key = mode_key
@@ -950,15 +971,16 @@ class SongDNAClonerView(QWidget):
                 it_stat.setForeground(QColor("#fbbf24" if self.is_dark else "#b45309"))
             self.table_twin.setItem(row, 3, it_stat)
 
-            # Action cell: Click-to-Fix button for mismatched lines
+            # Action cell: Compact Click-to-Fix icon button for mismatched lines
             if d["diff"] > 1 and d["clone_line"]:
-                btn_fix = QPushButton("🔄 Fix Fit")
+                btn_fix = QPushButton("🔄")
+                btn_fix.setFixedSize(26, 22)
                 btn_fix.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_fix.setToolTip(f"Adjust this line toward {d['ref_syllables']} syllables to lock sing-along rhythm")
+                btn_fix.setToolTip(f"Fix Fit: Adjust this line toward {d['ref_syllables']} syllables to lock sing-along rhythm")
                 btn_fix.setStyleSheet(
-                    "background: #1e1b4b; color: #c4b5fd; border: 1px solid #6366f1; font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 4px;"
+                    "background: #1e1b4b; color: #c4b5fd; border: 1px solid #6366f1; font-size: 10px; font-weight: 700; padding: 0px; border-radius: 4px;"
                     if self.is_dark else
-                    "background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 4px;"
+                    "background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; font-size: 10px; font-weight: 700; padding: 0px; border-radius: 4px;"
                 )
                 btn_fix.clicked.connect(
                     lambda _, cl=d["clone_line"], rl=d["ref_line"], tgt=d["ref_syllables"]: self._reroll_twin_line(cl, rl, tgt)
@@ -979,11 +1001,12 @@ class SongDNAClonerView(QWidget):
             return
 
         new_line = None
-        keys = config_manager.get_api_keys()
-        if keys:
+        from app.gemini_client import has_cloud_ai_for_model
+        model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model)
+        if has_cloud:
             try:
                 from app.gemini_client import generate_with_gemini
-                model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
                 prompt = (
                     f"Rewrite ONLY this single song lyric line so it has EXACTLY {target_syllables} syllables "
                     f"and keeps the same emotional meaning and language (do NOT copy words from reference).\n"
@@ -1404,9 +1427,9 @@ class SongDNAClonerView(QWidget):
         for ref_b in [getattr(self, "btn_ref_paste", None), getattr(self, "btn_ref_pull_editor", None), getattr(self, "btn_ref_random", None)]:
             if ref_b:
                 if is_dark:
-                    ref_b.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_accent']}; border: 1px solid {t['border']}; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+                    ref_b.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_accent']}; border: 1px solid {t['border']}; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
                 else:
-                    ref_b.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+                    ref_b.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
 
         if hasattr(self, "btn_lock_all_meter"):
             if is_dark:
@@ -1495,17 +1518,3 @@ class SongDNAClonerView(QWidget):
                 """)
 
 
-class SongDNAClonerDialog(QDialog):
-    """Backward-compatible modal dialog hosting SongDNAClonerView."""
-    send_to_editor_requested = pyqtSignal(str, str)
-
-    def __init__(self, initial_lyrics: str = "", initial_title: str = "", parent=None, is_dark: bool = True):
-        super().__init__(parent)
-        self.setWindowTitle("🧬 Song DNA & Semantic Meaning Cloner (ម៉ាស៊ីនក្លូនបទចម្រៀងស្របន័យ)")
-        self.resize(1120, 740)
-        self.setMinimumSize(1000, 660)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.view = SongDNAClonerView(initial_lyrics=initial_lyrics, initial_title=initial_title, parent=self, is_dark=is_dark)
-        self.view.send_to_editor_requested.connect(self.send_to_editor_requested.emit)
-        layout.addWidget(self.view)

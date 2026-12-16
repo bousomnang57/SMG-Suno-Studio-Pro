@@ -445,7 +445,7 @@ class EditorPanel(QWidget):
         metro_layout.addWidget(self.stem_slider, stretch=1)
 
         self.lbl_stem_time = QLabel("0:00")
-        self.lbl_stem_time.setStyleSheet("font-size: 9.5px; font-weight: 700; color: #475569; border: none; background: transparent;")
+        self.lbl_stem_time.setStyleSheet("font-size: 11px; font-weight: 700; color: #475569; border: none; background: transparent;")
         metro_layout.addWidget(self.lbl_stem_time)
 
         self.btn_remove_stem = QPushButton("✕")
@@ -1579,7 +1579,7 @@ class EditorPanel(QWidget):
             if hasattr(self, "btn_play_stem"):
                 self.btn_play_stem.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid {t['border']}; border-radius: 4px;")
             if hasattr(self, "lbl_stem_time"):
-                self.lbl_stem_time.setStyleSheet(f"font-size: 9.5px; font-weight: 700; color: {t['text_primary']}; border: none; background: transparent;")
+                self.lbl_stem_time.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {t['text_primary']}; border: none; background: transparent;")
             if hasattr(self, "btn_hit_score"):
                 self.btn_hit_score.setStyleSheet(f"background: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid {t['border_accent']}; border-radius: 4px;")
             if hasattr(self, "chord_ribbon_frame"):
@@ -1710,7 +1710,7 @@ class EditorPanel(QWidget):
             if hasattr(self, "btn_play_stem"):
                 self.btn_play_stem.setStyleSheet("background-color: #f8fafc; color: #0f172a; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px;")
             if hasattr(self, "lbl_stem_time"):
-                self.lbl_stem_time.setStyleSheet("font-size: 9.5px; font-weight: 700; color: #0f172a; border: none; background: transparent;")
+                self.lbl_stem_time.setStyleSheet("font-size: 11px; font-weight: 700; color: #0f172a; border: none; background: transparent;")
             if hasattr(self, "btn_hit_score"):
                 self.btn_hit_score.setStyleSheet("background: #eff6ff; color: #1d4ed8; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #bfdbfe; border-radius: 4px;")
             if hasattr(self, "chord_ribbon_frame"):

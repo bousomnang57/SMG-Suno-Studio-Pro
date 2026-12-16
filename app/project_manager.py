@@ -182,3 +182,33 @@ class ProjectManager:
             format_version=str(obj.get("format_version") or PROJECT_FORMAT_VERSION),
             updated_at=str(obj.get("updated_at") or ""),
         )
+
+    @staticmethod
+    def autosave_draft_path() -> Path:
+        return Path.home() / ".lyric_ai_writer" / "autosave_draft.smgsong"
+
+    @classmethod
+    def save_autosave_draft(cls, project: SongProject) -> Path:
+        """Atomically writes background crash-recovery draft snapshot."""
+        return cls.save_project(str(cls.autosave_draft_path()), project)
+
+    @classmethod
+    def load_autosave_draft(cls) -> Optional[SongProject]:
+        """Loads crash-recovery draft if present and non-empty."""
+        p = cls.autosave_draft_path()
+        if not p.exists() or p.stat().st_size == 0:
+            return None
+        try:
+            proj = cls.load_project(str(p))
+            if (proj.lyrics or "").strip() or (proj.title and proj.title != "Untitled Song"):
+                return proj
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def clear_autosave_draft(cls) -> None:
+        try:
+            cls.autosave_draft_path().unlink(missing_ok=True)
+        except Exception:
+            pass

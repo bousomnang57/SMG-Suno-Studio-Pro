@@ -7,7 +7,6 @@ and lyric chord token extraction.
 """
 
 import re
-import math
 import wave
 import tempfile
 import threading

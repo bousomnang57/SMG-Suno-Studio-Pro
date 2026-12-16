@@ -31,8 +31,8 @@ class WaveformCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(118)
-        self.setMaximumHeight(165)
+        self.setMinimumHeight(92)
+        self.setMaximumHeight(138)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
@@ -501,7 +501,7 @@ class StereoLevelMeter(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedWidth(40)
-        self.setMinimumHeight(110)
+        self.setMinimumHeight(88)
         self.level_l: float = -10.7
         self.level_r: float = -11.2
         self.peak_db: float = -10.7
@@ -614,7 +614,7 @@ class FLParametricEQWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(115)
+        self.setMinimumHeight(95)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMouseTracking(True)
 
@@ -1039,8 +1039,8 @@ class MaximusDynamicsWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(88)
-        self.setMaximumHeight(112)
+        self.setMinimumHeight(72)
+        self.setMaximumHeight(92)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.thresholds = {"LOW": -18.0, "MID": -16.0, "HIGH": -15.0, "MASTER": -1.0}
         self.ratios = {"LOW": 2.8, "MID": 2.2, "HIGH": 2.5, "MASTER": 8.0}
@@ -1158,8 +1158,8 @@ class FruityLimiterGraphWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(76)
-        self.setMaximumHeight(96)
+        self.setMinimumHeight(64)
+        self.setMaximumHeight(82)
         self.telemetry: Dict = {
             "in_env": [-8.0, -5.0, -2.0, 0.5, -3.5, -1.0, 1.2, -4.0, -2.5, -6.0, -1.5, 0.2, -5.0],
             "out_env": [-8.0, -5.0, -2.0, -1.0, -3.5, -1.1, -1.0, -4.0, -2.5, -6.0, -1.5, -1.0, -5.0],

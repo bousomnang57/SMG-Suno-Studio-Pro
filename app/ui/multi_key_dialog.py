@@ -5,7 +5,6 @@ to prevent 429 quota exhaustion during high-volume batch generations.
 Engineered for clean UI fit, high contrast, zero background artifacts, and full theme synchronization.
 """
 
-from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QPlainTextEdit, QPushButton, QMessageBox, QFrame, QApplication

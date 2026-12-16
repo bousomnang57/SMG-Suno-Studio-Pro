@@ -13,10 +13,10 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QFrame, QGridLayout,
     QStackedWidget, QSlider, QComboBox, QMessageBox, QGroupBox,
-    QApplication, QFileDialog
+    QApplication, QFileDialog, QMenu, QScrollArea, QSizePolicy
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QAction
 
 from app.chord_engine import AudioChordSynthesizer, CHORD_PROGRESSIONS, VOCAL_RANGES
 from app.rhythm_engine import RhythmEngine
@@ -67,6 +67,8 @@ class SongCreationWizardView(QWidget):
 
         self.sub_title = QLabel("Create radio-ready songs in 5 guided steps — from initial concept and chords to Suno AI & DAW export")
         self.sub_title.setStyleSheet("font-size: 11.5px; color: #64748b;")
+        self.sub_title.setWordWrap(True)
+        self.sub_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_box.addWidget(self.sub_title)
 
         main_layout.addLayout(title_box)
@@ -75,13 +77,21 @@ class SongCreationWizardView(QWidget):
         self.stepper_frame = self._create_stepper_bar()
         main_layout.addWidget(self.stepper_frame)
 
-        # Main Wizard Stack (5 Steps)
+        def _wrap_wiz_scroll(w: QWidget) -> QScrollArea:
+            sa = QScrollArea()
+            sa.setFrameShape(QFrame.Shape.NoFrame)
+            sa.setWidgetResizable(True)
+            sa.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+            sa.setWidget(w)
+            return sa
+
+        # Main Wizard Stack (5 Steps — each wrapped cleanly in QScrollArea so all controls fit 720p/660p screens)
         self.step_stack = QStackedWidget()
-        self.step_stack.addWidget(self._create_step1_concept())
-        self.step_stack.addWidget(self._create_step2_harmony())
-        self.step_stack.addWidget(self._create_step3_lyrics())
-        self.step_stack.addWidget(self._create_step4_audition())
-        self.step_stack.addWidget(self._create_step5_export())
+        self.step_stack.addWidget(_wrap_wiz_scroll(self._create_step1_concept()))
+        self.step_stack.addWidget(_wrap_wiz_scroll(self._create_step2_harmony()))
+        self.step_stack.addWidget(_wrap_wiz_scroll(self._create_step3_lyrics()))
+        self.step_stack.addWidget(_wrap_wiz_scroll(self._create_step4_audition()))
+        self.step_stack.addWidget(_wrap_wiz_scroll(self._create_step5_export()))
         main_layout.addWidget(self.step_stack, stretch=1)
 
         # Bottom Navigation Controls
@@ -636,9 +646,10 @@ class SongCreationWizardView(QWidget):
         split_row = QHBoxLayout()
         split_row.setSpacing(12)
 
-        # Left Column: Structure, Tone & Generation Controls (~365px)
+        # Left Column: Structure, Tone & Generation Controls (flexible 270..365px)
         left_col = QFrame()
-        left_col.setFixedWidth(365)
+        left_col.setMinimumWidth(270)
+        left_col.setMaximumWidth(365)
         l_layout = QVBoxLayout(left_col)
         l_layout.setContentsMargins(0, 0, 0, 0)
         l_layout.setSpacing(8)
@@ -1022,9 +1033,10 @@ Yeah, we keep on burning long after the storm is gone!
         p_layout.addWidget(self.txt_teleprompter, stretch=1)
         split_row.addWidget(left_prompter, stretch=1)
 
-        # Right Column: Vocal & Rhythm Studio Console (~465px)
+        # Right Column: Vocal & Rhythm Studio Console (flexible 290..465px)
         right_console = QFrame()
-        right_console.setFixedWidth(465)
+        right_console.setMinimumWidth(290)
+        right_console.setMaximumWidth(465)
         c_layout = QVBoxLayout(right_console)
         c_layout.setContentsMargins(0, 0, 0, 0)
         c_layout.setSpacing(10)
@@ -1162,51 +1174,43 @@ Yeah, we keep on burning long after the storm is gone!
         self.lbl_b_title.setStyleSheet("font-size: 13.5px; font-weight: 800; color: #166534;")
         b_layout.addWidget(self.lbl_b_title)
 
-        # Grid of Exporters
-        ex_grid = QGridLayout()
-        ex_grid.setSpacing(6)
+        # Clean 2-Button Exporter Row (Master Bundle + Single Format Menu)
+        ex_row = QHBoxLayout()
+        ex_row.setSpacing(8)
 
         self.btn_ex_zip = QPushButton("📦 Master Production Bundle (.zip)")
         self.btn_ex_zip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_zip.setStyleSheet("background: #16a34a; color: #ffffff; font-weight: 800; font-size: 11.5px; padding: 8px; border-radius: 6px;")
+        self.btn_ex_zip.setStyleSheet("background: #16a34a; color: #ffffff; font-weight: 800; font-size: 11.5px; padding: 8px 12px; border-radius: 6px;")
         self.btn_ex_zip.clicked.connect(lambda: self.export_bundle_requested.emit())
-        ex_grid.addWidget(self.btn_ex_zip, 0, 0)
+        ex_row.addWidget(self.btn_ex_zip, stretch=2)
 
-        self.btn_ex_srt = QPushButton("📄 Video Subtitles (.srt)")
-        self.btn_ex_srt.setToolTip("Export subtitles for CapCut, TikTok, Premiere Pro, and YouTube")
-        self.btn_ex_srt.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_srt.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
-        self.btn_ex_srt.clicked.connect(self._export_srt)
-        ex_grid.addWidget(self.btn_ex_srt, 0, 1)
+        self.btn_ex_format = QPushButton("📄 Single Format ▾")
+        self.btn_ex_format.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ex_format.setToolTip("Export Video Subtitles (.srt), Synced Karaoke (.lrc), Vocal Sheet (.txt), ChordPro (.cho), or Printable HTML")
+        self.btn_ex_format.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px 12px; border-radius: 6px;")
+        fmt_menu = QMenu(self)
+        act_srt = QAction("📄 Video Subtitles (.srt)", self)
+        act_srt.triggered.connect(self._export_srt)
+        act_lrc = QAction("🎵 Synced Karaoke (.lrc)", self)
+        act_lrc.triggered.connect(self._export_lrc)
+        act_txt = QAction("🎤 Clean Singer Sheet (.txt)", self)
+        act_txt.triggered.connect(self._export_vocal_sheet)
+        act_cho = QAction("🎸 ChordPro Lead Sheet (.cho)", self)
+        act_cho.triggered.connect(self._export_chordpro)
+        act_html = QAction("📑 Printable HTML Sheet (.html)", self)
+        act_html.triggered.connect(self._export_html_sheet)
+        for act in (act_srt, act_lrc, act_txt, act_cho, act_html):
+            fmt_menu.addAction(act)
+        self.btn_ex_format.setMenu(fmt_menu)
+        ex_row.addWidget(self.btn_ex_format, stretch=1)
 
-        self.btn_ex_lrc = QPushButton("🎵 Synced Karaoke (.lrc)")
-        self.btn_ex_lrc.setToolTip("Export synced karaoke format for Spotify and Apple Music")
-        self.btn_ex_lrc.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_lrc.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
-        self.btn_ex_lrc.clicked.connect(self._export_lrc)
-        ex_grid.addWidget(self.btn_ex_lrc, 1, 0)
+        self.btn_ex_srt = None
+        self.btn_ex_lrc = None
+        self.btn_ex_txt = None
+        self.btn_ex_cho = None
+        self.btn_ex_html = None
 
-        self.btn_ex_txt = QPushButton("🎤 Clean Singer Sheet (.txt)")
-        self.btn_ex_txt.setToolTip("Strips chords and audio tags for recording vocalists")
-        self.btn_ex_txt.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_txt.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
-        self.btn_ex_txt.clicked.connect(self._export_vocal_sheet)
-        ex_grid.addWidget(self.btn_ex_txt, 1, 1)
-
-        self.btn_ex_cho = QPushButton("🎸 ChordPro Lead Sheet (.cho)")
-        self.btn_ex_cho.setToolTip("Standard ChordPro format for stage musicians and guitarists")
-        self.btn_ex_cho.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_cho.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
-        self.btn_ex_cho.clicked.connect(self._export_chordpro)
-        ex_grid.addWidget(self.btn_ex_cho, 2, 0)
-
-        self.btn_ex_html = QPushButton("📑 Printable HTML Sheet (.html)")
-        self.btn_ex_html.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ex_html.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
-        self.btn_ex_html.clicked.connect(self._export_html_sheet)
-        ex_grid.addWidget(self.btn_ex_html, 2, 1)
-
-        b_layout.addLayout(ex_grid)
+        b_layout.addLayout(ex_row)
         layout.addWidget(self.bundle_card)
 
         # 3. Action to open in full editor or Batch Pro
@@ -1496,7 +1500,7 @@ Yeah, we keep on burning long after the storm is gone!
                 self.bundle_card.setStyleSheet(f"background: {bg_card}; border: 2px solid {accent}; border-radius: 10px; padding: 12px;")
             if hasattr(self, 'lbl_b_title'):
                 self.lbl_b_title.setStyleSheet(f"font-size: 13.5px; font-weight: 800; color: {accent};")
-            for btn_ex in [getattr(self, 'btn_ex_srt', None), getattr(self, 'btn_ex_lrc', None), getattr(self, 'btn_ex_txt', None), getattr(self, 'btn_ex_cho', None), getattr(self, 'btn_ex_html', None)]:
+            for btn_ex in [getattr(self, 'btn_ex_format', None), getattr(self, 'btn_ex_srt', None), getattr(self, 'btn_ex_lrc', None), getattr(self, 'btn_ex_txt', None), getattr(self, 'btn_ex_cho', None), getattr(self, 'btn_ex_html', None)]:
                 if btn_ex:
                     btn_ex.setStyleSheet(f"background: {btn_bg}; color: {text_pri}; border: 1px solid {border_subtle}; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
             if hasattr(self, 'lbl_step5_more'):
@@ -1667,7 +1671,7 @@ Yeah, we keep on burning long after the storm is gone!
                 self.bundle_card.setStyleSheet("background: #f0fdf4; border: 2px solid #86efac; border-radius: 10px; padding: 12px;")
             if hasattr(self, 'lbl_b_title'):
                 self.lbl_b_title.setStyleSheet("font-size: 13.5px; font-weight: 800; color: #166534;")
-            for btn_ex in [getattr(self, 'btn_ex_srt', None), getattr(self, 'btn_ex_lrc', None), getattr(self, 'btn_ex_txt', None), getattr(self, 'btn_ex_cho', None), getattr(self, 'btn_ex_html', None)]:
+            for btn_ex in [getattr(self, 'btn_ex_format', None), getattr(self, 'btn_ex_srt', None), getattr(self, 'btn_ex_lrc', None), getattr(self, 'btn_ex_txt', None), getattr(self, 'btn_ex_cho', None), getattr(self, 'btn_ex_html', None)]:
                 if btn_ex:
                     btn_ex.setStyleSheet("background: #ffffff; color: #166534; border: 1px solid #86efac; font-weight: 700; font-size: 11px; padding: 8px; border-radius: 6px;")
             if hasattr(self, 'lbl_step5_more'):

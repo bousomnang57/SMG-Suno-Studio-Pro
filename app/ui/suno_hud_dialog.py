@@ -99,7 +99,7 @@ class SunoCompanionHUD(QDialog):
         ab_layout.addWidget(self.lbl_plan_credits, stretch=1)
 
         self.lbl_rights = QLabel("")
-        self.lbl_rights.setStyleSheet("font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px;")
+        self.lbl_rights.setStyleSheet("font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px;")
         ab_layout.addWidget(self.lbl_rights)
 
         root.addWidget(self.account_bar)
@@ -226,7 +226,7 @@ class SunoCompanionHUD(QDialog):
 
         self.lbl_status = QLabel("Tip: In Suno, turn on 'Custom' mode, then click 1 ➔ 2 ➔ 3 above!")
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_status.setStyleSheet("font-size: 9.5px; font-weight: 600;")
+        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 600;")
         root.addWidget(self.lbl_status)
 
     def _get_engine_char_limit(self) -> int:
@@ -247,13 +247,13 @@ class SunoCompanionHUD(QDialog):
         if plan_info.get("commercial", True):
             self.lbl_rights.setText("✓ Commercial")
             self.lbl_rights.setStyleSheet(
-                "font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
+                "font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
                 + ("background: #064e3b; color: #34d399; border: 1px solid #059669;" if is_dark else "background: #dcfce7; color: #047857; border: 1px solid #86efac;")
             )
         else:
             self.lbl_rights.setText("⚠ Personal Only")
             self.lbl_rights.setStyleSheet(
-                "font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
+                "font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
                 + ("background: #451a03; color: #fbbf24; border: 1px solid #d97706;" if is_dark else "background: #fef3c7; color: #b45309; border: 1px solid #f59e0b;")
             )
 
@@ -428,5 +428,5 @@ class SunoCompanionHUD(QDialog):
         )
         self.lbl_style_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
         self.lbl_lyrics_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_status.setStyleSheet(f"font-size: 9.5px; font-weight: 600; color: {acc};")
+        self.lbl_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {acc};")
         self._refresh_account_strip()

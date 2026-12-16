@@ -16,12 +16,20 @@ from typing import Callable, Dict, List, Optional
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QPlainTextEdit, QFrame, QComboBox, QCheckBox,
-    QSplitter, QGridLayout, QApplication
+    QSplitter, QGridLayout, QApplication, QStackedWidget,
+    QInputDialog, QMessageBox, QMenu, QScrollArea, QWidgetAction
 )
 from PyQt6.QtCore import Qt, QUrl, QTimer, pyqtSignal
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtGui import QDesktopServices, QAction
 
-from app.config import config_manager, SUNO_PLANS
+from app.account_profile_manager import (
+    AccountProfileStore,
+    DEFAULT_SUNO_ACCOUNTS,
+    build_isolated_web_profile,
+    create_isolated_popup_page,
+    flush_and_shutdown_sessions,
+)
+from app.config import config_manager
 from app.distro_packager import _CHORD_TAG_RE
 from app.ui.styles import get_theme
 
@@ -80,6 +88,8 @@ class SunoBrowserView(QWidget):
     open_link_downloader_requested = pyqtSignal(str)  # initial_url
     import_lyrics_requested = pyqtSignal(str, str)  # title, lyrics
     toggle_fullscreen_requested = pyqtSignal(bool)  # is_fullscreen
+    auto_queue_master_requested = pyqtSignal(str)
+    import_all_suno_downloads_requested = pyqtSignal()
 
     def __init__(self, parent=None, theme_key: str = "obsidian"):
         super().__init__(parent)
@@ -94,20 +104,32 @@ class SunoBrowserView(QWidget):
         }]
         self.current_index: int = 0
         self.on_track_done: Optional[Callable[[Dict], None]] = None
+        self.on_tracks_saved: Optional[Callable[[], None]] = None
+        self._loading_track: bool = False
+        self._track_autosave_timer = QTimer(self)
+        self._track_autosave_timer.setSingleShot(True)
+        self._track_autosave_timer.setInterval(450)
+        self._track_autosave_timer.timeout.connect(lambda: self._save_current_track_edits(persist=True))
         self.last_downloaded_audio_path: str = ""
         self._last_js_executed: str = ""
         self._zoom_factor: float = 1.0
         self._pending_autofill: Optional[tuple] = None  # (mode, auto_create)
         self._pending_pass2_args: Optional[dict] = None
 
-        self.account_slots = [
-            "Account 1 (Primary)",
-            "Account 2 (Backup)",
-            "Account 3 (Studio)",
-        ]
-        saved_slot = config_manager.get("suno_active_account_slot", "Account 1 (Primary)")
-        self.current_account_slot = saved_slot if saved_slot in self.account_slots else self.account_slots[0]
+        self.account_store = AccountProfileStore(
+            namespace="Suno",
+            config_accounts_key="suno_accounts",
+            config_active_id_key="suno_active_account_id",
+            config_legacy_slot_key="suno_active_account_slot",
+            base_dir=Path.home() / ".lyric_ai_writer" / "suno_web_profiles",
+            defaults=DEFAULT_SUNO_ACCOUNTS,
+        )
+        self.account_slots: List[str] = self.account_store.account_names
+        self.current_account_id: str = self.account_store.active_id
+        self.current_account_slot: str = self.account_store.active_name
 
+        self.browser_stack: Optional[QStackedWidget] = None
+        self._account_sessions: Dict[str, Dict[str, object]] = {}
         self.web_view = None
         self.web_profile = None
         self.web_page = None
@@ -115,6 +137,7 @@ class SunoBrowserView(QWidget):
 
         self._init_ui()
         self.apply_theme(theme_key)
+        self._restore_tracks_state()
         self._load_current_track()
 
     def _downloads_dir(self) -> Path:
@@ -122,11 +145,8 @@ class SunoBrowserView(QWidget):
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def _profile_dir(self, slot_name: str) -> Path:
-        slug = re.sub(r"[^a-z0-9]+", "_", slot_name.lower()).strip("_") or "account_1"
-        p = Path.home() / ".lyric_ai_writer" / "suno_web_profiles" / slug
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+    def _profile_dir(self, slot_name_or_id: str) -> Path:
+        return self.account_store.profile_dir(slot_name_or_id)
 
     def _init_ui(self):
         root = QVBoxLayout(self)
@@ -154,17 +174,20 @@ class SunoBrowserView(QWidget):
         nav.addWidget(self.lbl_acct)
 
         self.combo_account = QComboBox()
-        self.combo_account.addItems(self.account_slots)
-        self.combo_account.setCurrentText(self.current_account_slot)
         self.combo_account.setFixedHeight(26)
-        self.combo_account.setMinimumWidth(138)
-        self.combo_account.setToolTip("Switch persistent Suno login profile (each slot keeps its own signed-in cookies)")
-        self.combo_account.currentTextChanged.connect(self._on_account_slot_changed)
+        self.combo_account.setMinimumWidth(88)
+        self.combo_account.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_account.setMinimumContentsLength(6)
+        self.combo_account.setToolTip("Switch persistent Suno login profile (each account keeps isolated signed-in cookies)")
+        self.combo_account.currentIndexChanged.connect(self._on_account_combo_changed)
         nav.addWidget(self.combo_account)
 
-        self.lbl_account_credits = QLabel("")
-        self.lbl_account_credits.setStyleSheet("font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 5px;")
-        nav.addWidget(self.lbl_account_credits)
+        self.btn_account_add = QPushButton("＋")
+        self.btn_account_add.setFixedSize(26, 26)
+        self.btn_account_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_account_add.setToolTip("Add new isolated Suno account profile")
+        self.btn_account_add.clicked.connect(self._prompt_add_account)
+        nav.addWidget(self.btn_account_add)
 
         self.btn_nav_create = QPushButton("🎵 Create")
         self.btn_nav_create.setFixedHeight(26)
@@ -180,13 +203,6 @@ class SunoBrowserView(QWidget):
         self.btn_nav_library.clicked.connect(lambda: self.navigate_to("https://suno.com/me"))
         nav.addWidget(self.btn_nav_library)
 
-        self.btn_nav_account = QPushButton("💳 Plan")
-        self.btn_nav_account.setFixedHeight(26)
-        self.btn_nav_account.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_nav_account.setToolTip("Navigate to https://suno.com/account")
-        self.btn_nav_account.clicked.connect(lambda: self.navigate_to("https://suno.com/account"))
-        nav.addWidget(self.btn_nav_account)
-
         self.btn_nav_reload = QPushButton("🔄")
         self.btn_nav_reload.setFixedSize(28, 26)
         self.btn_nav_reload.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -196,49 +212,81 @@ class SunoBrowserView(QWidget):
 
         self.txt_url = QLineEdit("https://suno.com/create")
         self.txt_url.setFixedHeight(26)
+        self.txt_url.setMinimumWidth(90)
         self.txt_url.returnPressed.connect(lambda: self.navigate_to(self.txt_url.text().strip()))
         nav.addWidget(self.txt_url, stretch=1)
 
-        self.btn_zoom_out = QPushButton("-")
-        self.btn_zoom_out.setFixedSize(24, 26)
-        self.btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_zoom_out.clicked.connect(lambda: self._adjust_zoom(-0.1))
-        nav.addWidget(self.btn_zoom_out)
-
-        self.lbl_zoom = QLabel("100%")
-        self.lbl_zoom.setFixedWidth(36)
-        self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_zoom.setStyleSheet("font-size: 10px; font-weight: 700;")
-        nav.addWidget(self.lbl_zoom)
-
-        self.btn_zoom_in = QPushButton("+")
-        self.btn_zoom_in.setFixedSize(24, 26)
-        self.btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_zoom_in.clicked.connect(lambda: self._adjust_zoom(0.1))
-        nav.addWidget(self.btn_zoom_in)
-
-        self.btn_open_ext = QPushButton("↗ Browser")
-        self.btn_open_ext.setFixedHeight(26)
-        self.btn_open_ext.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_ext.setToolTip("Open current Suno URL in your external default browser")
-        self.btn_open_ext.clicked.connect(self._open_external_browser)
-        nav.addWidget(self.btn_open_ext)
-
-        self.btn_download_link = QPushButton("📥 Download by Link")
+        self.btn_download_link = QPushButton("📥 Link DL")
         self.btn_download_link.setFixedHeight(26)
         self.btn_download_link.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_link.setToolTip("Download Suno song by link (MP3, MP4 Video, Cover Art) [Ctrl+Shift+D]")
         self.btn_download_link.clicked.connect(lambda: self.open_link_downloader_requested.emit(self.txt_url.text() if "song/" in self.txt_url.text() else ""))
         nav.addWidget(self.btn_download_link)
 
-        self.btn_float_hud = QPushButton("📌 Float HUD")
+        self.btn_float_hud = QPushButton("📌 HUD")
         self.btn_float_hud.setFixedHeight(26)
         self.btn_float_hud.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_float_hud.setToolTip("Pop out Always-On-Top Floating Quick-Paste HUD [Ctrl+U]")
         self.btn_float_hud.clicked.connect(self.open_floating_hud_requested.emit)
         nav.addWidget(self.btn_float_hud)
 
-        self.btn_fullscreen = QPushButton("⛶ Full Screen")
+        # Grouped Secondary Browser & Account Menu (Plan, Rename/Delete Account, Zoom, External Browser)
+        self.btn_nav_tools = QPushButton("🧰 ▾")
+        self.btn_nav_tools.setFixedHeight(26)
+        self.btn_nav_tools.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nav_tools.setToolTip("Browser Tools: Suno Plan, Account Rename/Delete, Page Zoom & External Browser")
+        nav_tools_menu = QMenu(self)
+
+        act_plan = nav_tools_menu.addAction("💳 Open Suno Plan / Credits (suno.com/account)")
+        act_plan.triggered.connect(lambda: self.navigate_to("https://suno.com/account"))
+        act_ext = nav_tools_menu.addAction("↗ Open Current Page in External Browser")
+        act_ext.triggered.connect(self._open_external_browser)
+        nav_tools_menu.addSeparator()
+
+        act_ren = nav_tools_menu.addAction("✎ Rename Current Suno Account")
+        act_ren.triggered.connect(self._prompt_rename_account)
+        self.act_account_delete = nav_tools_menu.addAction("🗑 Delete Current Suno Account")
+        self.act_account_delete.triggered.connect(self._prompt_delete_account)
+        nav_tools_menu.addSeparator()
+
+        zoom_widget = QWidget()
+        zoom_row = QHBoxLayout(zoom_widget)
+        zoom_row.setContentsMargins(10, 4, 10, 4)
+        zoom_row.setSpacing(6)
+        zoom_row.addWidget(QLabel("Zoom:"))
+        self.btn_zoom_out = QPushButton("-")
+        self.btn_zoom_out.setFixedSize(26, 24)
+        self.btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom_out.clicked.connect(lambda: self._adjust_zoom(-0.1))
+        zoom_row.addWidget(self.btn_zoom_out)
+        self.lbl_zoom = QLabel("100%")
+        self.lbl_zoom.setFixedWidth(40)
+        self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_zoom.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        zoom_row.addWidget(self.lbl_zoom)
+        self.btn_zoom_in = QPushButton("+")
+        self.btn_zoom_in.setFixedSize(26, 24)
+        self.btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom_in.clicked.connect(lambda: self._adjust_zoom(0.1))
+        zoom_row.addWidget(self.btn_zoom_in)
+        btn_zoom_reset = QPushButton("100%")
+        btn_zoom_reset.setFixedHeight(24)
+        btn_zoom_reset.clicked.connect(lambda: self._adjust_zoom(1.0 - self._zoom_factor))
+        zoom_row.addWidget(btn_zoom_reset)
+        zoom_action = QWidgetAction(self)
+        zoom_action.setDefaultWidget(zoom_widget)
+        nav_tools_menu.addAction(zoom_action)
+
+        self.btn_nav_tools.setMenu(nav_tools_menu)
+        nav.addWidget(self.btn_nav_tools)
+
+        self.btn_account_rename = None
+        self.btn_account_delete = None
+        self.btn_nav_account = None
+        self.btn_open_ext = None
+        self._rebuild_account_combo()
+
+        self.btn_fullscreen = QPushButton("⛶ Full")
         self.btn_fullscreen.setFixedHeight(26)
         self.btn_fullscreen.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fullscreen.setToolTip("Toggle Full Screen for Suno website (Press F11 or Esc to exit)")
@@ -250,14 +298,24 @@ class SunoBrowserView(QWidget):
         # ── 2. Split-Pane Workbench: Left Auto-Fill Dock | Right Embedded Suno Browser ──
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left Dock Card
+        # Left Dock Card (Pinned Header + Scrollable Body so 100% of fields & More Options fit cleanly on 720p screens)
         self.dock_card = QFrame()
         self.dock_card.setObjectName("sunoDockCard")
-        self.dock_card.setMinimumWidth(275)
-        self.dock_card.setMaximumWidth(390)
-        d_layout = QVBoxLayout(self.dock_card)
-        d_layout.setContentsMargins(10, 8, 10, 8)
-        d_layout.setSpacing(6)
+        self.dock_card.setMinimumWidth(290)
+        self.dock_card.setMaximumWidth(430)
+        dock_outer = QVBoxLayout(self.dock_card)
+        dock_outer.setContentsMargins(6, 5, 6, 5)
+        dock_outer.setSpacing(4)
+
+        self.dock_scroll = QScrollArea()
+        self.dock_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.dock_scroll.setWidgetResizable(True)
+        self.dock_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.dock_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        dock_scroll_content = QWidget()
+        d_layout = QVBoxLayout(dock_scroll_content)
+        d_layout.setContentsMargins(2, 0, 4, 2)
+        d_layout.setSpacing(5)
 
         # Source & Queue Header
         src_row = QHBoxLayout()
@@ -274,11 +332,20 @@ class SunoBrowserView(QWidget):
         src_row.addWidget(self.btn_sync_from_studio)
         d_layout.addLayout(src_row)
 
-        # Queue Navigation Bar
+        self.lbl_account_credits = QLabel("")
+        self.lbl_account_credits.setWordWrap(True)
+        self.lbl_account_credits.setStyleSheet("font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 5px;")
+        d_layout.addWidget(self.lbl_account_credits)
+
+        # Queue Navigation Bar (Prev / Pos / Next + Direct Track Selector with Auto-Save)
         self.queue_nav_frame = QFrame()
         self.queue_nav_frame.setObjectName("sunoQueueNavFrame")
-        qn_layout = QHBoxLayout(self.queue_nav_frame)
-        qn_layout.setContentsMargins(4, 3, 4, 3)
+        qn_outer = QVBoxLayout(self.queue_nav_frame)
+        qn_outer.setContentsMargins(4, 3, 4, 3)
+        qn_outer.setSpacing(3)
+
+        qn_layout = QHBoxLayout()
+        qn_layout.setContentsMargins(0, 0, 0, 0)
         qn_layout.setSpacing(4)
 
         self.btn_prev = QPushButton("◀ Prev")
@@ -297,11 +364,19 @@ class SunoBrowserView(QWidget):
         self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_next.clicked.connect(self._next_track)
         qn_layout.addWidget(self.btn_next)
+        qn_outer.addLayout(qn_layout)
+
+        self.combo_track_select = QComboBox()
+        self.combo_track_select.setFixedHeight(22)
+        self.combo_track_select.setToolTip("Select any track in the queue (auto-saves edits on switch)")
+        self.combo_track_select.currentIndexChanged.connect(self._on_track_selector_changed)
+        qn_outer.addWidget(self.combo_track_select)
         d_layout.addWidget(self.queue_nav_frame)
 
         # Primary 1-Click Auto-Fill All Button
-        self.btn_autofill_all = QPushButton("⚡ Auto-Fill All to Suno (Title + Style + Lyrics + Options)")
-        self.btn_autofill_all.setFixedHeight(34)
+        self._autofill_all_btn_label = "⚡ Auto-Fill All (Title + Style + Lyrics)"
+        self.btn_autofill_all = QPushButton(self._autofill_all_btn_label)
+        self.btn_autofill_all.setFixedHeight(32)
         self.btn_autofill_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and auto-fill Title, Style, Clean Lyrics, Exclude & More Options (fill-only, does NOT click Create)")
         self.btn_autofill_all.clicked.connect(lambda: self.autofill_all_to_suno(False))
@@ -313,61 +388,70 @@ class SunoBrowserView(QWidget):
         t_row.addWidget(QLabel("Title:"))
         self.txt_title = QLineEdit()
         self.txt_title.setPlaceholderText("Song Title...")
+        self.txt_title.textChanged.connect(self._on_track_field_edited)
         t_row.addWidget(self.txt_title, stretch=1)
         d_layout.addLayout(t_row)
 
         # Style Header + Auto-Fit Guard
         st_hdr = QHBoxLayout()
-        st_hdr.setSpacing(4)
-        self.lbl_style_tag = QLabel("Style of Music:")
+        st_hdr.setSpacing(3)
+        self.lbl_style_tag = QLabel("Style:")
         self.lbl_style_tag.setStyleSheet("font-size: 10px; font-weight: 700;")
         st_hdr.addWidget(self.lbl_style_tag)
         st_hdr.addStretch(1)
 
         self.chk_human_vocal_style = QCheckBox("🎙️ Human")
         self.chk_human_vocal_style.setChecked(True)
+        self.chk_human_vocal_style.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_human_vocal_style.setToolTip("Automatically enrich Style Prompt with organic human studio vocal cues (Neumann U47, Neve 1073 warmth, natural breath, live pocket) before Auto-Fill")
         st_hdr.addWidget(self.chk_human_vocal_style)
 
-        self.chk_auto_fit_style = QCheckBox("✂️ Auto-Fit")
+        self.chk_auto_fit_style = QCheckBox("✂️ Fit")
         self.chk_auto_fit_style.setChecked(True)
+        self.chk_auto_fit_style.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_auto_fit_style.setToolTip("Automatically deduplicate & trim Style Prompt to your Suno engine character limit before injecting")
         st_hdr.addWidget(self.chk_auto_fit_style)
 
-        self.lbl_style_chars = QLabel("0 / 1000")
-        self.lbl_style_chars.setStyleSheet("font-size: 10px; font-weight: 800;")
+        self.lbl_style_chars = QLabel("0/1000")
+        self.lbl_style_chars.setStyleSheet("font-size: 11px; font-weight: 800;")
         st_hdr.addWidget(self.lbl_style_chars)
         d_layout.addLayout(st_hdr)
 
         self.txt_style = QPlainTextEdit()
         self.txt_style.setPlaceholderText("Suno style tags, genre, BPM, vocal delivery...")
-        self.txt_style.setFixedHeight(54)
+        self.txt_style.setFixedHeight(48)
         self.txt_style.textChanged.connect(self._update_char_counts)
+        self.txt_style.textChanged.connect(self._on_track_field_edited)
         d_layout.addWidget(self.txt_style)
 
         # Lyrics Header & Box
         ly_hdr = QHBoxLayout()
-        self.lbl_lyrics_tag = QLabel("Custom Lyrics (with [Section] tags):")
+        ly_hdr.setSpacing(3)
+        self.lbl_lyrics_tag = QLabel("Lyrics ([Tags]):")
         self.lbl_lyrics_tag.setStyleSheet("font-size: 10px; font-weight: 700;")
         ly_hdr.addWidget(self.lbl_lyrics_tag)
         ly_hdr.addStretch(1)
         self.chk_clean_suno_lyrics = QCheckBox("🧹 Strip Chords")
         self.chk_clean_suno_lyrics.setChecked(True)
+        self.chk_clean_suno_lyrics.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_clean_suno_lyrics.setToolTip("Automatically strip [Style: ...], [Title: ...] headers and inline [Am]/[F] chord tags before sending to Suno")
         ly_hdr.addWidget(self.chk_clean_suno_lyrics)
         self.lbl_lyrics_meta = QLabel("0 lines")
-        self.lbl_lyrics_meta.setStyleSheet("font-size: 10px; font-weight: 700;")
+        self.lbl_lyrics_meta.setStyleSheet("font-size: 11px; font-weight: 700;")
         ly_hdr.addWidget(self.lbl_lyrics_meta)
         d_layout.addLayout(ly_hdr)
 
         self.txt_lyrics = QPlainTextEdit()
+        self.txt_lyrics.setMinimumHeight(88)
         self.txt_lyrics.setPlaceholderText("[Verse 1]\nLyrics here...")
         self.txt_lyrics.textChanged.connect(self._update_char_counts)
+        self.txt_lyrics.textChanged.connect(self._on_track_field_edited)
         d_layout.addWidget(self.txt_lyrics, stretch=1)
 
         # Negative / Exclude Styles
         self.txt_negative = QLineEdit()
         self.txt_negative.setPlaceholderText("Exclude styles (e.g. auto-tune, robotic vocals, metallic fizz)...")
+        self.txt_negative.textChanged.connect(self._on_track_field_edited)
         self.txt_negative.editingFinished.connect(self._save_more_options_state)
         d_layout.addWidget(self.txt_negative)
 
@@ -379,8 +463,8 @@ class SunoBrowserView(QWidget):
         mo_layout.setSpacing(4)
 
         mo_hdr = QHBoxLayout()
-        mo_hdr.setSpacing(4)
-        self.btn_toggle_more_opts = QPushButton("▸ 🎛️ More Options")
+        mo_hdr.setSpacing(3)
+        self.btn_toggle_more_opts = QPushButton("▸ Options")
         self.btn_toggle_more_opts.setFixedHeight(22)
         self.btn_toggle_more_opts.setCheckable(True)
         self.btn_toggle_more_opts.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -390,6 +474,8 @@ class SunoBrowserView(QWidget):
 
         self.combo_more_preset = QComboBox()
         self.combo_more_preset.addItems(list(SUNO_MORE_OPTION_PRESETS.keys()) + ["Custom"])
+        self.combo_more_preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_more_preset.setMinimumContentsLength(6)
         self.combo_more_preset.setFixedHeight(22)
         self.combo_more_preset.currentTextChanged.connect(self._on_more_preset_changed)
         mo_hdr.addWidget(self.combo_more_preset, stretch=1)
@@ -403,6 +489,7 @@ class SunoBrowserView(QWidget):
 
         self.chk_include_more_opts = QCheckBox("+Fill")
         self.chk_include_more_opts.setChecked(True)
+        self.chk_include_more_opts.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_include_more_opts.setToolTip("Automatically expand & inject Suno More Options during Auto-Fill All")
         self.chk_include_more_opts.toggled.connect(self._save_more_options_state)
         mo_hdr.addWidget(self.chk_include_more_opts)
@@ -440,7 +527,7 @@ class SunoBrowserView(QWidget):
         ]
         for lbl_txt, cb, r, c in more_pairs:
             lbl = QLabel(lbl_txt)
-            lbl.setStyleSheet("font-size: 9.5px; font-weight: 700;")
+            lbl.setStyleSheet("font-size: 11px; font-weight: 700;")
             cb.setFixedHeight(22)
             cb.currentTextChanged.connect(self._on_more_option_edited)
             mob_grid.addWidget(lbl, r, c)
@@ -457,72 +544,59 @@ class SunoBrowserView(QWidget):
         d_layout.addWidget(self.more_opts_frame)
         self._load_more_options_state()
 
-        # 2x2 Individual Field Fill & Copy Grid
-        grid = QGridLayout()
-        grid.setSpacing(4)
+        # Combined Single-Field Menu + Mark Created & Next Track on ONE clean row
+        field_done_row = QHBoxLayout()
+        field_done_row.setSpacing(4)
 
-        self.btn_fill_title = QPushButton("1. 📋 Title")
-        self.btn_fill_title.setFixedHeight(26)
-        self.btn_fill_title.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fill_title.setToolTip("Inject Title into Suno & copy to clipboard")
-        self.btn_fill_title.clicked.connect(lambda: self._inject_single_field("title"))
-        grid.addWidget(self.btn_fill_title, 0, 0)
+        self.btn_fill_single = QPushButton("🧩 Fill Field ▾")
+        self.btn_fill_single.setFixedHeight(26)
+        self.btn_fill_single.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fill_single.setToolTip("Inject or copy a single field (Title, Style, Lyrics, Exclude, Options, Lyricist ↑, or Clicked Box)")
+        fill_menu = QMenu(self)
+        act_t = QAction("1. 📋 Inject Title", self)
+        act_t.triggered.connect(lambda: self._inject_single_field("title"))
+        act_s = QAction("2. 🎨 Inject Style", self)
+        act_s.triggered.connect(lambda: self._inject_single_field("style"))
+        act_l = QAction("3. ✍️ Inject Lyrics", self)
+        act_l.triggered.connect(lambda: self._inject_single_field("lyrics"))
+        act_n = QAction("4. 🚫 Inject Exclude Tags", self)
+        act_n.triggered.connect(lambda: self._inject_single_field("negative"))
+        act_o = QAction("5. ⚙️ Inject More Options", self)
+        act_o.triggered.connect(lambda: self._inject_single_field("options"))
+        act_lyr = QAction("✨ Lyricist ↑ Generate", self)
+        act_lyr.triggered.connect(self.trigger_suno_lyricist_generate)
+        act_foc = QAction("🎯 Paste into Clicked Box", self)
+        act_foc.triggered.connect(lambda: self._inject_single_field("focused"))
+        for act in (act_t, act_s, act_l, act_n, act_o):
+            fill_menu.addAction(act)
+        fill_menu.addSeparator()
+        fill_menu.addAction(act_lyr)
+        fill_menu.addAction(act_foc)
+        self.btn_fill_single.setMenu(fill_menu)
+        field_done_row.addWidget(self.btn_fill_single, stretch=1)
 
-        self.btn_fill_style = QPushButton("2. 🎨 Style")
-        self.btn_fill_style.setFixedHeight(26)
-        self.btn_fill_style.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fill_style.setToolTip("Inject Style Prompt into Suno & copy to clipboard")
-        self.btn_fill_style.clicked.connect(lambda: self._inject_single_field("style"))
-        grid.addWidget(self.btn_fill_style, 0, 1)
+        # Compatibility aliases (hidden/optional) & Mark Created button
+        self.btn_fill_title = None
+        self.btn_fill_style = None
+        self.btn_fill_lyrics = None
+        self.btn_fill_neg = None
+        self.btn_lyricist_gen = None
+        self.btn_fill_focused = None
 
-        self.btn_fill_lyrics = QPushButton("3. ✍️ Lyrics")
-        self.btn_fill_lyrics.setFixedHeight(26)
-        self.btn_fill_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fill_lyrics.setToolTip("Inject Lyrics into Suno & copy to clipboard")
-        self.btn_fill_lyrics.clicked.connect(lambda: self._inject_single_field("lyrics"))
-        grid.addWidget(self.btn_fill_lyrics, 1, 0)
-
-        self.btn_fill_neg = QPushButton("4. 🚫 Exclude")
-        self.btn_fill_neg.setFixedHeight(26)
-        self.btn_fill_neg.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fill_neg.setToolTip("Inject Exclude/Negative tags into Suno & copy to clipboard")
-        self.btn_fill_neg.clicked.connect(lambda: self._inject_single_field("negative"))
-        grid.addWidget(self.btn_fill_neg, 1, 1)
-
-        d_layout.addLayout(grid)
-
-        # Suno Lyricist Generate (↑) Action
-        gen_row = QHBoxLayout()
-        gen_row.setSpacing(4)
-        self.btn_lyricist_gen = QPushButton("✨ Lyricist ↑ Generate")
-        self.btn_lyricist_gen.setFixedHeight(26)
-        self.btn_lyricist_gen.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_lyricist_gen.setToolTip("Send a clean song prompt to Suno's '+ Lyricist' box and click its orange ↑ Generate button")
-        self.btn_lyricist_gen.clicked.connect(self.trigger_suno_lyricist_generate)
-        gen_row.addWidget(self.btn_lyricist_gen)
-        d_layout.addLayout(gen_row)
-
-        # Universal Focused Field Fallback
-        self.btn_fill_focused = QPushButton("🎯 Paste Lyrics into Clicked Suno Box")
-        self.btn_fill_focused.setFixedHeight(26)
-        self.btn_fill_focused.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fill_focused.setToolTip("Future-proof fallback: click any box inside the Suno web page, then click here to fill it directly")
-        self.btn_fill_focused.clicked.connect(lambda: self._inject_single_field("focused"))
-        d_layout.addWidget(self.btn_fill_focused)
-
-        # Mark Created & Next Track
-        self.btn_mark_done = QPushButton("✅ Mark Created (-10 cr) ➔ Next Track")
-        self.btn_mark_done.setFixedHeight(30)
+        self.btn_mark_done = QPushButton("✅ Done ➔ Next")
+        self.btn_mark_done.setFixedHeight(26)
         self.btn_mark_done.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mark_done.setToolTip("Mark current song created in Studio and advance to the next track")
         self.btn_mark_done.clicked.connect(self._mark_created_and_next)
-        d_layout.addWidget(self.btn_mark_done)
+        field_done_row.addWidget(self.btn_mark_done, stretch=1)
+        d_layout.addLayout(field_done_row)
 
         # Smart Download Manager Bar
         self.download_frame = QFrame()
         self.download_frame.setObjectName("sunoDownloadFrame")
         dl_layout = QVBoxLayout(self.download_frame)
-        dl_layout.setContentsMargins(6, 6, 6, 6)
-        dl_layout.setSpacing(4)
+        dl_layout.setContentsMargins(6, 4, 6, 4)
+        dl_layout.setSpacing(3)
 
         # Quick Link Downloader Row
         quick_dl_row = QHBoxLayout()
@@ -558,21 +632,34 @@ class SunoBrowserView(QWidget):
 
         self.lbl_download_status = QLabel("📥 Suno Studio WAV downloads auto-save with song title")
         self.lbl_download_status.setWordWrap(True)
-        self.lbl_download_status.setStyleSheet("font-size: 9.5px; font-weight: 600;")
+        self.lbl_download_status.setStyleSheet("font-size: 11px; font-weight: 600;")
         dl_layout.addWidget(self.lbl_download_status)
 
+        self.chk_auto_queue_dl_to_master = QCheckBox("⚡ Auto-Queue Official Downloads → Mode 6 Mastering")
+        self.chk_auto_queue_dl_to_master.setChecked(bool(config_manager.get("suno_auto_queue_dl_master", True)))
+        self.chk_auto_queue_dl_to_master.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_auto_queue_dl_to_master.setToolTip(
+            "Automatically queue every official WAV/MP3 you download in Suno Browser straight into Mode 6 Mastering Queue"
+        )
+        self.chk_auto_queue_dl_to_master.setStyleSheet("font-size: 11px; font-weight: 700;")
+        self.chk_auto_queue_dl_to_master.toggled.connect(
+            lambda v: config_manager.set("suno_auto_queue_dl_master", bool(v))
+        )
+        dl_layout.addWidget(self.chk_auto_queue_dl_to_master)
+
         dl_btns = QHBoxLayout()
-        dl_btns.setSpacing(4)
-        self.btn_open_dl_folder = QPushButton("📂 Downloads")
+        dl_btns.setSpacing(3)
+        self.btn_open_dl_folder = QPushButton("📂 Files")
         self.btn_open_dl_folder.setFixedHeight(23)
         self.btn_open_dl_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_dl_folder.clicked.connect(self._open_downloads_folder)
         dl_btns.addWidget(self.btn_open_dl_folder)
 
-        self.btn_load_dl_to_editor = QPushButton("🎧 Audition in Editor")
+        self.btn_load_dl_to_editor = QPushButton("🎧 Editor")
         self.btn_load_dl_to_editor.setFixedHeight(23)
         self.btn_load_dl_to_editor.setEnabled(False)
         self.btn_load_dl_to_editor.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_load_dl_to_editor.setToolTip("Audition last downloaded song in Mode 3 Lyric Editor Stem Player")
         self.btn_load_dl_to_editor.clicked.connect(self._send_last_download_to_editor)
         dl_btns.addWidget(self.btn_load_dl_to_editor)
 
@@ -583,9 +670,20 @@ class SunoBrowserView(QWidget):
         self.btn_load_dl_to_master.setToolTip("Open audio in Mode 6 Pro Mastering Studio & Suno Audio Fixer")
         self.btn_load_dl_to_master.clicked.connect(self._send_last_download_to_master)
         dl_btns.addWidget(self.btn_load_dl_to_master)
+
+        self.btn_send_all_dl_to_master = QPushButton("🚀 All → M6")
+        self.btn_send_all_dl_to_master.setFixedHeight(23)
+        self.btn_send_all_dl_to_master.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_all_dl_to_master.setToolTip(
+            "Import all official audio files from ~/.lyric_ai_writer/suno_downloads into Mode 6 Mastering Queue and open Mode 6"
+        )
+        self.btn_send_all_dl_to_master.clicked.connect(self.import_all_suno_downloads_requested.emit)
+        dl_btns.addWidget(self.btn_send_all_dl_to_master)
         dl_layout.addLayout(dl_btns)
 
         d_layout.addWidget(self.download_frame)
+        self.dock_scroll.setWidget(dock_scroll_content)
+        dock_outer.addWidget(self.dock_scroll, stretch=1)
 
         # Right Pane: Embedded Suno WebEngine Container
         self.browser_container = QFrame()
@@ -640,13 +738,131 @@ class SunoBrowserView(QWidget):
         self.splitter.setCollapsible(1, False)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([315, 960])
+        self.splitter.setSizes([350, 950])
 
         root.addWidget(self.splitter, stretch=1)
 
     # ── Browser Lifecycle & Persistent Multi-Account Profile Management ──
+    def _rebuild_account_combo(self):
+        self.account_slots = self.account_store.account_names
+        self.current_account_id = self.account_store.active_id
+        self.current_account_slot = self.account_store.active_name
+        if not hasattr(self, "combo_account"):
+            return
+        self.combo_account.blockSignals(True)
+        self.combo_account.clear()
+        sel_idx = 0
+        for idx, acct in enumerate(self.account_store.accounts):
+            self.combo_account.addItem(acct["name"], acct["id"])
+            if acct["id"] == self.current_account_id:
+                sel_idx = idx
+        if self.combo_account.count() > 0:
+            self.combo_account.setCurrentIndex(sel_idx)
+        self.combo_account.blockSignals(False)
+        if getattr(self, "btn_account_delete", None) is not None:
+            self.btn_account_delete.setEnabled(len(self.account_store.accounts) > 1)
+        if getattr(self, "act_account_delete", None) is not None:
+            self.act_account_delete.setEnabled(len(self.account_store.accounts) > 1)
+
+    def add_account_profile(self, name: str) -> Dict[str, str]:
+        entry = self.account_store.add_account(name)
+        self._rebuild_account_combo()
+        self._activate_account_id(entry["id"], is_new_session=True)
+        return entry
+
+    def rename_account_profile(self, new_name: str, acct_id: Optional[str] = None) -> Optional[Dict[str, str]]:
+        target_id = acct_id or self.current_account_id
+        updated = self.account_store.rename_account(target_id, new_name)
+        if updated is None:
+            return None
+        self._rebuild_account_combo()
+        if hasattr(self, "lbl_download_status"):
+            self.lbl_download_status.setText(f"✏️ Renamed Suno account to: {updated['name']} (cookies preserved)")
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" and self._browser_initialized:
+            self.lbl_browser_placeholder.setText(
+                f"🌐 Embedded Suno Browser Ready ({self.current_account_slot})\n"
+                f"URL: {self.txt_url.text()}"
+            )
+        return updated
+
+    def delete_account_profile(self, acct_id: Optional[str] = None) -> bool:
+        target_id = acct_id or self.current_account_id
+        ok, removed = self.account_store.delete_account(target_id)
+        if not ok or removed is None:
+            return False
+        sess = self._account_sessions.pop(target_id, None)
+        if sess is not None:
+            view = sess.get("view")
+            page = sess.get("page")
+            if self.browser_stack is not None and view is not None:
+                try:
+                    self.browser_stack.removeWidget(view)
+                except Exception:
+                    pass
+            try:
+                if view is not None:
+                    view.setPage(None)
+                    view.deleteLater()
+            except Exception:
+                pass
+            try:
+                if page is not None:
+                    page.deleteLater()
+            except Exception:
+                pass
+            prof = sess.get("profile")
+            try:
+                if prof is not None:
+                    prof.deleteLater()
+            except Exception:
+                pass
+        self._rebuild_account_combo()
+        self._activate_account_id(self.current_account_id)
+        if hasattr(self, "lbl_download_status"):
+            self.lbl_download_status.setText(f"🗑️ Removed Suno account '{removed['name']}' • Active: {self.current_account_slot}")
+        return True
+
+    def _prompt_add_account(self):
+        default_name = f"Account {len(self.account_store.accounts) + 1}"
+        name, ok = QInputDialog.getText(
+            self,
+            "Add Suno Account",
+            "Enter a name for the new isolated Suno account profile:",
+            text=default_name,
+        )
+        if ok and name.strip():
+            entry = self.add_account_profile(name.strip())
+            self.lbl_download_status.setText(f"➕ Created & switched to new Suno account: {entry['name']}")
+
+    def _prompt_rename_account(self):
+        cur = self.account_store.active_account
+        new_name, ok = QInputDialog.getText(
+            self,
+            "Rename Suno Account",
+            "Edit display name (saved login & cookies stay 100% intact):",
+            text=cur["name"],
+        )
+        if ok and new_name.strip() and new_name.strip() != cur["name"]:
+            self.rename_account_profile(new_name.strip(), cur["id"])
+
+    def _prompt_delete_account(self):
+        if len(self.account_store.accounts) <= 1:
+            self.lbl_download_status.setText("ℹ️ At least one Suno account profile must remain.")
+            return
+        cur = self.account_store.active_account
+        ans = QMessageBox.question(
+            self,
+            "Delete Suno Account",
+            f"Remove '{cur['name']}' from the Suno account switcher?\n"
+            "(You can always add another account later.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self.delete_account_profile(cur["id"])
+
     def ensure_browser_initialized(self):
-        """Lazily initialize QWebEngineView on first visit to keep application startup instantaneous."""
+        """Lazily initialize per-account stacked QWebEngineViews on first visit."""
         if self._browser_initialized:
             return
         self._browser_initialized = True
@@ -660,13 +876,15 @@ class SunoBrowserView(QWidget):
             return
 
         try:
-            from PyQt6.QtWebEngineWidgets import QWebEngineView
-            from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+            from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
 
             self.lbl_browser_placeholder.hide()
-            self.web_view = QWebEngineView(self.browser_container)
-            self.browser_layout.addWidget(self.web_view, stretch=1)
-            self._mount_account_profile(self.current_account_slot)
+            if self.browser_stack is None:
+                self.browser_stack = QStackedWidget(self.browser_container)
+                self.browser_layout.addWidget(self.browser_stack, stretch=1)
+            self._mount_account_profile(self.current_account_id)
+            if hasattr(self, "floating_fs_bar"):
+                self.floating_fs_bar.raise_()
         except Exception as e:
             self._browser_initialized = False
             self.lbl_browser_placeholder.show()
@@ -675,52 +893,116 @@ class SunoBrowserView(QWidget):
                 "Click '↗ Browser' or '📌 Float HUD' above to use your system browser."
             )
 
-    def _mount_account_profile(self, slot_name: str):
-        """Attach a dedicated persistent QWebEngineProfile for the selected Suno account slot."""
-        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" or self.web_view is None:
+    def _mount_account_profile(self, slot_name_or_id: str, initial_url: Optional[str] = None):
+        """
+        Switch to (or lazily create) a dedicated isolated QWebEngineProfile + QWebEngineView
+        for the selected Suno account inside `self.browser_stack`.
+        Reusing one profile/view per account ID guarantees 0ms instant switching, 100% cookie
+        isolation, and zero Qt6 Chromium storage-lock conflicts.
+        """
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" or self.browser_stack is None:
             return
         try:
-            from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+            from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 
-            p_dir = self._profile_dir(slot_name)
-            storage_name = f"SMGSuno_{re.sub(r'[^a-zA-Z0-9]', '', slot_name)}"
-            profile = QWebEngineProfile(storage_name, self)
-            profile.setPersistentStoragePath(str(p_dir / "storage"))
-            profile.setCachePath(str(p_dir / "cache"))
-            profile.setPersistentCookiesPolicy(
-                QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+            acct = (
+                self.account_store.get_by_id(slot_name_or_id)
+                or self.account_store.get_by_name(slot_name_or_id)
+                or self.account_store.active_account
             )
+            aid = acct["id"]
+
+            if aid in self._account_sessions:
+                sess = self._account_sessions[aid]
+                view = sess["view"]
+                self.browser_stack.setCurrentWidget(view)
+                self.web_view = view
+                self.web_profile = sess["profile"]
+                self.web_page = sess["page"]
+                cur_u = view.url().toString()
+                if cur_u and cur_u != "about:blank":
+                    self.txt_url.setText(cur_u)
+                view.setZoomFactor(self._zoom_factor)
+                self.lbl_account_credits.setText("")
+                self.lbl_download_status.setText(f"✅ Suno Active • {acct['name']} (Isolated Cookies)")
+                QTimer.singleShot(400, self.detect_account_credits_from_page)
+                return
+
+            p_dir = self.account_store.profile_dir(aid)
+            storage_name = self.account_store.storage_name(aid)
+            profile = build_isolated_web_profile(storage_name, p_dir, self)
             profile.downloadRequested.connect(self._on_download_requested)
 
-            page = QWebEnginePage(profile, self.web_view)
+            view_owner = self
+
+            class SunoAccountWebPage(QWebEnginePage):
+                def createWindow(self, _win_type):
+                    return create_isolated_popup_page(self, owner_widget=view_owner)
+
+            view = QWebEngineView(self.browser_stack)
+            page = SunoAccountWebPage(profile, view)
             settings = page.settings()
             settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.AllowWindowActivationFromJavaScript, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
             settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
             page.fullScreenRequested.connect(self._on_web_fullscreen_requested)
 
-            self.web_view.setPage(page)
+            view.setPage(page)
+
+            def _on_url_changed(u, _aid=aid):
+                if self.current_account_id == _aid:
+                    self.txt_url.setText(u.toString())
+
+            def _on_load_progress(p, _aid=aid):
+                if self.current_account_id != _aid:
+                    return
+                cur_acct = self.account_store.get_by_id(_aid)
+                disp = cur_acct["name"] if cur_acct else _aid
+                if p < 100:
+                    self.lbl_download_status.setText(f"🌐 Loading Suno ({disp}): {p}%")
+                else:
+                    self.lbl_download_status.setText(f"✅ Suno Ready • {disp} • 1-Click Auto-Fill Armed")
+
+            def _on_load_done(ok, _aid=aid):
+                if self.current_account_id == _aid:
+                    self._on_web_load_finished(ok)
+
+            view.urlChanged.connect(_on_url_changed)
+            view.loadProgress.connect(_on_load_progress)
+            view.loadFinished.connect(_on_load_done)
+
+            self.browser_stack.addWidget(view)
+            self._account_sessions[aid] = {"profile": profile, "page": page, "view": view}
+            self.browser_stack.setCurrentWidget(view)
+            self.web_view = view
             self.web_profile = profile
             self.web_page = page
-            self.web_view.urlChanged.connect(lambda u: self.txt_url.setText(u.toString()))
-            self.web_view.loadFinished.connect(self._on_web_load_finished)
-            self.web_view.loadProgress.connect(
-                lambda p: self.lbl_download_status.setText(f"🌐 Loading Suno website: {p}%")
-                if p < 100 else self.lbl_download_status.setText(f"✅ Suno Ready • {slot_name} • 1-Click Auto-Fill Armed")
+
+            is_first_mount = len(self._account_sessions) == 1
+            target_url = initial_url or (
+                (self.txt_url.text().strip() or "https://suno.com/create") if is_first_mount else "https://suno.com/create"
             )
-            target_url = self.txt_url.text().strip() or "https://suno.com/create"
-            self.web_view.setUrl(QUrl(target_url))
-            self.web_view.setZoomFactor(self._zoom_factor)
+            self.txt_url.setText(target_url)
+            self.lbl_account_credits.setText("")
+            view.setZoomFactor(self._zoom_factor)
+            view.setUrl(QUrl(target_url))
+            if hasattr(self, "floating_fs_bar"):
+                self.floating_fs_bar.raise_()
         except Exception as e:
             self.lbl_download_status.setText(f"⚠️ Profile switch error: {e}")
 
-    def _on_account_slot_changed(self, slot_name: str):
-        if not slot_name:
+    def _activate_account_id(self, acct_id: str, is_new_session: bool = False):
+        acct = self.account_store.set_active_by_id(acct_id)
+        if acct is None:
             return
-        self.current_account_slot = slot_name
-        config_manager.set("suno_active_account_slot", slot_name)
+        self.current_account_id = acct["id"]
+        self.current_account_slot = acct["name"]
         if self._browser_initialized:
             if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
                 self.lbl_browser_placeholder.setText(
@@ -728,8 +1010,35 @@ class SunoBrowserView(QWidget):
                     f"URL: {self.txt_url.text()}"
                 )
             else:
-                self._mount_account_profile(slot_name)
-        self.lbl_download_status.setText(f"👤 Switched to persistent profile: {slot_name}")
+                self._mount_account_profile(
+                    acct["id"],
+                    initial_url="https://suno.com/create" if is_new_session else None,
+                )
+        self.lbl_download_status.setText(f"👤 Switched Suno profile to: {acct['name']}")
+
+    def _on_account_combo_changed(self, index: int):
+        if index < 0:
+            return
+        acct_id = str(self.combo_account.itemData(index) or "").strip()
+        if not acct_id:
+            self._on_account_slot_changed(self.combo_account.itemText(index))
+            return
+        self._activate_account_id(acct_id)
+
+    def _on_account_slot_changed(self, slot_name: str):
+        if not slot_name:
+            return
+        acct = self.account_store.get_by_name(slot_name) or self.account_store.get_by_id(slot_name)
+        if acct is None:
+            return
+        self._activate_account_id(acct["id"])
+
+    def shutdown_browser_sessions(self):
+        """Cleanly detach pages & flush profiles on exit so all account cookies persist across restarts."""
+        flush_and_shutdown_sessions(self._account_sessions)
+        self.web_view = None
+        self.web_page = None
+        self.web_profile = None
 
     def navigate_to(self, url_str: str):
         if not url_str:
@@ -897,6 +1206,13 @@ class SunoBrowserView(QWidget):
                     extras.append("Lyrics")
                 extra_txt = f" (+ {' + '.join(extras)})" if extras else ""
                 self.lbl_download_status.setText(f"✅ Saved Studio WAV{extra_txt}: {Path(out_path).name}")
+                if (
+                    out_path
+                    and Path(out_path).exists()
+                    and hasattr(self, "chk_auto_queue_dl_to_master")
+                    and self.chk_auto_queue_dl_to_master.isChecked()
+                ):
+                    self.auto_queue_master_requested.emit(str(out_path))
 
             conv.assets_ready.connect(_on_assets_ready)
             conv.finished.connect(_on_conv_done)
@@ -906,6 +1222,12 @@ class SunoBrowserView(QWidget):
             self.btn_load_dl_to_editor.setEnabled(True)
             self.btn_load_dl_to_master.setEnabled(True)
             self.lbl_download_status.setText(f"✅ Saved: {dest_path.name}")
+            if (
+                dest_path.suffix.lower() in (".mp3", ".wav", ".flac", ".m4a", ".ogg")
+                and hasattr(self, "chk_auto_queue_dl_to_master")
+                and self.chk_auto_queue_dl_to_master.isChecked()
+            ):
+                self.auto_queue_master_requested.emit(str(dest_path))
 
     def _open_downloads_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._downloads_dir())))
@@ -1061,6 +1383,48 @@ class SunoBrowserView(QWidget):
             "personalize": self.combo_personalize.currentText(),
         }
 
+    @staticmethod
+    def _detect_vocal_gender_from_song(style_txt: str, lyrics_txt: str = "") -> str:
+        """
+        Auto-detects 'Female', 'Male', or 'Auto' (duet / neutral) from the song's Style prompt
+        and Lyrics cues (supports English + Khmer vocal tags).
+        """
+        st = (style_txt or "").lower()
+        ly = (lyrics_txt or "").lower()
+        both = f"{st}\n{ly}"
+
+        fem_pat = (
+            r"\bfemale(?:\s+vocal|\s+singer|\s+voice|\s+lead)?\b|\bwoman\b|\bsoprano\b|"
+            r"\balto(?:\s+vocal)?\b|\bmezzo\b|\bgirl(?:\s+vocal)?\b|\blady\b|\bdiva\b|"
+            r"\[(?:female|woman|girl)[^\]]*\]|ស្រី|សំឡេងស្រី|នារី"
+        )
+        male_pat = (
+            r"\bmale(?:\s+vocal|\s+singer|\s+voice|\s+lead)?\b|\bbaritone\b|\btenor\b|"
+            r"\bcrooner\b|\bman(?:\s+vocal)?\b|\bguy(?:\s+vocal)?\b|\bboy(?:\s+vocal)?\b|"
+            r"\[(?:male|man|boy)[^\]]*\]|ប្រុស|សំឡេងប្រុស|បុរស"
+        )
+
+        # Priority 1: Explicit Style prompt cues
+        st_f = bool(re.search(fem_pat, st))
+        st_m = bool(re.search(male_pat, st))
+        if "duet" in st or (st_f and st_m):
+            return "Auto"
+        if st_f:
+            return "Female"
+        if st_m:
+            return "Male"
+
+        # Priority 2: Explicit Lyrics cues (e.g. [Female Vocal], [Male Verse], Khmer vocal hints)
+        ly_f = bool(re.search(fem_pat, ly))
+        ly_m = bool(re.search(male_pat, ly))
+        if "duet" in both or (ly_f and ly_m):
+            return "Auto"
+        if ly_f:
+            return "Female"
+        if ly_m:
+            return "Male"
+        return "Auto"
+
     def recommend_more_options_for_song(self):
         """Smart-recommend Suno More Options (Preset, Vocal Gender, Sliders & Exclude) from current song."""
         style_txt = (self.txt_style.toPlainText() or "").lower()
@@ -1076,10 +1440,7 @@ class SunoBrowserView(QWidget):
         else:
             preset_name = "Human Hit Radio (Recommended)"
 
-        has_female = bool(re.search(r"\bfemale(?:\s+vocal)?\b|\bwoman\b|\bsoprano\b|\balto vocal\b|\bgirl vocal\b", style_txt))
-        has_male = bool(re.search(r"\bmale(?:\s+vocal|\s+singer)?\b|\bbaritone\b|\btenor\b|\bman vocal\b", style_txt))
-        is_duet = "duet" in style_txt or (has_female and has_male)
-        gender = "Auto" if is_duet else ("Female" if has_female else ("Male" if has_male else "Auto"))
+        gender = self._detect_vocal_gender_from_song(style_txt, lyrics_txt)
 
         p = SUNO_MORE_OPTION_PRESETS[preset_name]
         self._suppress_more_opts_save = True
@@ -1142,60 +1503,197 @@ class SunoBrowserView(QWidget):
         if hasattr(self, "lbl_download_status"):
             self.lbl_download_status.setText(f"🎛️ Applied Suno Preset: {preset_name}")
 
+    @staticmethod
+    def _sanitize_track_dict(tr: dict) -> dict:
+        out = {}
+        for k, v in (tr or {}).items():
+            if isinstance(v, (str, int, float, bool)) or v is None:
+                out[k] = v
+            elif isinstance(v, (list, dict)):
+                out[k] = v
+        out.setdefault("title", "Untitled Song")
+        out.setdefault("style_prompt", "")
+        out.setdefault("lyrics", "")
+        out.setdefault("negative_prompt", "")
+        return out
+
+    def _restore_tracks_state(self):
+        """Restore persisted Suno queue and selected track index from config_manager."""
+        saved_tracks = config_manager.get("suno_browser_tracks", [])
+        if isinstance(saved_tracks, list):
+            valid = [self._sanitize_track_dict(t) for t in saved_tracks if isinstance(t, dict)]
+            if valid:
+                self.tracks = valid[:100]
+        try:
+            saved_idx = int(config_manager.get("suno_browser_active_index", 0) or 0)
+        except Exception:
+            saved_idx = 0
+        self.current_index = max(0, min(saved_idx, len(self.tracks) - 1))
+
+    def _persist_tracks_state(self):
+        """Persist current Suno track queue edits and selected index to disk."""
+        if not self.tracks:
+            return
+        sanitized = [self._sanitize_track_dict(t) for t in self.tracks[:100]]
+        config_manager.config["suno_browser_tracks"] = sanitized
+        config_manager.config["suno_browser_active_index"] = int(max(0, min(self.current_index, len(sanitized) - 1)))
+        config_manager.save()
+        if callable(self.on_tracks_saved):
+            try:
+                self.on_tracks_saved()
+            except Exception:
+                pass
+
+    def _on_track_field_edited(self, *_args):
+        """Update in-memory track dict immediately on edit and debounce disk persistence."""
+        if getattr(self, "_loading_track", False):
+            return
+        self._save_current_track_edits(persist=False)
+        if hasattr(self, "_track_autosave_timer"):
+            self._track_autosave_timer.start()
+
+    def _save_current_track_edits(self, persist: bool = True) -> bool:
+        """Save edited dock inputs back into self.tracks[self.current_index] (in-place)."""
+        if getattr(self, "_loading_track", False) or not self.tracks:
+            return False
+        if hasattr(self, "_track_autosave_timer") and persist and self._track_autosave_timer.isActive():
+            self._track_autosave_timer.stop()
+
+        idx = max(0, min(self.current_index, len(self.tracks) - 1))
+        track = self.tracks[idx]
+        new_title = self.txt_title.text().strip() or "Untitled Song"
+        new_style = self.txt_style.toPlainText().strip()
+        new_lyrics = self.txt_lyrics.toPlainText().strip()
+        new_neg = self.txt_negative.text().strip()
+
+        changed = (
+            str(track.get("title") or "Untitled Song").strip() != new_title
+            or str(track.get("style_prompt") or "").strip() != new_style
+            or str(track.get("lyrics") or "").strip() != new_lyrics
+            or str(track.get("negative_prompt") or "").strip() != new_neg
+        )
+
+        track["title"] = new_title
+        track["style_prompt"] = new_style
+        track["lyrics"] = new_lyrics
+        track["negative_prompt"] = new_neg
+
+        if hasattr(self, "combo_track_select") and idx < self.combo_track_select.count():
+            done_mark = " ✓" if (track.get("suno_done") or str(track.get("status", "")).lower() == "done") else ""
+            label = f"{idx + 1}. {new_title}{done_mark}"
+            if self.combo_track_select.itemText(idx) != label:
+                self.combo_track_select.blockSignals(True)
+                self.combo_track_select.setItemText(idx, label)
+                self.combo_track_select.blockSignals(False)
+
+        if persist:
+            self._persist_tracks_state()
+        return changed
+
+    def hideEvent(self, event):
+        self._save_current_track_edits(persist=True)
+        super().hideEvent(event)
+
     def _load_current_track(self):
-        self.refresh_account_badge()
-        track = self.tracks[self.current_index]
-        title = str(track.get("title") or "Untitled Song").strip()
-        style = str(track.get("style_prompt") or "").strip()
-        lyrics = str(track.get("lyrics") or "").strip()
-        default_neg = str((config_manager.get("suno_more_options", {}) or {}).get("exclude") or SUNO_MORE_OPTION_PRESETS["Human Hit Radio (Recommended)"]["exclude"])
-        neg = str(track.get("negative_prompt") or default_neg).strip()
+        self._loading_track = True
+        try:
+            self.refresh_account_badge()
+            track = self.tracks[self.current_index]
+            title = str(track.get("title") or "Untitled Song").strip()
+            style = str(track.get("style_prompt") or "").strip()
+            lyrics = str(track.get("lyrics") or "").strip()
+            if not style and lyrics:
+                _, extracted_s = self._clean_lyrics_for_suno(lyrics)
+                if extracted_s:
+                    style = extracted_s
+                    track["style_prompt"] = style
+            default_neg = str((config_manager.get("suno_more_options", {}) or {}).get("exclude") or SUNO_MORE_OPTION_PRESETS["Human Hit Radio (Recommended)"]["exclude"])
+            neg = str(track.get("negative_prompt") or default_neg).strip()
 
-        self.txt_title.setText(title)
-        self.txt_style.setPlainText(style)
-        self.txt_lyrics.setPlainText(lyrics)
-        self.txt_negative.setText(neg)
-        self._update_char_counts()
+            self.txt_title.setText(title)
+            self.txt_style.setPlainText(style)
+            self.txt_lyrics.setPlainText(lyrics)
+            self.txt_negative.setText(neg)
+            self._update_char_counts()
 
-        total = len(self.tracks)
-        if total > 1:
-            done_cnt = sum(1 for tr in self.tracks if tr.get("suno_done") or str(tr.get("status", "")).lower() == "done")
-            self.lbl_source_mode.setText(f"⚡ Batch Queue ({total} Tracks)")
-            self.lbl_queue_pos.setText(f"Track {self.current_index + 1} / {total} • {done_cnt} Done")
-            self.queue_nav_frame.setVisible(True)
-            self.btn_prev.setEnabled(self.current_index > 0)
-            self.btn_next.setEnabled(self.current_index < total - 1)
-        else:
-            self.lbl_source_mode.setText("🎵 Active Studio Song")
-            self.lbl_queue_pos.setText("Track 1 / 1")
-            self.queue_nav_frame.setVisible(False)
+            total = len(self.tracks)
+            if hasattr(self, "combo_track_select"):
+                self.combo_track_select.blockSignals(True)
+                self.combo_track_select.clear()
+                for idx, tr in enumerate(self.tracks):
+                    t_title = str(tr.get("title") or f"Track {idx + 1}").strip()
+                    done_mark = " ✓" if (tr.get("suno_done") or str(tr.get("status", "")).lower() == "done") else ""
+                    self.combo_track_select.addItem(f"{idx + 1}. {t_title}{done_mark}")
+                self.combo_track_select.setCurrentIndex(self.current_index)
+                self.combo_track_select.setVisible(total > 1)
+                self.combo_track_select.blockSignals(False)
+
+            if total > 1:
+                done_cnt = sum(1 for tr in self.tracks if tr.get("suno_done") or str(tr.get("status", "")).lower() == "done")
+                self.lbl_source_mode.setText(f"⚡ Batch Queue ({total} Tracks)")
+                self.lbl_queue_pos.setText(f"Track {self.current_index + 1} / {total} • {done_cnt} Done")
+                self.queue_nav_frame.setVisible(True)
+                self.btn_prev.setEnabled(self.current_index > 0)
+                self.btn_next.setEnabled(self.current_index < total - 1)
+            else:
+                self.lbl_source_mode.setText("🎵 Active Studio Song")
+                self.lbl_queue_pos.setText("Track 1 / 1")
+                self.queue_nav_frame.setVisible(False)
+        finally:
+            self._loading_track = False
 
     def update_tracks(
         self,
         tracks: List[Dict],
         start_index: int = 0,
         on_track_done: Optional[Callable[[Dict], None]] = None,
+        on_tracks_saved: Optional[Callable[[], None]] = None,
     ):
+        self._save_current_track_edits(persist=False)
         if tracks:
             self.tracks = tracks
         self.current_index = max(0, min(start_index, len(self.tracks) - 1))
         if on_track_done is not None:
             self.on_track_done = on_track_done
+        if on_tracks_saved is not None:
+            self.on_tracks_saved = on_tracks_saved
         self._load_current_track()
+        self._persist_tracks_state()
 
     set_tracks = update_tracks
 
+    def select_track(self, index: int, announce: bool = True):
+        """Auto-save current track edits and switch to the requested track index."""
+        if not self.tracks:
+            return
+        target = max(0, min(int(index), len(self.tracks) - 1))
+        saved_changed = self._save_current_track_edits(persist=True)
+        if target != self.current_index:
+            self.current_index = target
+            self._load_current_track()
+            self._persist_tracks_state()
+            if announce:
+                cur_title = str(self.tracks[self.current_index].get("title") or "Untitled Song").strip()
+                prefix = "💾 Auto-saved edits & selected" if saved_changed else "💾 Selected"
+                self.lbl_download_status.setText(
+                    f"{prefix} Track {self.current_index + 1}/{len(self.tracks)}: {cur_title}"
+                )
+
+    def _on_track_selector_changed(self, index: int):
+        if getattr(self, "_loading_track", False) or index < 0:
+            return
+        self.select_track(index, announce=True)
+
     def _prev_track(self):
         if self.current_index > 0:
-            self.current_index -= 1
-            self._load_current_track()
+            self.select_track(self.current_index - 1, announce=True)
 
     def _next_track(self):
         if self.current_index < len(self.tracks) - 1:
-            self.current_index += 1
-            self._load_current_track()
+            self.select_track(self.current_index + 1, announce=True)
 
     def _mark_created_and_next(self):
+        self._save_current_track_edits(persist=False)
         track = self.tracks[self.current_index]
         track["suno_done"] = True
         track["status"] = "Done"
@@ -1208,7 +1706,8 @@ class SunoBrowserView(QWidget):
         if self.current_index < len(self.tracks) - 1:
             self.current_index += 1
         self._load_current_track()
-        self.lbl_download_status.setText(f"✅ Marked Created! Est. Suno credits left: ~{rem:,}")
+        self._persist_tracks_state()
+        self.lbl_download_status.setText(f"✅ Auto-saved & Marked Created! Est. Suno credits left: ~{rem:,}")
 
     def _clean_lyrics_for_suno(self, raw_lyrics: str) -> tuple[str, str]:
         """
@@ -1222,14 +1721,18 @@ class SunoBrowserView(QWidget):
             return "", extracted_style
 
         strip_chords = hasattr(self, "chk_clean_suno_lyrics") and self.chk_clean_suno_lyrics.isChecked()
+        intro_cue = ""
         out_lines: List[str] = []
         for raw_line in raw_lyrics.splitlines():
             line = raw_line.rstrip()
-            st_match = re.match(r"^\s*\[Style:\s*(.*?)\]\s*$", line, re.IGNORECASE)
+            st_match = re.match(r"^\s*\[(?:Style|Style\s*Prompt|Genre|Tags):\s*(.*?)\]\s*$", line, re.IGNORECASE)
             if st_match:
                 if not extracted_style:
                     extracted_style = st_match.group(1).strip()
                 continue
+            intro_match = re.match(r"^\s*\[Intro:\s*(.*?)\]\s*$", line, re.IGNORECASE)
+            if intro_match and not intro_cue:
+                intro_cue = intro_match.group(1).strip()
             if re.match(r"^\s*\[(?:Title|End)\b[^\]]*\]\s*$", line, re.IGNORECASE):
                 continue
 
@@ -1244,6 +1747,8 @@ class SunoBrowserView(QWidget):
 
         cleaned = "\n".join(out_lines).strip()
         cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+        if not extracted_style and intro_cue:
+            extracted_style = intro_cue
         return cleaned, extracted_style
 
     def _build_lyricist_prompt(
@@ -1297,6 +1802,18 @@ class SunoBrowserView(QWidget):
             lyricist_prompt = self._build_lyricist_prompt(title=title, style=style, raw_lyrics=lyrics)
 
         more_opts = self._get_more_options_payload() if hasattr(self, "combo_weirdness") else {}
+        # When Vocal Gender is on 'Auto', auto-detect Male / Female from the song's Style prompt & Lyrics!
+        if isinstance(more_opts, dict) and str(more_opts.get("vocal_gender", "Auto")) == "Auto":
+            detected_gender = self._detect_vocal_gender_from_song(style, lyrics_to_inject)
+            if detected_gender in ("Male", "Female"):
+                more_opts = dict(more_opts)
+                more_opts["vocal_gender"] = detected_gender
+                if hasattr(self, "combo_vocal_gender"):
+                    self._suppress_more_opts_save = True
+                    try:
+                        self.combo_vocal_gender.setCurrentText(detected_gender)
+                    finally:
+                        self._suppress_more_opts_save = False
         include_more_opts = (
             True
             if mode == "options"
@@ -1319,8 +1836,26 @@ class SunoBrowserView(QWidget):
         (function() {{
             const data = {payload};
 
+            function queryAllDeep(selector, root) {{
+                const start = root || document;
+                const results = [];
+                try {{
+                    results.push(...Array.from(start.querySelectorAll(selector)));
+                }} catch (_e) {{}}
+                try {{
+                    const all = start.querySelectorAll('*');
+                    for (const node of all) {{
+                        if (node && node.shadowRoot) {{
+                            results.push(...queryAllDeep(selector, node.shadowRoot));
+                        }}
+                    }}
+                }} catch (_e) {{}}
+                return results;
+            }}
+
             function isVisible(el) {{
                 if (!el) return false;
+                if (el.disabled || el.readOnly) return false;
                 const cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
                 if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
                 if (el.offsetParent !== null) return true;
@@ -1329,11 +1864,52 @@ class SunoBrowserView(QWidget):
                 return Boolean(cs && cs.position === 'fixed');
             }}
 
+            function hasRetainedValue(el, expected) {{
+                if (!el) return false;
+                const exp = String(expected == null ? '' : expected).replace(/\\s+/g, ' ').trim();
+                if (!exp) return true;
+                const raw = (el.isContentEditable || el.getAttribute('contenteditable') === 'true')
+                    ? (el.innerText || el.textContent || '')
+                    : (el.value || '');
+                const act = String(raw || '').replace(/\\s+/g, ' ').trim();
+                if (!act) return false;
+                const probe = exp.slice(0, Math.min(24, exp.length));
+                return act.includes(probe) || act.length >= Math.min(8, exp.length);
+            }}
+
+            function setContentEditableLines(el, strVal) {{
+                try {{
+                    const lines = strVal.split(/\\r?\\n/);
+                    const frag = document.createDocumentFragment();
+                    for (const line of lines) {{
+                        const p = document.createElement('p');
+                        if (line.length === 0) {{
+                            p.appendChild(document.createElement('br'));
+                        }} else {{
+                            p.appendChild(document.createTextNode(line));
+                        }}
+                        frag.appendChild(p);
+                    }}
+                    el.replaceChildren(frag);
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }} catch (_e) {{
+                    el.textContent = strVal;
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }}
+            }}
+
             function setReactValue(el, val) {{
                 if (!el) return false;
+                const strVal = String(val == null ? '' : val);
+                if (typeof el.scrollIntoView === 'function') {{
+                    try {{ el.scrollIntoView({{ block: 'nearest' }}); }} catch (_e) {{}}
+                }}
                 if (typeof el.focus === 'function') el.focus();
-                if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {{
-                    let inserted = false;
+                if (el.isContentEditable || (el.hasAttribute && el.hasAttribute('contenteditable') && String(el.getAttribute('contenteditable')).toLowerCase() !== 'false')) {{
+                    let applied = false;
+                    // 1) Try synthetic paste first so ProseMirror/TipTap/Lexical convert newlines cleanly into paragraphs
                     try {{
                         if (window.getSelection && document.createRange) {{
                             const range = document.createRange();
@@ -1342,61 +1918,91 @@ class SunoBrowserView(QWidget):
                             sel.removeAllRanges();
                             sel.addRange(range);
                         }}
-                        if (typeof document.execCommand === 'function') {{
-                            inserted = document.execCommand('insertText', false, val);
+                        if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {{
+                            const dt = new DataTransfer();
+                            dt.setData('text/plain', strVal);
+                            const pasteEvt = new ClipboardEvent('paste', {{ bubbles: true, cancelable: true, clipboardData: dt }});
+                            el.dispatchEvent(pasteEvt);
+                            if (hasRetainedValue(el, strVal)) applied = true;
                         }}
                     }} catch (_e) {{}}
-                    if (!inserted) {{
-                        el.textContent = val;
+                    // 2) Fallback to execCommand insertText (select-all + replace)
+                    if (!applied) {{
+                        try {{
+                            if (window.getSelection && document.createRange) {{
+                                const range = document.createRange();
+                                range.selectNodeContents(el);
+                                const sel = window.getSelection();
+                                sel.removeAllRanges();
+                                sel.addRange(range);
+                            }}
+                            if (typeof document.execCommand === 'function') {{
+                                document.execCommand('insertText', false, strVal);
+                                if (hasRetainedValue(el, strVal)) applied = true;
+                            }}
+                        }} catch (_e) {{}}
                     }}
-                    try {{
-                        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: val }}));
-                    }} catch (_e) {{
-                        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    // 3) Fallback to structured paragraph nodes so multiline lyrics never collapse onto 1 line
+                    const curTxt = String(el.innerText || el.textContent || '');
+                    const needsMultiline = strVal.includes('\\n') && !curTxt.includes('\\n');
+                    if (!applied || !hasRetainedValue(el, strVal) || needsMultiline) {{
+                        setContentEditableLines(el, strVal);
                     }}
                     el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                    return true;
+                    return hasRetainedValue(el, strVal);
                 }}
+                let targetVal = strVal;
+                if (el.maxLength && el.maxLength > 0 && targetVal.length > el.maxLength) {{
+                    targetVal = targetVal.slice(0, el.maxLength);
+                }}
+                const prevVal = String(el.value || '');
                 const proto = el.tagName === 'TEXTAREA'
                     ? window.HTMLTextAreaElement.prototype
                     : window.HTMLInputElement.prototype;
                 const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-                if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {{
-                    el._valueTracker.setValue('');
-                }}
                 if (desc && desc.set) {{
-                    desc.set.call(el, val);
+                    desc.set.call(el, targetVal);
                 }} else {{
-                    el.value = val;
+                    el.value = targetVal;
                 }}
-                try {{
-                    el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: val }}));
-                }} catch (_e) {{
-                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {{
+                    el._valueTracker.setValue(prevVal !== targetVal ? prevVal : '__smg_prev__');
                 }}
+                // Dispatch standard bubbling 'input' + 'change' (NEVER 'beforeinput' after value set, which can duplicate text!)
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                return true;
+                // Fallback for custom React/editor wrappers that ignore direct value setter
+                if (String(el.value || '') !== targetVal) {{
+                    try {{
+                        if (typeof el.select === 'function') el.select();
+                        if (typeof document.execCommand === 'function') {{
+                            document.execCommand('insertText', false, targetVal);
+                        }}
+                    }} catch (_e) {{}}
+                    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }}
+                return hasRetainedValue(el, targetVal);
             }}
 
             function isMainLyricsHint(h) {{
-                return /write your lyrics|one line at a time|add your own lyrics|\\[verse\\]|enter your own|song words/i.test(h || '');
+                return /write some lyrics|write your lyrics|write lyrics|one line at a time|add your own lyrics|leave blank(?: for)?(?: an)? instrumental|enter(?: your)?(?: own)? lyrics|paste lyrics|\\[verse\\]|enter your own|song words|your own lyrics/i.test(h || '');
             }}
 
             function isLyricistBox(el) {{
-                if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) return false;
-                const h = ((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.name || '')).toLowerCase();
+                if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT' && !el.isContentEditable && el.getAttribute('contenteditable') !== 'true')) return false;
+                const h = ((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-placeholder') || '') + ' ' + (el.name || '')).toLowerCase();
                 if (isMainLyricsHint(h)) return false;
-                if (/write a .*song|song about|lyricist|describe your song idea|prompt for lyrics/i.test(h)) return true;
-                // Only inspect immediate tight wrapper that contains JUST this box (never the shared Lyrics card)
+                // Only treat as Lyricist prompt box when its OWN placeholder/aria-label explicitly asks for a lyricist idea
+                if (/write a .*song about|describe your song idea|lyricist prompt|prompt for lyrics|what is your song about/i.test(h)) return true;
+                // Or when it lives inside an explicit modal/popover dialog while another main lyrics textarea exists
                 let p = el.parentElement;
-                for (let d = 0; d < 2 && p; d++) {{
-                    const nestedTas = Array.from(p.querySelectorAll('textarea')).filter(t => isVisible(t) && t !== el);
-                    if (nestedTas.length > 0) break;
-                    const hasLyricsHdr = Array.from(p.querySelectorAll('h1,h2,h3,h4,label,span,button'))
-                        .some(n => /^[\\s▾▸v>]*lyrics$/i.test((n.innerText || n.textContent || '').trim()));
-                    if (hasLyricsHdr) break;
-                    const pt = (p.innerText || p.textContent || '').slice(0, 120).toLowerCase();
-                    if (/\\+?\\s*lyricist|write a blues song|write a .*song about/i.test(pt)) return true;
+                for (let d = 0; d < 4 && p; d++) {{
+                    const role = (p.getAttribute && (p.getAttribute('role') || '')).toLowerCase();
+                    if (role === 'dialog' || p.getAttribute('aria-modal') === 'true') {{
+                        const pt = (p.innerText || p.textContent || '').slice(0, 140).toLowerCase();
+                        if (/lyricist|generate lyrics|write a .*song/i.test(pt)) return true;
+                    }}
                     p = p.parentElement;
                 }}
                 return false;
@@ -1416,20 +2022,56 @@ class SunoBrowserView(QWidget):
                 return false;
             }}
 
+            function getAriaAndLabelText(el) {{
+                if (!el) return '';
+                let parts = [];
+                try {{
+                    const labelledBy = (el.getAttribute('aria-labelledby') || '').trim();
+                    if (labelledBy) {{
+                        for (const lid of labelledBy.split(/\\s+/)) {{
+                            const lnode = lid ? document.getElementById(lid) : null;
+                            if (lnode) parts.push(lnode.innerText || lnode.textContent || '');
+                        }}
+                    }}
+                    if (el.labels && el.labels.length) {{
+                        for (const lb of Array.from(el.labels)) {{
+                            parts.push(lb.innerText || lb.textContent || '');
+                        }}
+                    }} else if (el.id) {{
+                        const forLbl = document.querySelector(`label[for="${{CSS.escape(el.id)}}"]`);
+                        if (forLbl) parts.push(forLbl.innerText || forLbl.textContent || '');
+                    }}
+                }} catch (_e) {{}}
+                return parts.join(' ').replace(/\\s+/g, ' ').trim();
+            }}
+
             function getSectionLabel(el) {{
                 let p = el.parentElement;
                 let collected = [];
-                for (let d = 0; d < 4 && p; d++) {{
-                    const subFields = Array.from(p.querySelectorAll('textarea, input:not([type="hidden"]), [contenteditable="true"]'))
-                        .filter(f => isVisible(f) && !isLyricistBox(f) && !isSearchOrNavInput(f));
-                    if (subFields.length > 1) break;
+                const ariaLbl = getAriaAndLabelText(el);
+                if (ariaLbl) collected.push(ariaLbl.toLowerCase());
+                for (let d = 0; d < 5 && p; d++) {{
+                    // Only count real sibling text fields (ignore checkboxes/switches/ranges and ignore nested nodes inside el)
+                    const subFields = Array.from(p.querySelectorAll('textarea, input[type="text"], input:not([type]), [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]'))
+                        .filter(f => !el.contains(f) && !f.contains(el) && isVisible(f) && !isLyricistBox(f) && !isSearchOrNavInput(f));
                     const lbls = Array.from(p.querySelectorAll('label, h1, h2, h3, h4, legend, span, p, button'))
-                        .filter(n => n !== el && !n.contains(el) && n.children.length <= 2);
+                        .filter(n => {{
+                            if (n === el || n.contains(el) || el.contains(n) || n.children.length > 2) return false;
+                            // If node n sits inside a nested sibling box wrapping another input field (e.g. .exclude-row), it labels THAT sibling field, not el!
+                            const siblingWrap = Array.from(p.children).find(ch => ch !== el && !ch.contains(el) && ch.contains(n) && ch.querySelector('textarea, input[type="text"], input:not([type]), [contenteditable="true"], [role="textbox"]'));
+                            if (siblingWrap) return false;
+                            // Skip sibling action/pill buttons inside a card (e.g. "Exclude styles" toggle inside Styles card)
+                            if (n.tagName === 'BUTTON') {{
+                                const bt = (n.innerText || n.textContent || '').trim().toLowerCase();
+                                if (/exclude|negative|audio|weirdness|reset|\\+/i.test(bt)) return false;
+                            }}
+                            return true;
+                        }});
                     for (const n of lbls) {{
                         const t = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
                         if (t && t.length <= 42 && !/lyricist|write a .*song/i.test(t)) collected.push(t.toLowerCase());
                     }}
-                    if (collected.length >= 3) break;
+                    if (subFields.length > 1 || collected.length >= 4) break;
                     p = p.parentElement;
                 }}
                 return collected.join(' | ');
@@ -1494,30 +2136,38 @@ class SunoBrowserView(QWidget):
 
             function isOptionCtrlButton(btn) {{
                 if (!btn || !isVisible(btn)) return false;
+                const role = (btn.getAttribute('role') || '').toLowerCase();
+                if (role === 'switch' || (btn.tagName === 'INPUT' && (btn.type === 'checkbox' || btn.type === 'radio'))) return true;
                 const txt = (btn.innerText || btn.textContent || '').replace(/\\s+/g, ' ').trim();
                 const ar = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase();
-                if (/info|tooltip|help|reset|clear/i.test(ar)) return false;
-                if (!txt || txt.length < 2 || /^[i?↺]+$/i.test(txt)) return false;
-                return /^(male|female|off|on|auto|custom)$/i.test(txt) || txt.length >= 2;
+                if (/info|tooltip|help|reset|clear|close/i.test(ar)) return false;
+                if (/^(m|f)$/i.test(txt)) return true;
+                if (!txt || /^[i?↺]+$/i.test(txt)) {{
+                    return /male|female|on|off|auto|custom|toggle|enable|disable/i.test(ar);
+                }}
+                return /^(male|female|off|on|auto|custom|tight|normal|balanced|high)$/i.test(txt) || txt.length >= 2;
             }}
 
             function findRowByLabel(labelRegex) {{
-                const optionLabelKeys = ['vocal gender', 'duration', 'max mode', 'weirdness', 'style influence', 'variety', 'personalize'];
-                const nodes = Array.from(document.querySelectorAll('span, label, div, p'))
+                const optionLabelKeys = [
+                    'vocal gender', 'duration', 'max mode', 'weirdness',
+                    'style influence', 'audio influence', 'variety', 'personalize', 'my taste'
+                ];
+                const nodes = queryAllDeep('span, label, div, p, h3, h4')
                     .filter(el => {{
-                        if (!isVisible(el) || el.children.length > 2) return false;
-                        // A pure label node must not itself contain real toggle buttons or sliders
-                        const ownCtrls = Array.from(el.querySelectorAll('button, [role="radio"], [role="button"], [role="slider"], input[type="range"]'))
-                            .filter(c => c.getAttribute('role') === 'slider' || c.tagName === 'INPUT' || isOptionCtrlButton(c));
+                        if (!isVisible(el) || el.children.length > 4) return false;
+                        const ownCtrls = Array.from(el.querySelectorAll('button, [role="radio"], [role="switch"], [role="slider"], input[type="range"], input[type="checkbox"]'))
+                            .filter(c => c.getAttribute('role') === 'slider' || c.getAttribute('role') === 'switch' || c.tagName === 'INPUT' || isOptionCtrlButton(c));
                         return ownCtrls.length === 0;
                     }});
                 let bestRow = null;
                 let bestScore = 9999;
                 for (const n of nodes) {{
-                    const txt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
-                    if (txt && txt.length < 44 && labelRegex.test(txt)) {{
+                    const rawTxt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim();
+                    const cleanTxt = rawTxt.replace(/\\d+\\s*%/g, '').trim();
+                    if (cleanTxt && cleanTxt.length < 48 && labelRegex.test(cleanTxt)) {{
                         let row = n.parentElement;
-                        for (let depth = 0; depth < 5 && row; depth++) {{
+                        for (let depth = 0; depth < 7 && row; depth++) {{
                             const rowTxt = (row.innerText || row.textContent || '').toLowerCase();
                             let labelHits = 0;
                             for (const k of optionLabelKeys) {{
@@ -1525,10 +2175,11 @@ class SunoBrowserView(QWidget):
                             }}
                             // Never climb into an outer list container wrapping multiple More Options rows
                             if (labelHits > 1) break;
+                            const hasSwitch = Boolean(row.querySelector('[role="switch"], input[type="checkbox"]'));
                             const realBtns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]')).filter(isOptionCtrlButton);
                             const hasSlider = Boolean(row.querySelector('input[type="range"], [role="slider"], [data-orientation="horizontal"]'));
                             const hasTicks = Array.from(row.querySelectorAll('div, span')).some(c => c.children && c.children.length >= 5 && c.children.length <= 24);
-                            if (realBtns.length >= 2 || hasSlider || hasTicks) {{
+                            if (hasSwitch || realBtns.length >= 2 || hasSlider || hasTicks) {{
                                 if (depth < bestScore) {{
                                     bestScore = depth;
                                     bestRow = row;
@@ -1543,21 +2194,99 @@ class SunoBrowserView(QWidget):
             }}
 
             function clickOptionButton(row, targetText, allowAuto) {{
-                if (!row || !targetText || (!allowAuto && targetText === 'Auto')) return false;
+                if (!row || !targetText) return false;
+                if (typeof row.scrollIntoView === 'function') {{
+                    try {{ row.scrollIntoView({{ block: 'center' }}); }} catch (_e) {{}}
+                }}
+                const targetLow = String(targetText).trim().toLowerCase();
+
+                // 1. Handle binary switch / checkbox controls for On / Off (e.g. Max Mode, Personalize / My Taste)
+                if (targetLow === 'on' || targetLow === 'off') {{
+                    const wantOn = (targetLow === 'on');
+                    const sw = row.querySelector('[role="switch"], input[type="checkbox"]');
+                    if (sw && isVisible(sw)) {{
+                        const ds = (sw.getAttribute('data-state') || '').toLowerCase();
+                        const isOn = (
+                            sw.checked === true ||
+                            sw.getAttribute('aria-checked') === 'true' ||
+                            ds === 'checked' || ds === 'on' || ds === 'active'
+                        );
+                        if (isOn !== wantOn && typeof sw.click === 'function') {{
+                            sw.click();
+                        }}
+                        return true;
+                    }}
+                }}
+
                 const btns = Array.from(row.querySelectorAll('button, [role="radio"], [role="button"]'))
                     .filter(isVisible);
+
+                function isBtnSelected(b) {{
+                    const ds = (b.getAttribute('data-state') || '').toLowerCase();
+                    if (
+                        b.getAttribute('aria-pressed') === 'true' ||
+                        b.getAttribute('aria-checked') === 'true' ||
+                        b.getAttribute('aria-selected') === 'true' ||
+                        ds === 'active' || ds === 'on' || ds === 'checked'
+                    ) return true;
+                    if (
+                        b.getAttribute('aria-pressed') === 'false' ||
+                        b.getAttribute('aria-checked') === 'false' ||
+                        b.getAttribute('aria-selected') === 'false' ||
+                        ds === 'inactive' || ds === 'off' || ds === 'unchecked'
+                    ) return false;
+                    // For Tailwind pills without aria-pressed (e.g. Suno Vocal Gender / Duration):
+                    // compare ACTUAL computed backgroundColor pill fill instead of raw className strings
+                    // (which contain false-positive 'hover:bg-background' / 'data-[state=on]:bg-...' tokens!).
+                    try {{
+                        const cs = window.getComputedStyle ? window.getComputedStyle(b) : null;
+                        if (cs && cs.backgroundColor) {{
+                            const m = cs.backgroundColor.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/i);
+                            if (m) {{
+                                const r = parseInt(m[1], 10), g = parseInt(m[2], 10), bl = parseInt(m[3], 10);
+                                const a = m[4] !== undefined ? parseFloat(m[4]) : 1.0;
+                                if (a > 0.08 && (r + g + b_safe(bl)) > 48) return true;
+                            }}
+                        }}
+                    }} catch (_e) {{}}
+                    return false;
+                }}
+                function b_safe(v) {{ return isNaN(v) ? 0 : v; }}
+
+                // Handle Vocal Gender = Auto when only Male/Female toggle pills exist (unselect active pill)
+                if (!allowAuto && targetLow === 'auto') {{
+                    for (const b of btns) {{
+                        const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                        if (bt === 'auto') {{
+                            if (!isBtnSelected(b) && typeof b.click === 'function') b.click();
+                            return true;
+                        }}
+                    }}
+                    for (const b of btns) {{
+                        const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                        if (/^(male|female|m|f)$/.test(bt) && isBtnSelected(b)) {{
+                            if (typeof b.click === 'function') b.click();
+                            return true;
+                        }}
+                    }}
+                    return true;
+                }}
+
+                const aliasMap = {{
+                    'male': ['male', 'm'],
+                    'female': ['female', 'f'],
+                    'on': ['on', 'enabled', 'yes'],
+                    'off': ['off', 'disabled', 'no'],
+                    'auto': ['auto', 'default'],
+                    'custom': ['custom', 'manual']
+                }};
+                const accepted = aliasMap[targetLow] || [targetLow];
+
                 for (const b of btns) {{
-                    if ((b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === targetText.toLowerCase()) {{
-                        const ds = (b.getAttribute('data-state') || '').toLowerCase();
-                        const arCls = (b.className || '').toLowerCase();
-                        const alreadyOn = (
-                            b.getAttribute('aria-pressed') === 'true' ||
-                            b.getAttribute('aria-checked') === 'true' ||
-                            b.getAttribute('aria-selected') === 'true' ||
-                            ds === 'active' || ds === 'on' || ds === 'checked' ||
-                            /border-white|bg-background|selected/i.test(arCls)
-                        );
-                        if (!alreadyOn && typeof b.click === 'function') b.click();
+                    const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    const ba = (b.getAttribute('aria-label') || b.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    if (accepted.includes(bt) || accepted.includes(ba)) {{
+                        if (!isBtnSelected(b) && typeof b.click === 'function') b.click();
                         return true;
                     }}
                 }}
@@ -1566,6 +2295,9 @@ class SunoBrowserView(QWidget):
 
             function setSliderRatio(row, ratio) {{
                 if (!row) return false;
+                if (typeof row.scrollIntoView === 'function') {{
+                    try {{ row.scrollIntoView({{ block: 'center' }}); }} catch (_e) {{}}
+                }}
                 const clamped = Math.max(0.0, Math.min(1.0, ratio));
                 const rangeEl = row.querySelector('input[type="range"]');
                 if (rangeEl) {{
@@ -1580,7 +2312,7 @@ class SunoBrowserView(QWidget):
                 if (ariaSlider) {{
                     let bestWidth = (track && track.getBoundingClientRect) ? track.getBoundingClientRect().width : 0;
                     let cur = ariaSlider.parentElement;
-                    for (let d = 0; d < 4 && cur && cur !== row && row.contains(cur); d++) {{
+                    for (let d = 0; d < 5 && cur && cur !== row && row.contains(cur); d++) {{
                         const cTxt = (cur.innerText || cur.textContent || '').trim();
                         if (/weirdness|influence|variety|duration/i.test(cTxt)) break;
                         const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
@@ -1598,10 +2330,27 @@ class SunoBrowserView(QWidget):
                         const y = rect.top + rect.height / 2;
                         const PtrEv = typeof window.PointerEvent === 'function' ? window.PointerEvent : window.MouseEvent;
                         for (const evType of ['pointerdown', 'pointermove', 'pointerup']) {{
-                            track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons: 1 }}));
+                            track.dispatchEvent(new PtrEv(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons: evType === 'pointerup' ? 0 : 1 }}));
                         }}
                         for (const evType of ['mousedown', 'mousemove', 'mouseup', 'click']) {{
-                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1 }}));
+                            track.dispatchEvent(new MouseEvent(evType, {{ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: evType === 'mouseup' ? 0 : 1 }}));
+                        }}
+                        // Radix-UI / ARIA slider keyboard fallback if aria-valuenow did not update from pointer events
+                        if (ariaSlider && ariaSlider.getAttribute('aria-valuemin') !== null && ariaSlider.getAttribute('aria-valuemax') !== null) {{
+                            const mn = parseFloat(ariaSlider.getAttribute('aria-valuemin') || '0');
+                            const mx = parseFloat(ariaSlider.getAttribute('aria-valuemax') || '100');
+                            const targetVal = Math.round(mn + clamped * (mx - mn));
+                            const curNow = parseFloat(ariaSlider.getAttribute('aria-valuenow') || '-999');
+                            if (Math.abs(curNow - targetVal) > Math.max(2, (mx - mn) * 0.06)) {{
+                                if (typeof ariaSlider.focus === 'function') ariaSlider.focus();
+                                const step = Math.max(1, parseFloat(ariaSlider.getAttribute('aria-valuestep') || '1') || 1);
+                                const deltaSteps = Math.round((targetVal - (isNaN(curNow) ? mn : curNow)) / step);
+                                const keyName = deltaSteps >= 0 ? 'ArrowRight' : 'ArrowLeft';
+                                const count = Math.min(120, Math.abs(deltaSteps));
+                                for (let k = 0; k < count; k++) {{
+                                    ariaSlider.dispatchEvent(new KeyboardEvent('keydown', {{ bubbles: true, cancelable: true, key: keyName }}));
+                                }}
+                            }}
                         }}
                         // Also click nearest child tick bar if track renders discrete vertical bars inside
                         const ticks = Array.from(track.querySelectorAll('div, span, button')).filter(el => isVisible(el) && el !== ariaSlider && el.children.length === 0);
@@ -1629,10 +2378,34 @@ class SunoBrowserView(QWidget):
                 return false;
             }}
 
+            function isStyleHintText(txt) {{
+                return /\\bstyles?\\b|style of music|genre|vibe|describe.*sound|describe.*style|enter styles|add styles|musical style|\\bbpm\\b|instruments?|\\btags\\b|mood|vocal style/i.test(txt || '');
+            }}
+
             if (data.mode === 'focused') {{
                 const active = document.activeElement;
-                if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) {{
-                    const val = isLyricistBox(active) ? data.lyricist_prompt : (data.lyrics || data.style || data.title);
+                if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable || active.getAttribute('role') === 'textbox')) {{
+                    const ownH = ((active.placeholder || '') + ' ' + (active.getAttribute('aria-label') || '') + ' ' + (active.getAttribute('data-placeholder') || '') + ' ' + (active.name || '') + ' ' + (active.id || '')).toLowerCase();
+                    const secH = getSectionLabel(active);
+                    let val = data.lyrics || data.style || data.title;
+                    if (isLyricistBox(active)) {{
+                        val = data.lyricist_prompt;
+                    }} else if (/exclude|negative|avoid/i.test(ownH) && data.negative) {{
+                        val = data.negative;
+                    }} else if (isStyleHintText(ownH) && data.style) {{
+                        val = data.style;
+                    }} else if (/title|song name/i.test(ownH) && !isMainLyricsHint(ownH) && data.title) {{
+                        val = data.title;
+                    }} else if (/exclude|negative|avoid/i.test(secH) && data.negative && !isRichTextBox(active)) {{
+                        val = data.negative;
+                    }} else if (
+                        (isStyleHintText(secH) || (active.maxLength && active.maxLength >= 50 && active.maxLength <= 1200 && !isMainLyricsHint(ownH)))
+                        && data.style
+                    ) {{
+                        val = data.style;
+                    }} else if ((active.tagName === 'INPUT' || /title|song name/i.test(secH)) && !isMainLyricsHint(ownH) && data.title) {{
+                        val = data.title;
+                    }}
                     return setReactValue(active, val) ? 'focused_ok' : 'no_focus';
                 }}
                 return 'no_focus';
@@ -1663,10 +2436,12 @@ class SunoBrowserView(QWidget):
             let openedCustom = false;
             const switches = Array.from(document.querySelectorAll('button, [role="tab"], [role="radio"], [role="switch"], label, input[type="checkbox"]')).filter(isVisible);
             for (const sw of switches) {{
-                const txt = (sw.innerText || sw.textContent || sw.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-                if (txt === 'custom' || txt === 'custom mode' || txt.includes('custom mode')) {{
+                const rawTxt = (sw.innerText || sw.textContent || sw.getAttribute('aria-label') || '');
+                const firstLine = (rawTxt.split(/\\r?\\n/)[0] || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                const txt = rawTxt.replace(/\\s+/g, ' ').trim().toLowerCase();
+                if (txt === 'custom' || firstLine === 'custom' || txt === 'custom mode' || txt.includes('custom mode')) {{
                     // Never mistake More Options -> Duration ("Custom | Auto") for top-level Custom Mode ("Simple | Custom")
-                    if (txt === 'custom') {{
+                    if (txt === 'custom' || firstLine === 'custom') {{
                         let grpNode = sw.parentElement;
                         if (grpNode && grpNode.children && grpNode.children.length < 2 && grpNode.parentElement) {{
                             grpNode = grpNode.parentElement;
@@ -1717,103 +2492,277 @@ class SunoBrowserView(QWidget):
                 closeLyricistPopover();
             }}
 
-            // Expand collapsed "Lyrics" accordion if present
-            let openedLyricsAcc = false;
-            if (data.mode === 'all' || data.mode === 'lyrics') {{
-                const lyrAccBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
-                for (const b of lyrAccBtns) {{
-                    const bt = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-                    if (bt === 'lyrics' && b.getAttribute('aria-expanded') === 'false') {{
-                        b.click();
-                        openedLyricsAcc = true;
+            // Ensure "Instrumental" toggle is OFF when filling lyrics (otherwise Suno hides the Lyrics textarea!)
+            let toggledInstOff = false;
+            if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics) {{
+                const instSw = queryAllDeep('button, [role="switch"], input[type="checkbox"], [role="button"]').filter(isVisible);
+                for (const sw of instSw) {{
+                    const txt = (sw.innerText || sw.textContent || sw.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    if (txt === 'instrumental') {{
+                        const ds = (sw.getAttribute('data-state') || '').toLowerCase();
+                        const isOn = sw.checked === true || sw.getAttribute('aria-checked') === 'true' || sw.getAttribute('aria-pressed') === 'true' || ds === 'checked' || ds === 'on' || ds === 'active';
+                        if (isOn && typeof sw.click === 'function') {{
+                            sw.click();
+                            toggledInstOff = true;
+                        }}
                         break;
                     }}
                 }}
-            }}
-
-            // 2. Expand "More Options" accordion if collapsed when filling all/negative/options
-            let openedMoreOpts = false;
-            if (data.mode === 'negative' || data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) {{
-                const moBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
-                for (const b of moBtns) {{
-                    if (/more options/i.test((b.innerText || b.textContent || '').trim())) {{
-                        const expanded = b.getAttribute('aria-expanded');
-                        if (expanded === 'false' || (expanded !== 'true' && !findRowByLabel(/weirdness/i) && !findRowByLabel(/vocal gender/i))) {{
-                            if (typeof b.scrollIntoView === 'function') b.scrollIntoView({{ block: 'center' }});
-                            b.click();
-                            openedMoreOpts = true;
+                // If Suno Lyrics section has an "Auto | Write" / "Full Song | By Line" mode tab, ensure Write / Full Song is active
+                const lyrModeTabs = queryAllDeep('button, [role="tab"], [role="radio"]').filter(isVisible);
+                for (const tb of lyrModeTabs) {{
+                    const tt = (tb.innerText || tb.textContent || tb.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    if (tt === 'write' || tt === 'write lyrics' || tt === 'manual' || tt === 'full song' || tt === 'custom lyrics') {{
+                        let anc = tb.parentElement;
+                        let ancTxt = '';
+                        for (let d = 0; d < 3 && anc; d++) {{
+                            ancTxt += ' ' + (anc.innerText || anc.textContent || '');
+                            anc = anc.parentElement;
+                        }}
+                        const pTxt = ancTxt.slice(0, 240).toLowerCase();
+                        if (tt === 'write' && !/auto|by line|lyric/i.test(pTxt)) continue;
+                        const ds = (tb.getAttribute('data-state') || '').toLowerCase();
+                        const sel = (
+                            tb.getAttribute('aria-selected') === 'true' ||
+                            tb.getAttribute('aria-pressed') === 'true' ||
+                            tb.getAttribute('aria-checked') === 'true' ||
+                            ds === 'active' || ds === 'on' || ds === 'checked'
+                        );
+                        if (!sel && typeof tb.click === 'function') {{
+                            tb.click();
+                            toggledInstOff = true;
                         }}
                         break;
                     }}
                 }}
             }}
 
-            const fields = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type]), [contenteditable="true"]'))
-                .filter(el => isVisible(el) && !isSearchOrNavInput(el));
-
-            let lyricsEl = null, styleEl = null, titleEl = null, negEl = null;
-            for (const el of fields) {{
-                if (isLyricistBox(el)) continue;
-                const hint = (
-                    (el.placeholder || '') + ' ' +
-                    (el.getAttribute('aria-label') || '') + ' ' +
-                    (el.name || '') + ' ' +
-                    (el.id || '') + ' ' +
-                    getSectionLabel(el)
-                ).toLowerCase();
-
-                if (!negEl && /exclude|negative|avoid/i.test(hint)) {{
-                    negEl = el;
-                }} else if (!lyricsEl && (el.tagName === 'TEXTAREA' || el.isContentEditable) && /\\blyrics?\\b|write your lyrics|write your own|enter your own|add your own lyrics|\\[verse\\]|song words/i.test(hint)) {{
-                    lyricsEl = el;
-                }} else if (!styleEl && /style|genre|vibe|describe the style|sound|enter styles|add styles|bpm|instrument/i.test(hint) && !/exclude/i.test(hint)) {{
-                    styleEl = el;
-                }} else if (!titleEl && /title|name your song|song name|enter a title/i.test(hint)) {{
-                    titleEl = el;
+            // Expand collapsed "Lyrics" or "Styles" accordions if present (handles aria-expanded & parent/self data-state="closed")
+            let openedLyricsAcc = false;
+            if (data.mode === 'all' || data.mode === 'lyrics' || data.mode === 'style') {{
+                const lyrAccBtns = queryAllDeep('button, [role="button"], [aria-expanded], [data-state]').filter(isVisible);
+                for (const b of lyrAccBtns) {{
+                    const bt = (b.innerText || b.textContent || b.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    const isLyrOrStyleHdr = (
+                        bt === 'lyrics' || bt === 'styles' || bt === 'style of music' || bt === 'style' ||
+                        bt.startsWith('styles') || bt.startsWith('style of music') || /^style\\s+(?:prompt|tags|\\(|\\d)/i.test(bt)
+                    );
+                    const closestClosed = b.closest ? b.closest('[data-state="closed"], [aria-expanded="false"]') : null;
+                    const isClosed = (
+                        b.getAttribute('aria-expanded') === 'false' ||
+                        (b.getAttribute('data-state') || '').toLowerCase() === 'closed' ||
+                        Boolean(closestClosed && !isSearchOrNavInput(closestClosed))
+                    );
+                    if (isLyrOrStyleHdr && isClosed) {{
+                        b.click();
+                        openedLyricsAcc = true;
+                    }}
                 }}
             }}
 
-            // Fallback heuristic excluding + Lyricist & Exclude textareas
-            const mainTextareas = fields.filter(el => (el.tagName === 'TEXTAREA' || el.isContentEditable) && !isLyricistBox(el) && el !== negEl);
-            if (!lyricsEl && mainTextareas.length >= 1) lyricsEl = mainTextareas[0];
-            if (!styleEl) {{
-                const remStyle = mainTextareas.find(el => el !== lyricsEl && el !== negEl);
-                if (remStyle) styleEl = remStyle;
+            // 2. Expand "More Options" / "Advanced Options" accordion if collapsed when filling all/negative/options/title
+            let openedMoreOpts = false;
+            if (data.mode === 'negative' || data.mode === 'options' || data.mode === 'title' || (data.mode === 'all' && data.include_more_options !== false)) {{
+                const moBtns = queryAllDeep('button, [role="button"], div, span').filter(el => {{
+                    if (!isVisible(el) || el.children.length > 4) return false;
+                    const t = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                    return t.length > 0 && t.length <= 28 && /^(more options|advanced options|advanced|show more|show advanced)$/i.test(t);
+                }});
+                for (const b of moBtns) {{
+                    const clickTarget = (b.tagName === 'BUTTON' || b.getAttribute('role') === 'button') ? b : (b.closest('button, [role="button"]') || b);
+                    const expanded = clickTarget.getAttribute('aria-expanded');
+                    const anyOptionVisible = Boolean(
+                        findRowByLabel(/weirdness/i) ||
+                        findRowByLabel(/vocal gender/i) ||
+                        findRowByLabel(/style influence/i) ||
+                        findRowByLabel(/max mode/i)
+                    );
+                    if (expanded === 'false' || (expanded !== 'true' && !anyOptionVisible)) {{
+                        if (typeof clickTarget.scrollIntoView === 'function') clickTarget.scrollIntoView({{ block: 'center' }});
+                        clickTarget.click();
+                        openedMoreOpts = true;
+                    }}
+                    break;
+                }}
             }}
-            if (!titleEl) {{
-                const textInputs = fields.filter(el => el.tagName === 'INPUT' && el !== negEl && el !== styleEl);
-                if (textInputs.length >= 1) titleEl = textInputs[textInputs.length - 1];
+
+            const rawFields = queryAllDeep('textarea, input[type="text"], input:not([type]), [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]')
+                .filter(el => isVisible(el) && !isSearchOrNavInput(el));
+            // Drop nested contenteditable children inside another matched contenteditable editor
+            const fields = rawFields.filter(el => !rawFields.some(other => other !== el && other.contains(el)));
+
+            function getOwnHint(el) {{
+                return (
+                    (el.placeholder || '') + ' ' +
+                    (el.getAttribute('aria-label') || '') + ' ' +
+                    (el.getAttribute('data-placeholder') || '') + ' ' +
+                    (el.getAttribute('data-testid') || '') + ' ' +
+                    (el.name || '') + ' ' +
+                    (el.id || '') + ' ' +
+                    getAriaAndLabelText(el)
+                ).toLowerCase();
+            }}
+
+            function isRichTextBox(el) {{
+                return Boolean(
+                    el && (
+                        el.tagName === 'TEXTAREA' ||
+                        el.isContentEditable ||
+                        el.getAttribute('role') === 'textbox' ||
+                        (el.hasAttribute && el.hasAttribute('contenteditable') && String(el.getAttribute('contenteditable')).toLowerCase() !== 'false')
+                    )
+                );
+            }}
+
+            function pickBestField(scorer, excludeSet) {{
+                let bestEl = null;
+                let bestScore = 0;
+                for (const el of fields) {{
+                    if (isLyricistBox(el) || excludeSet.has(el)) continue;
+                    const s = scorer(el);
+                    if (s > bestScore) {{
+                        bestScore = s;
+                        bestEl = el;
+                    }}
+                }}
+                return bestEl;
+            }}
+
+            const claimed = new Set();
+
+            // Pick Styles FIRST so a sibling "Exclude styles" button inside the Styles card never steals the Styles textarea!
+            const styleEl = pickBestField((el) => {{
+                const own = getOwnHint(el);
+                const sec = getSectionLabel(el);
+                if (/exclude|negative|avoid|styles to exclude/i.test(own)) return 0;
+                if (isMainLyricsHint(own)) return 0;
+                if (el.maxLength && el.maxLength >= 2500) return 0;
+                let sc = 0;
+                if (/\\bstyles?\\b|style of music|genre|vibe|describe.*sound|describe.*style|enter styles|add styles|musical style|\\bbpm\\b|instruments?|\\btags\\b|mood|vocal style/i.test(own)) sc += 320;
+                if (/\\bstyles?\\b|style of music|genre/i.test(sec)) sc += 160;
+                if (/exclude|negative|avoid/i.test(sec) && sc === 0) return 0;
+                if (sc > 0 && el.maxLength && el.maxLength >= 50 && el.maxLength <= 1200) sc += 60;
+                if (sc > 0 && isRichTextBox(el)) sc += 40;
+                return sc;
+            }}, claimed);
+            if (styleEl) claimed.add(styleEl);
+
+            const negEl = pickBestField((el) => {{
+                const own = getOwnHint(el);
+                const sec = getSectionLabel(el);
+                if (/\\bstyles?\\b|genre|vibe|describe.*sound/i.test(own) && !/exclude|negative|avoid/i.test(own)) return 0;
+                let sc = 0;
+                if (/exclude|negative|avoid|styles to exclude/i.test(own)) sc += 340;
+                if (/exclude|negative|avoid|styles to exclude/i.test(sec) && el.tagName !== 'TEXTAREA') sc += 140;
+                return sc;
+            }}, claimed);
+            if (negEl) claimed.add(negEl);
+
+            const lyricsEl = pickBestField((el) => {{
+                if (!isRichTextBox(el)) return 0;
+                const own = getOwnHint(el);
+                const sec = getSectionLabel(el);
+                if (/exclude|negative|avoid/i.test(own)) return 0;
+                if (/\\bstyles?\\b|genre|enter style|add styles|song title|enter a title/i.test(own) && !isMainLyricsHint(own)) return 0;
+                let sc = 0;
+                if (isMainLyricsHint(own) || /\\blyrics?\\b|paste lyrics/i.test(own)) sc += 340;
+                if (/\\blyrics?\\b|custom lyrics|write lyrics|full song/i.test(sec)) sc += 140;
+                if (el.maxLength && el.maxLength >= 2000) sc += 120;
+                if (el.maxLength && el.maxLength > 0 && el.maxLength <= 1200 && sc < 300) sc -= 120;
+                const hRect = el.getBoundingClientRect ? el.getBoundingClientRect().height : 0;
+                if (sc > 0 && hRect >= 100) sc += 30;
+                return sc;
+            }}, claimed);
+            if (lyricsEl) claimed.add(lyricsEl);
+
+            const titleEl = pickBestField((el) => {{
+                const own = getOwnHint(el);
+                const sec = getSectionLabel(el);
+                if (/exclude|negative/i.test(own)) return 0;
+                let sc = 0;
+                if (/title|name your song|song name|enter a title|song title/i.test(own)) sc += 300;
+                if (/title|song name/i.test(sec)) sc += 120;
+                if (sc > 0 && el.tagName === 'INPUT') sc += 40;
+                return sc;
+            }}, claimed);
+            if (titleEl) claimed.add(titleEl);
+
+            // Safe fallback heuristic — prefer the tallest / highest maxLength textarea for Lyrics,
+            // NEVER let lyricsEl steal a short maxLength (<=1200) Styles box, and prefer 50..1200 maxLength boxes for Styles!
+            let finalLyricsEl = lyricsEl;
+            let finalStyleEl = styleEl;
+            let finalTitleEl = titleEl;
+            const mainTextareas = fields.filter(el => isRichTextBox(el) && !isLyricistBox(el) && el !== negEl);
+            if (!finalLyricsEl) {{
+                const cands = mainTextareas.filter(el => {{
+                    if (el === finalStyleEl || el === negEl || el === finalTitleEl) return false;
+                    // Never treat a 50..1200 char Styles box as Lyrics if it has no lyrics hint
+                    if (el.maxLength && el.maxLength >= 50 && el.maxLength <= 1200 && !isMainLyricsHint(getOwnHint(el))) return false;
+                    return true;
+                }});
+                if (cands.length > 0) {{
+                    cands.sort((a, b) => {{
+                        const mlA = (a.maxLength && a.maxLength > 0) ? a.maxLength : 0;
+                        const mlB = (b.maxLength && b.maxLength > 0) ? b.maxLength : 0;
+                        const hA = a.getBoundingClientRect ? a.getBoundingClientRect().height : 0;
+                        const hB = b.getBoundingClientRect ? b.getBoundingClientRect().height : 0;
+                        return ((mlB >= 2000 ? 1000 : 0) + hB) - ((mlA >= 2000 ? 1000 : 0) + hA);
+                    }});
+                    finalLyricsEl = cands[0];
+                }}
+            }}
+            if (!finalStyleEl) {{
+                const styleCands = mainTextareas.filter(el => {{
+                    if (el === finalLyricsEl || el === negEl || el === finalTitleEl) return false;
+                    const ownS = getOwnHint(el);
+                    if (isMainLyricsHint(ownS) || /exclude|negative|avoid/i.test(ownS)) return false;
+                    if (el.maxLength && el.maxLength >= 2500) return false;
+                    return true;
+                }});
+                styleCands.sort((a, b) => {{
+                    const mlA = (a.maxLength && a.maxLength >= 50 && a.maxLength <= 1200) ? 1 : 0;
+                    const mlB = (b.maxLength && b.maxLength >= 50 && b.maxLength <= 1200) ? 1 : 0;
+                    return mlB - mlA;
+                }});
+                const remStyle = styleCands[0]
+                    || fields.find(el => el.tagName === 'INPUT' && el !== finalLyricsEl && el !== negEl && el !== finalTitleEl && !isLyricistBox(el) && !/title|song name|exclude|negative|avoid/i.test(getOwnHint(el) + ' ' + getSectionLabel(el)));
+                if (remStyle) finalStyleEl = remStyle;
+            }}
+            if (!finalTitleEl) {{
+                const textInputs = fields.filter(el => el.tagName === 'INPUT' && el !== negEl && el !== finalStyleEl && el !== finalLyricsEl);
+                if (textInputs.length >= 1) finalTitleEl = textInputs[textInputs.length - 1];
             }}
 
             let filled = [];
-            if ((data.mode === 'all' || data.mode === 'title') && data.title && setReactValue(titleEl, data.title)) filled.push('title');
-            if ((data.mode === 'all' || data.mode === 'style') && data.style && setReactValue(styleEl, data.style)) filled.push('style');
-            if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics && setReactValue(lyricsEl, data.lyrics)) filled.push('lyrics');
+            if ((data.mode === 'all' || data.mode === 'title') && data.title && setReactValue(finalTitleEl, data.title)) filled.push('title');
+            if ((data.mode === 'all' || data.mode === 'style') && data.style && setReactValue(finalStyleEl, data.style)) filled.push('style');
+            if ((data.mode === 'all' || data.mode === 'lyrics') && data.lyrics && setReactValue(finalLyricsEl, data.lyrics)) filled.push('lyrics');
             if ((data.mode === 'all' || data.mode === 'negative' || data.mode === 'options') && data.negative && setReactValue(negEl, data.negative)) filled.push('negative');
 
             let openedDurationCustom = false;
+            let optFilledCount = 0;
             if ((data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) && data.more_options) {{
                 const mo = data.more_options;
-                if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender/i), mo.vocal_gender, false)) filled.push('gender');
-                if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode, true)) filled.push('max_mode');
-                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize|my taste/i), mo.personalize, true)) filled.push('personalize');
+                if (mo.vocal_gender && clickOptionButton(findRowByLabel(/vocal gender|gender/i), mo.vocal_gender, false)) {{ filled.push('gender'); optFilledCount++; }}
+                if (mo.max_mode && clickOptionButton(findRowByLabel(/max mode/i), mo.max_mode, true)) {{ filled.push('max_mode'); optFilledCount++; }}
+                if (mo.personalize && clickOptionButton(findRowByLabel(/personalize|my taste/i), mo.personalize, true)) {{ filled.push('personalize'); optFilledCount++; }}
 
-                const durRow = findRowByLabel(/duration/i);
+                const durRow = findRowByLabel(/duration|song length/i);
                 const durMap = {{ '2:00': 0.22, '2:30': 0.36, '3:00': 0.50, '3:30': 0.64, '4:00': 0.78 }};
                 if (mo.duration === 'Auto') {{
-                    if (clickOptionButton(durRow, 'Auto', true)) filled.push('duration');
+                    if (clickOptionButton(durRow, 'Auto', true)) {{ filled.push('duration'); optFilledCount++; }}
                 }} else if (mo.duration && durMap[mo.duration] !== undefined && durRow) {{
                     const hasSlider = Boolean(durRow.querySelector('input[type="range"], [role="slider"]')) || Array.from(durRow.querySelectorAll('div, span')).some(c => c.children && c.children.length >= 5);
                     if (!hasSlider && clickOptionButton(durRow, 'Custom', true)) {{
                         openedDurationCustom = true;
                     }}
-                    if (setSliderRatio(durRow, durMap[mo.duration])) filled.push('duration');
+                    if (setSliderRatio(durRow, durMap[mo.duration])) {{ filled.push('duration'); optFilledCount++; }}
                 }}
-                if (typeof mo.weirdness === 'number' && setSliderRatio(findRowByLabel(/weirdness/i), mo.weirdness / 100.0)) filled.push('weirdness');
-                if (typeof mo.style_influence === 'number' && setSliderRatio(findRowByLabel(/style influence/i), mo.style_influence / 100.0)) filled.push('style_inf');
+                if (typeof mo.weirdness === 'number' && setSliderRatio(findRowByLabel(/weirdness/i), mo.weirdness / 100.0)) {{ filled.push('weirdness'); optFilledCount++; }}
+                if (typeof mo.style_influence === 'number' && setSliderRatio(findRowByLabel(/style influence/i), mo.style_influence / 100.0)) {{ filled.push('style_inf'); optFilledCount++; }}
 
                 const varMap = {{ 'Tight': 0.11, 'Normal': 0.22, 'Balanced': 0.50, 'High': 0.80 }};
-                if (mo.variety && varMap[mo.variety] !== undefined && setSliderRatio(findRowByLabel(/variety/i), varMap[mo.variety])) filled.push('variety');
+                if (mo.variety && varMap[mo.variety] !== undefined && setSliderRatio(findRowByLabel(/variety/i), varMap[mo.variety])) {{ filled.push('variety'); optFilledCount++; }}
             }}
 
             const missingCore = data.mode === 'all' && (
@@ -1821,8 +2770,16 @@ class SunoBrowserView(QWidget):
                 (data.style && !filled.includes('style')) ||
                 (data.lyrics && !filled.includes('lyrics'))
             );
-            const needRetry = !data.is_retry && (openedCustom || openedLyricsAcc || openedMoreOpts || openedDurationCustom || missingCore);
-            if (needRetry) filled.push('__retry__');
+            const missingMoreOpts = (data.mode === 'options' || (data.mode === 'all' && data.include_more_options !== false)) && (
+                (data.negative && !filled.includes('negative')) ||
+                optFilledCount < 2
+            );
+            const needRetry = !data.is_retry && (openedCustom || toggledInstOff || openedLyricsAcc || openedMoreOpts || openedDurationCustom || missingCore || missingMoreOpts);
+            if (needRetry) {{
+                filled.push('__retry__');
+            }} else if ((data.mode === 'all' || data.mode === 'style') && data.style && !filled.includes('style')) {{
+                filled.push('__missing_style__');
+            }}
             return filled.join(',') || 'copied_fallback';
         }})();
         """
@@ -1833,6 +2790,21 @@ class SunoBrowserView(QWidget):
         if not raw_style:
             _, extracted_style = self._clean_lyrics_for_suno(lyrics_txt)
             raw_style = extracted_style
+        if not raw_style and self.tracks and 0 <= self.current_index < len(self.tracks):
+            tr = self.tracks[self.current_index]
+            tr_style = str(tr.get("style_prompt") or "").strip()
+            if tr_style:
+                raw_style = tr_style
+            elif tr.get("genre") or tr.get("mood"):
+                parts = [str(tr.get("genre") or "").strip(), str(tr.get("mood") or "").strip()]
+                if tr.get("bpm"):
+                    parts.append(f"{tr['bpm']} BPM")
+                raw_style = ", ".join(p for p in parts if p)
+        if not raw_style and (lyrics_txt or self.txt_title.text().strip()):
+            def_genre = str(config_manager.get("default_genre", "") or "Modern Pop").strip()
+            def_lang = str(config_manager.get("default_language", "") or "English").strip()
+            is_kh = bool(re.search(r"[\u1780-\u17FF]", f"{lyrics_txt}\n{self.txt_title.text()}"))
+            raw_style = f"Khmer {def_genre}, expressive studio vocal" if is_kh else f"{def_genre}, {def_lang} studio vocal"
 
         limit = self._get_engine_char_limit()
         if (
@@ -1854,13 +2826,12 @@ class SunoBrowserView(QWidget):
             )
             if enriched and enriched != raw_style:
                 raw_style = enriched
-                self.txt_style.setPlainText(raw_style)
 
-        if self.chk_auto_fit_style.isChecked() and raw_style:
-            if len(raw_style) > limit:
-                fitted = self._fit_style_to_limit(raw_style, limit)
-                self.txt_style.setPlainText(fitted)
-                return fitted
+        if raw_style:
+            if self.chk_auto_fit_style.isChecked() and len(raw_style) > limit:
+                raw_style = self._fit_style_to_limit(raw_style, limit)
+            if self.txt_style.toPlainText().strip() != raw_style:
+                self.txt_style.setPlainText(raw_style)
         return raw_style
 
     def _on_web_load_finished(self, ok: bool):
@@ -1879,6 +2850,7 @@ class SunoBrowserView(QWidget):
     def _run_autofill_pass2(self, args: dict):
         if self.web_page is None:
             return
+        attempt = int(args.get("attempt", 1))
         js2 = self._build_autofill_js(
             args.get("title"),
             args.get("style"),
@@ -1886,7 +2858,7 @@ class SunoBrowserView(QWidget):
             args.get("negative"),
             mode=args.get("mode", "all"),
             auto_create=bool(args.get("auto_create", False)),
-            is_retry=True,
+            is_retry=(attempt >= 2),
         )
         self._last_js_executed = js2
         self.web_page.runJavaScript(js2, self._on_js_autofill_result)
@@ -1895,6 +2867,7 @@ class SunoBrowserView(QWidget):
         """Inject clean Title, Style, Lyrics, Exclude & More Options into Suno (fill-only; never clicks Create)."""
         _ = auto_create  # Strictly fill-only so Suno credits are never spent automatically
         self.ensure_browser_initialized()
+        self._save_current_track_edits(persist=True)
 
         # Auto-pull active Studio song / queue if Suno dock fields are currently empty
         if (
@@ -1946,7 +2919,7 @@ class SunoBrowserView(QWidget):
         else:
             self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
-        base_btn_txt = "⚡ Auto-Fill All to Suno (Title + Style + Lyrics + Options)"
+        base_btn_txt = getattr(self, "_autofill_all_btn_label", "⚡ Auto-Fill All (Title + Style + Lyrics)")
         self.btn_autofill_all.setText("✓ Auto-Filled Only & Copied!")
         QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(base_btn_txt))
 
@@ -1965,6 +2938,7 @@ class SunoBrowserView(QWidget):
 
     def _inject_single_field(self, field_mode: str):
         self.ensure_browser_initialized()
+        self._save_current_track_edits(persist=True)
         title = self.txt_title.text().strip()
         style = self._prepared_style_text()
         raw_lyrics = self.txt_lyrics.toPlainText().strip()
@@ -2006,17 +2980,31 @@ class SunoBrowserView(QWidget):
     def _on_js_autofill_result(self, result):
         tokens = [t.strip() for t in str(result or "").split(",") if t.strip()]
         need_retry = "__retry__" in tokens
-        clean_tokens = [t for t in tokens if t != "__retry__"]
+        missing_style = "__missing_style__" in tokens
+        clean_tokens = [t for t in tokens if t not in ("__retry__", "__missing_style__")]
 
         if need_retry and self._pending_pass2_args and self.web_page is not None:
-            args = self._pending_pass2_args
-            self._pending_pass2_args = None
-            self.lbl_download_status.setText("⏳ Switching Suno to Custom / More Options & completing Auto-Fill...")
-            QTimer.singleShot(350, lambda a=args: self._run_autofill_pass2(a))
-            return
+            args = dict(self._pending_pass2_args)
+            next_attempt = int(args.get("attempt", 0)) + 1
+            if next_attempt <= 2:
+                args["attempt"] = next_attempt
+                self._pending_pass2_args = args if next_attempt < 2 else None
+                self.lbl_download_status.setText(
+                    f"⏳ Switching Suno to Custom / Lyrics / More Options (Pass {next_attempt + 1}/3)..."
+                )
+                QTimer.singleShot(550, lambda a=args: self._run_autofill_pass2(a))
+                return
 
         self._pending_pass2_args = None
         res_str = ", ".join(clean_tokens)
+        if missing_style:
+            style_clip = self._prepared_style_text()
+            if style_clip:
+                QApplication.clipboard().setText(style_clip)
+            self.lbl_download_status.setText(
+                "⚠️ Suno Styles box not detected — Style copied to clipboard! Expand 'Styles' (Custom mode) or click it & press Ctrl+V."
+            )
+            return
         if res_str and res_str not in ("copied_fallback", "no_focus", "lyricist_not_found"):
             self.lbl_download_status.setText(f"⚡ Auto-filled Suno fields: {res_str} (also copied to clipboard)")
         else:
@@ -2042,48 +3030,63 @@ class SunoBrowserView(QWidget):
             QFrame#sunoNavBar, QFrame#sunoDockCard, QFrame#sunoBrowserContainer {{
                 background-color: {card};
                 border: 1px solid {border};
-                border-radius: 8px;
+                border-radius: 10px;
             }}
             QFrame#sunoQueueNavFrame, QFrame#sunoDownloadFrame, QFrame#sunoMoreOptionsFrame {{
                 background-color: {inp};
                 border: 1px solid {border};
-                border-radius: 6px;
+                border-radius: 8px;
             }}
             QLabel {{ color: {pri}; background: transparent; border: none; }}
             QLineEdit, QPlainTextEdit, QComboBox {{
                 background-color: {inp};
                 color: {pri};
                 border: 1px solid {border};
-                border-radius: 5px;
-                padding: 3px 6px;
-                font-size: 10.5px;
+                border-radius: 7px;
+                padding: 4px 8px;
+                font-size: 11.5px;
             }}
             QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
-                border: 1px solid {acc};
+                border: 1.5px solid {acc};
             }}
         """)
 
         btn_qss = (
-            f"QPushButton {{ background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 5px; font-weight: 700; font-size: 10px; padding: 2px 7px; }}"
+            f"QPushButton {{ background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 9px; }}"
             f"QPushButton:hover {{ background: {t.get('bg_btn_hover', border)}; border-color: {acc}; color: #ffffff; }}"
             f"QPushButton:pressed {{ background: {t.get('bg_btn_secondary', card)}; }}"
             if is_dark else
-            "QPushButton { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 5px; font-weight: 700; font-size: 10px; padding: 2px 7px; }"
+            "QPushButton { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 9px; }"
             "QPushButton:hover { background: #f8fafc; border-color: #2563eb; color: #1d4ed8; }"
             "QPushButton:pressed { background: #e2e8f0; }"
         )
         for b in [
             self.btn_toggle_dock, self.btn_nav_create, self.btn_nav_library, self.btn_nav_account,
-            self.btn_nav_reload, self.btn_zoom_out, self.btn_zoom_in, self.btn_open_ext,
+            self.btn_open_ext, getattr(self, "btn_nav_tools", None),
             self.btn_download_link, self.btn_float_hud, self.btn_fullscreen,
             self.btn_sync_from_studio, self.btn_prev, self.btn_next,
+            self.btn_fill_single,
             self.btn_fill_title, self.btn_fill_style, self.btn_fill_lyrics, self.btn_fill_neg,
             self.btn_toggle_more_opts, self.btn_recommend_more_opts, self.btn_fill_options,
             self.btn_lyricist_gen, self.btn_fill_focused, self.btn_open_dl_folder, self.btn_load_dl_to_editor,
-            self.btn_paste_quick_dl, self.btn_quick_dl, self.btn_open_full_dl,
+            self.btn_load_dl_to_master, self.btn_send_all_dl_to_master,
         ]:
-            if hasattr(self, b.__repr__() if False else "") or b is not None:
+            if b is not None:
                 b.setStyleSheet(btn_qss)
+        icon_btn_qss = (
+            f"QPushButton {{ background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 5px; font-weight: 800; font-size: 10.5px; padding: 0px 2px; }}"
+            f"QPushButton:hover {{ background: {t.get('bg_btn_hover', border)}; border-color: {acc}; color: #ffffff; }}"
+            if is_dark else
+            "QPushButton { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 5px; font-weight: 800; font-size: 10.5px; padding: 0px 2px; }"
+            "QPushButton:hover { background: #f8fafc; border-color: #2563eb; color: #1d4ed8; }"
+        )
+        for ib in (
+            self.btn_account_add, self.btn_account_rename, self.btn_account_delete,
+            self.btn_nav_reload, self.btn_zoom_out, self.btn_zoom_in,
+            self.btn_paste_quick_dl, self.btn_quick_dl, self.btn_open_full_dl,
+        ):
+            if ib is not None:
+                ib.setStyleSheet(icon_btn_qss)
 
         if hasattr(self, "floating_fs_bar") and self.floating_fs_bar:
             self.floating_fs_bar.setStyleSheet(f"""
@@ -2130,5 +3133,5 @@ class SunoBrowserView(QWidget):
         )
         self.lbl_style_tag.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
         self.lbl_lyrics_tag.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_download_status.setStyleSheet(f"font-size: 9.5px; font-weight: 600; color: {acc};")
+        self.lbl_download_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {acc};")
         self.refresh_account_badge()

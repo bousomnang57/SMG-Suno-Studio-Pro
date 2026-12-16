@@ -5,7 +5,7 @@ and Suno/Udio AI Vocal Safety (preventing vocal slurring and rushed cadences).
 """
 
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.syllable_meter import count_line_syllables
 
 

@@ -7,13 +7,13 @@ Vocal Cadence Audio Player (TTS Auditioning), and Chord Studio & Transposer.
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QTabWidget, QComboBox, QSlider,
-    QProgressBar, QFrame, QApplication, QGroupBox, QFileDialog,
-    QMessageBox, QScrollArea, QGridLayout
+    QProgressBar, QApplication, QGroupBox, QFileDialog, QMessageBox,
+    QScrollArea, QGridLayout
 )
 import re
 from PyQt6.QtCore import Qt, pyqtSignal
 from app.tts_player import VocalPlayer
-from app.chord_engine import CHORD_PROGRESSIONS, VOCAL_RANGES, ChordEngine
+from app.chord_engine import CHORD_PROGRESSIONS, VOCAL_RANGES
 from app.midi_exporter import MidiExporter
 from app.sensory_thesaurus import SENSORY_CATEGORIES
 from app.melody_recorder import MelodyRecorder
@@ -36,7 +36,7 @@ class ToolsPanel(QWidget):
     def _init_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
 
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(False)
@@ -62,17 +62,22 @@ class ToolsPanel(QWidget):
         self.tabs.addTab(self.tab_vocal, "🎙️ Vocal")
 
         layout.addWidget(self.tabs)
+        for cb in self.findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            if cb.minimumContentsLength() == 0:
+                cb.setMinimumContentsLength(10)
 
     def _create_chord_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(10)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
 
         # Transpose Section
         trans_box = QGroupBox("1. Semitone Transposition")
         t_layout = QVBoxLayout(trans_box)
-        t_layout.setSpacing(6)
+        t_layout.setContentsMargins(6, 8, 6, 6)
+        t_layout.setSpacing(4)
 
         t_lbl = QLabel("Transpose embedded chord markers in lyrics:")
         t_lbl.setStyleSheet("color: #64748b; font-size: 11px;")
@@ -95,7 +100,8 @@ class ToolsPanel(QWidget):
         # Progression Presets Section
         prog_box = QGroupBox("2. Musical Progression Formulas & Audio Synth")
         p_layout = QVBoxLayout(prog_box)
-        p_layout.setSpacing(6)
+        p_layout.setContentsMargins(6, 8, 6, 6)
+        p_layout.setSpacing(4)
 
         self.prog_combo = QComboBox()
         self.prog_combo.addItems(list(CHORD_PROGRESSIONS.keys()))
@@ -134,20 +140,25 @@ class ToolsPanel(QWidget):
         self.prog_chords.setStyleSheet("font-weight: 700; color: #2563eb; font-size: 13px; background: #eff6ff; padding: 6px; border-radius: 6px;")
         p_layout.addWidget(self.prog_chords)
 
-        btn_insert_prog = QPushButton("📋 Insert Chords at Cursor")
+        chord_act_row = QHBoxLayout()
+        chord_act_row.setSpacing(5)
+        btn_insert_prog = QPushButton("📋 Insert Chords")
         btn_insert_prog.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_insert_prog.setToolTip("Insert selected chord progression at cursor")
         btn_insert_prog.clicked.connect(self._insert_selected_chords)
-        p_layout.addWidget(btn_insert_prog)
+        chord_act_row.addWidget(btn_insert_prog)
 
-        self.btn_export_midi = QPushButton("💾 Export Progression as .MID (DAW Ready)")
+        self.btn_export_midi = QPushButton("💾 Export .MID")
         self.btn_export_midi.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export_midi.setStyleSheet("background-color: #f0fdf4; color: #166534; font-weight: 700; border: 1px solid #bbf7d0; border-radius: 6px; padding: 6px;")
+        self.btn_export_midi.setToolTip("Export Progression as .MID (DAW Ready)")
+        self.btn_export_midi.setStyleSheet("background-color: #f0fdf4; color: #166534; font-weight: 700; border: 1px solid #bbf7d0; border-radius: 6px; padding: 5px;")
         self.btn_export_midi.clicked.connect(self._on_export_midi)
-        p_layout.addWidget(self.btn_export_midi)
+        chord_act_row.addWidget(self.btn_export_midi)
+        p_layout.addLayout(chord_act_row)
 
         self.btn_open_soundboard = QPushButton("🎹 Open Interactive Chord Soundboard")
         self.btn_open_soundboard.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_soundboard.setStyleSheet("background-color: #fdf4ff; color: #86198f; font-weight: 700; border: 1px solid #f0abfc; border-radius: 6px; padding: 7px;")
+        self.btn_open_soundboard.setStyleSheet("background-color: #fdf4ff; color: #86198f; font-weight: 700; border: 1px solid #f0abfc; border-radius: 6px; padding: 5px;")
         self.btn_open_soundboard.clicked.connect(self._open_chord_soundboard_dialog)
         p_layout.addWidget(self.btn_open_soundboard)
         layout.addWidget(prog_box)
@@ -155,7 +166,8 @@ class ToolsPanel(QWidget):
         # Vocal Range Recommender
         vocal_box = QGroupBox("3. Vocal Range & Key Finder")
         v_layout = QVBoxLayout(vocal_box)
-        v_layout.setSpacing(6)
+        v_layout.setContentsMargins(6, 8, 6, 6)
+        v_layout.setSpacing(4)
 
         self.vocal_range_combo = QComboBox()
         self.vocal_range_combo.addItems(list(VOCAL_RANGES.keys()))
@@ -460,7 +472,7 @@ class ToolsPanel(QWidget):
             c_btn = QPushButton(r_label)
             c_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             c_btn.setToolTip(f"Instant English perfect, slant & 2-syllable rhymes for '{r_word}'")
-            c_btn.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 5px; font-size: 9.5px; font-weight: 700;")
+            c_btn.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 5px; font-size: 11px; font-weight: 700;")
             c_btn.clicked.connect(lambda _, w=r_word: self._load_instant_english_rhyme(w))
             chips_row.addWidget(c_btn)
             self.rhyme_chip_btns.append(c_btn)
@@ -859,11 +871,11 @@ class ToolsPanel(QWidget):
                 self.btn_copy_rhyme.setStyleSheet("background-color: #161b30; color: #cbd5e1; font-weight: 600; border: 1px solid #283256; border-radius: 5px; padding: 4px 6px; font-size: 8.5pt;")
             if hasattr(self, "rhyme_chip_btns"):
                 for b in self.rhyme_chip_btns:
-                    b.setStyleSheet("background: #172554; color: #93c5fd; border: 1px solid #2563eb; border-radius: 4px; padding: 2px 5px; font-size: 9.5px; font-weight: 700;")
+                    b.setStyleSheet("background: #172554; color: #93c5fd; border: 1px solid #2563eb; border-radius: 4px; padding: 2px 5px; font-size: 11px; font-weight: 700;")
         else:
             if hasattr(self, "rhyme_chip_btns"):
                 for b in self.rhyme_chip_btns:
-                    b.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 5px; font-size: 9.5px; font-weight: 700;")
+                    b.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 5px; font-size: 11px; font-weight: 700;")
             self.tabs.setStyleSheet("""
                 QTabBar::tab {
                     padding: 3px 4px;

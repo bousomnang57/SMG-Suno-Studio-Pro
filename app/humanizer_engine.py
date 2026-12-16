@@ -12,7 +12,7 @@ Evaluates and injects 4 Human Dimensions:
 """
 
 import re
-from typing import Dict, List, Any, Tuple
+from typing import Dict, Any
 
 # Known robotic AI clichés across English songs
 AI_CLICHES_EN = [
@@ -56,12 +56,6 @@ SENSORY_OBJECTS_KH = [
     "កន្សែងក្រមាដែលអូនធ្លាប់ចងដៃបង",
     "ខ្សែហ្គីតាចាស់ច្រែះស៊ី បន្លឺសំនៀងស្រងូតស្រងាត់"
 ]
-
-KH_HUMAN_ADLIBS = [
-    "(អើយ...)", "(ចាំបន្តិចណា...)", "(ស្ដាប់ខ្ញុំសិន...)",
-    "(ហឹម...)", "(ឱណា...)", "(អើយ... ស្តាប់សិនទៅ)"
-]
-
 
 class HumanizerEngine:
     """Core analytical and generative engine for human-like music and lyrics."""
@@ -284,11 +278,22 @@ class HumanizerEngine:
         is_kh = "khmer" in language.lower() or "ខ្មែរ" in language.lower()
         limit = max(120, int(max_chars or 1000))
 
+        # Strip synthetic vocal buzzword cues that trigger AI vocoder/metallic timbre in Suno/Udio
+        cleaned_prompt = re.sub(
+            r"(?i)\b(?:heavy\s+)?(?:auto[\s-]?tune|vocoder|robotic\s+vocals?|synthetic\s+choir|hyper[\s-]?polished\s+vocals?)\b\s*,?",
+            "",
+            style_prompt,
+        )
+        cleaned_prompt = re.sub(r",\s*,+", ", ", cleaned_prompt).strip(" ,")
+        if not cleaned_prompt:
+            cleaned_prompt = "organic studio pop, emotive live vocal"
+
         if is_kh:
             human_tags = [
+                "close-mic dry vocal",
                 "warm tube condenser vocal",
                 "analog console tape warmth",
-                "natural breath phrasing",
+                "audible breath inhales",
                 "emotive khmer vocal ornament",
                 "human live drum pocket",
                 "intimate studio room mic",
@@ -296,19 +301,20 @@ class HumanizerEngine:
             ]
         else:
             human_tags = [
+                "close-mic dry vocal",
                 "Neumann U47 tube vocal",
                 "Neve 1073 analog warmth",
-                "natural breath noise",
-                "subtle pitch drift & human vibrato",
+                "audible breath inhales",
+                "slight vocal rasp & natural chest vibrato",
+                "subtle pitch drift",
                 "zero auto-tune shimmer",
                 "un-quantized live pocket",
-                "dry intimate verse to wide live room chorus",
             ]
 
-        prompt_lower = style_prompt.lower()
+        prompt_lower = cleaned_prompt.lower()
         tags_to_add = [t for t in human_tags if t.lower() not in prompt_lower]
 
-        combined = style_prompt.strip().rstrip(",")
+        combined = cleaned_prompt.strip().rstrip(",")
         for t in tags_to_add:
             candidate = f"{combined}, {t}"
             if len(candidate) <= limit:

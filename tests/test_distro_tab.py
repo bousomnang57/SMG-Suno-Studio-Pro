@@ -25,11 +25,13 @@ from app.distro_packager import (
     DistroPreflightValidator,
     DistroStagePackager,
     clean_lyrics_for_stores,
+    classify_store_genres,
     detect_hook_start_timestamp,
     format_store_compliant_title,
     generate_store_cover_3000,
     generate_synced_lrc,
     generate_vertical_canvas_1080x1920,
+    get_platform_genre_candidates,
     has_store_title_warning,
     map_genre_for_platform,
     map_language_for_platform,
@@ -161,6 +163,17 @@ def run_all_tests():
         js_tc = DistroAutoFillBuilder.build_autofill_js("TuneCore", album_proj)
         assert "00:38" in js_tc and "maya@example.com" in js_tc and "auth_page" in js_tc
         assert "clickRadioByPrompt" in js_tc and "selectReactCombobox" in js_tc and "hookMin" in js_tc
+        assert "not explicit" in js_tc and "phonographic copyright" in js_tc and "cover song" in js_tc
+        assert "select__control" in js_tc and "main genre" in js_tc
+        assert "findBestOptionMatch" in js_tc and "primaryGenreCandidates" in js_tc
+        assert classify_store_genres("Synthwave / Retro Pop") == ("Electronic", "Dance")
+        assert classify_store_genres("Khmer Romantic Ballad") == ("World", "Pop")
+        assert get_platform_genre_candidates("Indie Pop", "DistroKid")[0] == "Indie Pop"
+        assert get_platform_genre_candidates("Indie Pop", "TuneCore") == ["Indie Pop", "Pop", "Alternative"]
+        assert get_platform_genre_candidates("Afrobeats", "DistroKid")[0] == "Afrobeat"
+        js_dk = DistroAutoFillBuilder.build_autofill_js("DistroKid", {**album_proj, "primary_genre": "Indie Pop", "secondary_genre": "Afrobeats"})
+        assert '"primaryGenreCandidates": ["Indie Pop", "Pop", "Alternative"]' in js_dk
+        assert '"secondaryGenreCandidates": ["Afrobeat", "Afrobeats"' in js_dk
         print("  ✓ Both-Website Auto-Fill JS verified with Radios, Split MM/SS, Comboboxes & Safety Guard")
 
         print("[4/6] Testing Clean 4-Tab DistroUploadView, Smart Pickers, UPC/Copyright, Splits & Drag-and-Drop...")
@@ -170,7 +183,8 @@ def run_all_tests():
         win._set_studio_mode(7)
 
         dv = win.distro_view
-        assert dv.dock_tabs.count() == 4
+        assert dv.dock_tabs.count() == 6  # 5 steps + "6.Master" from the Master view
+        assert dv.dock_tabs.tabText(5) == "6.Master"
         assert dv.dock_tabs.usesScrollButtons() is False
 
         # Verify official TuneCore domain & smart Single/Album route switching
@@ -178,10 +192,19 @@ def run_all_tests():
         dv.set_platform("TuneCore")
         assert "web.tunecore.com/singles/new" in dv.txt_url.text()
         assert "app.tunecore.com" not in dv.txt_url.text()
+        assert dv.chk_auto_step_fill.isChecked() is True
+        assert "TuneCore Auto-Fill" in dv.lbl_platform_guide.text()
+        qc_tc = dv.smart_fill_platform_info()
+        assert qc_tc["score"] >= 50 and dv.txt_performer_name.text() != "" and dv.txt_copyright_holder.text() != ""
+        dv.load_tracks_from_studio([{"title": "Midnight Drive", "audio_path": wav1, "lyrics": cleaned}], genre="Synthwave / Retro Pop")
+        dv._set_cover_file(str(cov_path))
+        assert dv.run_preflight_qc()["passed"] is True
+        assert dv.combo_genre.currentText() == "Electronic" and dv.combo_secondary_genre.currentText() == "Dance"
         dv.set_release_mode("album")
         assert "web.tunecore.com/albums/new" in dv.txt_url.text()
         dv.set_platform("DistroKid")
         assert "distrokid.com" in dv.txt_url.text()
+        assert dv.chk_auto_step_fill.isChecked() is False
 
         # Verify UPC validation & new store metadata controls
         dv.txt_upc.setText("123")

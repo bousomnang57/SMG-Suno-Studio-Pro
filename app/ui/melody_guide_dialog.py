@@ -3,17 +3,14 @@ AI Vocal Melody & Topline Pitch Guide Dialog.
 Visual pitch roll and exporter for Standard Type 1 MIDI and MusicXML sheet music.
 """
 
-import os
-import shutil
 import tempfile
 from pathlib import Path
 from PyQt6.QtWidgets import (
-    QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QComboBox, QSlider, QGroupBox, QScrollArea,
-    QFrame, QMessageBox, QFileDialog, QTableWidget, QTableWidgetItem,
-    QHeaderView
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QComboBox, QSlider, QGroupBox, QMessageBox, QFileDialog,
+    QTableWidget, QTableWidgetItem, QHeaderView
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QUrl
+from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 from app.vocal_melody_generator import (
     VocalToplineGenerator, SCALES, ROOT_TO_MIDI, MIDI_TO_NOTE_NAME

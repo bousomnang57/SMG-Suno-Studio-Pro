@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QProgressBar, QTabWidget, QTextEdit, QFrame, QMessageBox
 )
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
 
 from app.config import APP_VERSION, APP_NAME, get_asset_path

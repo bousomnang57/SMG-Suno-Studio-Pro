@@ -1512,24 +1512,6 @@ LANGUAGES = [
     {"name": "Bilingual: Pidgin English + Yoruba (Afrobeats)", "code": "en-yo", "native": "Afrobeats Pidgin", "tts_voice": "en-US-ChristopherNeural"}
 ]
 
-VOCAL_CUES = [
-    "[Intro]",
-    "[Verse 1]",
-    "[Verse 2]",
-    "[Pre-Chorus]",
-    "[Chorus]",
-    "[Bridge]",
-    "[Hook]",
-    "[Rap Breakdown]",
-    "[Drop]",
-    "[Solo]",
-    "[High Note Climax]",
-    "[Ad-lib]",
-    "[Whisper]",
-    "[Chant]",
-    "[Outro]"
-]
-
 # --- Visual Pills & Interactive Tags for Studio UI ---
 VISUAL_GENRE_PILLS = [
     {"name": "Khmer Pop", "bg": "#ef4444", "region": "Southeast Asia", "genre": "Khmer Music (Romvong / Kantrum / Modern Pop)", "bpm": "115 BPM", "mood": "Catchy & Upbeat", "instruments": "soft piano, acoustic guitar, modern pop drums, subtle Tro fiddle", "vocals": "clear native Khmer vocal, melodic pop delivery"},

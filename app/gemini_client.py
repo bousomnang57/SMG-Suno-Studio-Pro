@@ -3,308 +3,21 @@ Google Gemini AI Client and Background Worker Threads for Lyric Generation.
 Integrates with `google-genai` SDK and provides mock demo fallback.
 """
 
+import json
 import time
 import re
 from PyQt6.QtCore import QThread, pyqtSignal
-from app.config import config_manager
-from app.music_data import ONE_CLICK_PRESETS
-
-DEMO_SONGS = {
-    "Synthpop": """[Intro - Neon Synthesizer Arpeggio]
-(Lost in the glow...)
-
-[Verse 1]
-Midnight shadows dancing on the dashboard glass
-Counting every signal as the hours pass
-City lights are bleeding in a violet stream
-Drifting through the echoes of a broken dream
-
-[Pre-Chorus]
-Can you feel the pulse begin to rise?
-Electric sparks behind your tired eyes
-We're breaking out of orbit into sound
-Where nothing ever drags us to the ground
-
-[Chorus - High Energy Hook]
-Neon highway running through the night
-Blinding shadows underneath the light
-Take my hand before the morning comes
-Listen to the beating of the synthwave drums!
-(Take my hand, don't look back)
-Listen to the beating of the synthwave drums!
-
-[Verse 2]
-Faded photographs upon a rearview mirror
-Every road we took is getting slightly clearer
-Leave the heavy heartache in the boulevard
-Nothing's gonna stop us if we push this hard
-
-[Pre-Chorus]
-Can you feel the pulse begin to rise?
-Electric sparks behind your tired eyes
-We're breaking out of orbit into sound
-Where nothing ever drags us to the ground
-
-[Chorus - Full Band]
-Neon highway running through the night
-Blinding shadows underneath the light
-Take my hand before the morning comes
-Listen to the beating of the synthwave drums!
-
-[Bridge - Atmospheric Slowdown]
-When the dawn is near and the stars collide
-We've got nothing left that we need to hide
-Just the melody keeping us alive...
-
-[Chorus - Climax & High Note Belting]
-Neon highway running through the night!
-(Through the night!)
-Blinding shadows underneath the light!
-Take my hand before the morning comes
-Listen to the beating of the synthwave drums!
-
-[Outro - Synth Fade & Echoes]
-Neon highway...
-Running through the night...
-(Drums fade out)""",
-
-    "Reggaeton": """[Intro - Dem-bow beat fades in]
-(Dale mami, ya tú sabe'...)
-(Desde San Juan hasta el mundo entero)
-
-[Coro - Hook Pegajoso]
-Baila conmigo bajo las estrellas
-Olvida todo que la noche es bella
-El bajo suena, la pista se enciende
-Esta química todo el mundo la entiende!
-(¡Fuego!)
-Baila conmigo bajo las estrellas!
-
-[Verso 1 - Chanteo Rápido]
-Llegó a la discoteca con piquete fino
-Brillando en la noche como buen platino
-La miran to' los tigres pero va conmigo
-Caminando suave, marcando el destino
-DJ sube el dem-bow que no pare el ritmo
-Que esta vibra pura rompe to' el algoritmo
-
-[Pre-Coro]
-La noche está buena, no mires el reloj
-Siente el calor como sube la presión
-Tú y yo pegados perdiendo el control
-
-[Coro]
-Baila conmigo bajo las estrellas
-Olvida todo que la noche es bella
-El bajo suena, la pista se enciende
-Esta química todo el mundo la entiende!
-
-[Puente - Melodía Vocal]
-Acércate un poquito más
-Dime si esta noche te quedarás
-Hasta que salga el sol...
-
-[Coro - Clímax Máximo]
-Baila conmigo bajo las estrellas!
-Olvida todo que la noche es bella!
-El bajo suena, la pista se enciende
-Esta química todo el mundo la entiende!
-
-[Outro]
-(Dímelo, Gemini Studio)
-(Directo pa' la calle)
-(Suena el bajo y se va...)""",
-
-    "K-Pop": """[Intro - Cinematic Synthesizer & Concept Whisper]
-(Shh... Watch out, here we go!)
-
-[Verse 1 - Sub-Vocal]
-시작되는 countdown, 숨을 죽여 봐 (Start the countdown, hold your breath)
-어둠 속에 켜진 neon spotlight
-거울 속에 비친 새로운 my face
-더는 멈출 수 없어, this is our race
-
-[Rap Break 1 - Main Rapper]
-Yeah, step to the left, lock into the beat
-보란 듯이 올라서, this crown is on repeat
-Rule breaker, heart shaker, we set the pace
-Watch me ignite this whole entire place!
-
-[Pre-Chorus - Soaring Vocals]
-심장이 터질 듯 뛰어 (My heart is beating fast)
-저 하늘 끝까지 뛰어
-Are you ready for the drop?
-We're never gonna stop!
-
-[Chorus - Explosive Brass & Chanted Hook]
-BAM! 터져라 supersonic dream!
-눈부신 빛을 따라 burn the scene!
-(Higher, higher, we don't look down)
-We run this city, we take the crown!
-Supersonic! (Yeah!)
-Supersonic!
-
-[Verse 2 - Lead Vocal]
-망설임 따윈 던져 버려 go
-너와 나만의 dynamic flow
-손을 뻗으면 닿을 듯한 star
-지금 이 순간, this is who we are!
-
-[Bridge - High Note Vocal Climax]
-어둠이 걷히고 새벽이 올 때까지
-(Can you hear my voice calling out?)
-절대로 꺼지지 않는 불꽃처럼!
-(Sustained F5 Belt)
-
-[Chorus - Full Energy]
-BAM! 터져라 supersonic dream!
-눈부신 빛을 따라 burn the scene!
-(Higher, higher, we don't look down)
-We run this city, we take the crown!
-
-[Killing Part - Outro]
-(Supersonic pose)
-Game over.""",
-
-    "KhmerRomvong": """[សេចក្ដីផ្ដើម - ស្នូរស្គរដៃ និងទ្រអូ]
-(ឱ! រាំវង់ចូលឆ្នាំថ្មីប្រពៃណីខ្មែរយើងអើយ!)
-
-[វគ្គ១ - រៀបរាប់បរិយាកាសបុណ្យភូមិ]
-មេឃស្រឡះខែចេត្រចូលឆ្នាំថ្មី
-កូនប្រុសស្រីនាំគ្នាទៅវត្តអារាម
-ស្លៀកពាក់ស្អាតបាតមានផ្កាភ្ញី
-បួងសួងសុំពរជ័យសិរីមង្គល។
-
-[បន្ទរ - ទំនុកច្រៀងពិរោះកន្ត្រាក់អារម្មណ៍]
-ឱ! រាំវង់ខ្មែរសប្បាយអើយសែនសប្បាយ
-លើកដៃឡើងរាំកុំបីកន្តើយ
-រាំវង់សាមគ្គីខ្មែរយើងអើយ
-ញញឹមស្រស់បំព្រងគ្រប់ទិសទី!
-(ឱណា! រាំវង់ខ្មែរយើង!)
-
-[វគ្គ២ - ជួបគូស្នេហ៍រាំជុំវិញផ្កាឈូក]
-ក្រឡេកឃើញស្រីម្នាក់ស្អាតដាច់គេ
-ភ្នែកថ្លាដូចពេជ្រស្នេហ៍ក្នុងចិត្ត
-ចូលទៅជិតសុំនាងរាំមួយបទ
-នាងញញឹមស្រស់ងក់ក្បាលយល់ព្រម។
-
-[ឆ្លើយឆ្លង - ប្រុសឆ្លើយ ស្រីឆ្លង]
-(ប្រុស): ស្រីស្រស់កល្យាណបងសូមសួរឈ្មោះ
-(ស្រី): ប្អូនឈ្មោះបុប្ផាក្នុងភូមិក្បែរវត្ត
-(ប្រុស): បើបានរូបអូនជាគូជីវិត
-(ស្រី): បើបងស្មោះពិតត្រូវចូលស្តីដណ្តឹង!
-
-[បន្ទរ - ក្រុមច្រៀងរួមគ្នា]
-ឱ! រាំវង់ខ្មែរសប្បាយអើយសែនសប្បាយ
-លើកដៃឡើងរាំកុំបីកន្តើយ
-រាំវង់សាមគ្គីខ្មែរយើងអើយ
-ញញឹមស្រស់បំព្រងគ្រប់ទិសទី!
-
-[ស្គរដៃរន្ថើន - រាំវង់សប្បាយរីករាយ]
-(តោះ! ញាក់មួយបទទៀតបងប្អូន!)
-ស្គរដៃលាន់លឺ ទ្រអូអូសក្បាច់
-រាំកុំឱ្យដាច់ ចូលឆ្នាំថ្មីយើង!
-
-[បញ្ចប់ - ជូនពរឆ្នាំថ្មី]
-សួស្តីឆ្នាំថ្មី ប្រជាជនខ្មែរ!""",
-
-    "KhmerTrap": """[Intro - សំឡេងទ្រខ្មែរ លាយជាមួយ 808 Bass Slide]
-(Klaha on the beat... កូនខ្មែរក្រោកឈរ!)
-(Yeah, from Phnom Penh to the world!)
-
-[Hook - ឃ្លាខ្លីចាក់ចំទ្រូង]
-ឈាមជ័រអ្នកប្រយុទ្ធ មិនដែលដកថយ
-ដួលប៉ុន្មានដង ក៏ក្រោកឡើងវិញ
-កូនខ្មែរជំនាន់ថ្មី បង្ហាញពិភពលោក
-We build our empire from the ground!
-(Yeah! We build it up!)
-
-[Verse 1 - 16-Bar Fast Flow]
-យប់ជ្រៅនៅស្ទូឌីយោ សរសេរពាក្យពេចន៍
-ភ្លើងចង្កៀងបំភ្លឺផ្លូវកណ្តាលរាត្រី
-មិនខ្វល់ពីឧបសគ្គដែលមករារាំង
-បេះដូងដែកថែប តស៊ូដើម្បីក្តីស្រមៃ
-ពីបាតដៃទទេ ឥឡូវឈរលើវេទិកា
-លើកទង់ជាតិខ្មែរឱ្យខ្ពស់ត្រដែតលើមេឃា!
-
-[Hook]
-ឈាមជ័រអ្នកប្រយុទ្ធ មិនដែលដកថយ
-ដួលប៉ុន្មានដង ក៏ក្រោកឡើងវិញ
-កូនខ្មែរជំនាន់ថ្មី បង្ហាញពិភពលោក
-We build our empire from the ground!
-
-[Beat Switch - 808 Heavy Outro]
-(កូនខ្មែរ never stop!)
-(Phnom Penh City lights...)""",
-
-    "Duet": """[Intro - Soft Acoustic Piano & Cello]
-(Two souls, one melody...)
-
-[Verse 1 - Male Vocal]
-I walk these empty streets alone at night
-Searching for a shadow in the moonlight
-Remembering the way you held my hand
-Before our castle crumbled in the sand
-
-[Verse 2 - Female Vocal]
-I kept the letter that you never sent
-Wondering what all the silence meant
-I told myself that I could let you go
-But deep inside, my heart still wants you so
-
-[Pre-Chorus - Interlocking Lines]
-(Male): Can we start again from where we fell?
-(Female): Can love break free from this lonely spell?
-(Both): We're standing on the edge of tomorrow...
-
-[Chorus - Duet Full Harmony]
-Under the same stars, breathing the same air
-Take my broken heart, I know you still care
-No more running from the love we found
-Let the music lift us off the ground!
-
-[Bridge - Emotional Vocal Peak]
-(Male): I promise you forever...
-(Female): I'll never walk away...
-(Both): We found our home today!
-
-[Final Chorus - Duet Harmony with Ad-libs]
-Under the same stars, breathing the same air!
-Take my broken heart, I know you still care!
-
-[Outro - Whispered Goodnight]
-(Male): Goodnight, my love...
-(Female): Goodnight...""",
-
-    "TikTok": """[Hook Tease - Earworm First 3 Seconds!]
-(Don't scroll away, turn the volume UP!)
-Stop the track, check the drip, watch the whole room flip!
-
-[Verse - Short 4-Bar Punchy Rhythm]
-Neon kicks hitting on the beat
-Glitter in the camera, fire in the street
-Double tap, make it viral, we don't sleep!
-
-[Pre-Chorus - Quick 2-Bar Riser]
-Are you ready for the drop?
-3... 2... 1—
-
-[CHORUS CLIMAX - Viral High Energy Singalong]
-We own the night, yeah we own the glow!
-Every single move is a viral show!
-Hands in the sky, let the bassline blow!
-We own the night, yeah we own the glow!
-
-[Post-Chorus / Beat Loop - Dance Transition Outro]
-(Hit the pose, loop it back...)""",
-
-    "Folklore": ONE_CLICK_PRESETS.get("🍂 Poetic Folklore Acoustic Storyteller (Taylor Swift Style)", {}).get("skeleton", ""),
-    "BillboardPop": ONE_CLICK_PRESETS.get("🏆 Billboard Max Martin Pop Banger (Dua Lipa / Weeknd Style)", {}).get("skeleton", ""),
-    "DarkAltPop": ONE_CLICK_PRESETS.get("🌌 Dark Bedroom Alt-Pop (Billie Eilish / Lorde Style)", {}).get("skeleton", ""),
-    "StadiumArena": ONE_CLICK_PRESETS.get("🏟️ Stadium Arena Rock Anthem (Coldplay / Imagine Dragons Style)", {}).get("skeleton", ""),
-    "SoulBallad": ONE_CLICK_PRESETS.get("🎹 Soaring Soul Powerhouse Ballad (Adele Style)", {}).get("skeleton", ""),
-    "MelodicTrap": ONE_CLICK_PRESETS.get("🌙 Melodic Midnight Trap / R&B (Drake / Post Malone Style)", {}).get("skeleton", "")
-}
+from app.config import (
+    config_manager,
+    DEFAULT_CLAUDE_BASE_URL,
+    DEFAULT_OPENAI_BASE_URL,
+    detect_provider_from_key,
+    is_claude_model,
+    is_local_openai_base,
+    is_openai_model,
+    parse_claude_keys,
+    parse_openai_keys,
+)
 
 def build_system_prompt(region: str, genre: str, language: str, mood: str, theme: str, structure_name: str, rhyme_scheme: str, target_bpm: str) -> str:
     english_standards = ""
@@ -352,20 +65,28 @@ def call_gemini_generate(client, model_name: str, prompt: str, temperature: floa
 
     # Ordered candidate fallback chain (live verified API models)
     candidates = [model_name]
-    for alt in ["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash", "gemini-3.1-flash-lite"]:
+    for alt in [
+        "gemini-flash-lite-latest",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-3.1-flash-lite",
+    ]:
         if alt not in candidates:
             candidates.append(alt)
 
     last_err = None
     for candidate in candidates:
         try:
-            temp_val = temperature if temperature is not None else (0.85 if "pro" in candidate else 0.78)
+            is_deep = any(tok in candidate.lower() for tok in ("pro", "neon", "carbon"))
+            temp_val = temperature if temperature is not None else (0.85 if is_deep else 0.78)
             cfg_kwargs = {
                 "temperature": temp_val,
                 "top_p": 0.95,
                 "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True)
             }
-            if "pro" in candidate:
+            if "pro" in candidate.lower() and not candidate.lower().startswith("gemini-4"):
                 cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
 
             config = types.GenerateContentConfig(**cfg_kwargs)
@@ -392,21 +113,688 @@ def call_gemini_generate(client, model_name: str, prompt: str, temperature: floa
     raise RuntimeError("Failed to generate content from Gemini API.")
 
 
+def has_cloud_ai_for_model(model_name: str = None) -> tuple[bool, str, int]:
+    """Returns (has_cloud_key, provider_display_name, key_count) for the active/selected AI model."""
+    m = str(model_name or config_manager.get("gemini_model", "gemini-flash-lite-latest") or "").strip()
+    if m == "local-code-engine":
+        return False, "Local Code Engine", 0
+    g_keys = config_manager.get_api_keys()
+    o_keys = config_manager.get_openai_api_keys()
+    c_keys = config_manager.get_claude_api_keys() if hasattr(config_manager, "get_claude_api_keys") else []
+    if is_claude_model(m):
+        return (len(c_keys) > 0), "Claude", len(c_keys)
+    if is_openai_model(m):
+        return (len(o_keys) > 0), "OpenAI", len(o_keys)
+    if g_keys:
+        return True, "Gemini", len(g_keys)
+    if o_keys:
+        return True, "OpenAI", len(o_keys)
+    if c_keys:
+        return True, "Claude", len(c_keys)
+    return False, "Local Code Engine", 0
+
+
+def _default_model_for_base(clean_base: str) -> str:
+    low = clean_base.lower()
+    if "models.github.ai" in low or "models.inference.ai.azure.com" in low:
+        return "openai/gpt-4o-mini"
+    if "openrouter.ai" in low:
+        return "openai/gpt-oss-20b:free"
+    if "api.groq.com" in low:
+        return "llama-3.3-70b-versatile"
+    if is_local_openai_base(low):
+        return "llama3.2"
+    return "gpt-4.1-mini"
+
+
+def _openai_candidates_for_base(model_name: str, clean_base: str) -> list[str]:
+    low_base = clean_base.lower()
+    candidates: list[str] = []
+    if model_name:
+        candidates.append(model_name)
+    if "models.github.ai" in low_base or "models.inference.ai.azure.com" in low_base:
+        if model_name and "/" not in model_name:
+            candidates.append(f"openai/{model_name}")
+        defaults = ["openai/gpt-4.1-mini", "openai/gpt-4o-mini", "openai/gpt-4.1", "openai/gpt-4o"]
+    elif "openrouter.ai" in low_base:
+        defaults = ["openai/gpt-oss-20b:free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemma-2-9b-it:free"]
+    elif "api.groq.com" in low_base:
+        defaults = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+    elif ":11434" in low_base or (is_local_openai_base(low_base) and not str(model_name or "").lower().startswith(("gpt-", "o1", "o3", "o4"))):
+        defaults = ["llama3.2", "qwen2.5", "mistral"]
+    elif "api.openai.com" in low_base or str(model_name or "").lower().startswith(("gpt-", "o1", "o3", "o4")):
+        defaults = ["gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini", "gpt-4.1", "gpt-4o"]
+    else:
+        defaults = ["gpt-4.1-mini", "gpt-4o-mini"]
+
+    for alt in defaults:
+        if alt not in candidates:
+            candidates.append(alt)
+    return candidates
+
+
+def probe_openai_endpoint(api_key: str, base_url: str = "", timeout_sec: float = 8.0) -> tuple[bool, list[str], str]:
+    """Probes GET /models to verify authentication & discover permitted models on OpenAI/compatible endpoints."""
+    import requests
+
+    clean_base = (base_url or config_manager.get_openai_base_url()).strip().rstrip("/")
+    if clean_base.endswith("/chat/completions"):
+        clean_base = clean_base[: -len("/chat/completions")]
+    models_url = f"{clean_base}/models"
+    headers = {"Content-Type": "application/json"}
+    if api_key and api_key.lower() not in {"ollama", "local", "none"}:
+        headers["Authorization"] = f"Bearer {api_key}"
+    elif api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        resp = requests.get(models_url, headers=headers, timeout=timeout_sec)
+        if resp.status_code == 401:
+            return False, [], "HTTP 401 Unauthorized"
+        if resp.status_code == 200:
+            data = resp.json() if resp.content else {}
+            ids = [str(item.get("id", "")).strip() for item in (data.get("data") or []) if isinstance(item, dict) and item.get("id")]
+            return True, ids[:25], f"HTTP 200 ({len(ids)} models visible)"
+        return False, [], f"HTTP {resp.status_code}"
+    except Exception as exc:
+        return False, [], str(exc)
+
+
+def call_openai_generate(
+    api_key: str,
+    model_name: str,
+    prompt: str,
+    temperature: float = None,
+    base_url: str = "",
+    timeout_ms: int = 25000,
+    return_used_model: bool = False,
+) -> str | tuple[str, str]:
+    """Executes Chat Completions against OpenAI API (Paid/Free) or OpenAI-compatible base_url."""
+    import requests
+
+    clean_base = (base_url or config_manager.get_openai_base_url()).strip().rstrip("/")
+    endpoint = clean_base if clean_base.endswith("/chat/completions") else f"{clean_base}/chat/completions"
+
+    candidates = _openai_candidates_for_base(model_name, clean_base)
+    timeout_sec = max(10.0, float(timeout_ms) / 1000.0)
+    last_err = None
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if "openrouter.ai" in clean_base.lower():
+        headers.setdefault("HTTP-Referer", "https://smgstudio.local")
+        headers.setdefault("X-Title", "SMG Suno Studio Pro")
+
+    for candidate in candidates:
+        try:
+            low_m = candidate.lower()
+            is_reasoning = low_m.startswith(("o1", "o3", "o4", "gpt-5"))
+            payload = {
+                "model": candidate,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if is_reasoning:
+                payload["max_completion_tokens"] = 4096
+            else:
+                payload["temperature"] = float(temperature if temperature is not None else 0.78)
+                payload["max_tokens"] = 4096
+
+            resp = requests.post(endpoint, headers=headers, json=payload, timeout=timeout_sec)
+
+            # Retry once with max_completion_tokens / default temperature if endpoint rejects max_tokens
+            if resp.status_code == 400 and any(k in resp.text for k in ("max_tokens", "max_completion_tokens", "temperature")):
+                compat_payload = {
+                    "model": candidate,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_completion_tokens": 4096,
+                }
+                resp = requests.post(endpoint, headers=headers, json=compat_payload, timeout=timeout_sec)
+
+            if resp.status_code == 401:
+                raise RuntimeError("OPENAI_INVALID_KEY: HTTP 401 Unauthorized — Invalid OpenAI API Key.")
+            if resp.status_code == 402:
+                last_err = RuntimeError(f"OPENAI_BILLING_ZERO: HTTP 402 Insufficient Balance — {resp.text[:200]}")
+                continue
+            if resp.status_code == 429:
+                body_low = resp.text.lower()
+                if any(k in body_low for k in ("insufficient_quota", "exceeded your current quota", "billing")):
+                    last_err = RuntimeError(f"OPENAI_BILLING_ZERO: HTTP 429 Free/No-Credit Quota — {resp.text[:220]}")
+                else:
+                    last_err = RuntimeError(f"OPENAI_QUOTA_429: HTTP 429 — {resp.text[:200]}")
+                continue
+            if resp.status_code in (400, 403, 404):
+                last_err = RuntimeError(f"OPENAI_HTTP_{resp.status_code}: {resp.text[:220]}")
+                continue
+            if resp.status_code >= 500:
+                last_err = RuntimeError(f"OPENAI_SERVER_{resp.status_code}: {resp.text[:200]}")
+                continue
+
+            data = resp.json()
+            choices = data.get("choices") or []
+            if choices:
+                msg = (choices[0].get("message") or {}).get("content")
+                if isinstance(msg, str) and msg.strip():
+                    out_txt = msg.strip()
+                    return (out_txt, candidate) if return_used_model else out_txt
+        except Exception as e:
+            last_err = e
+            if "OPENAI_INVALID_KEY" in str(e) or "401" in str(e):
+                raise last_err
+            continue
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("Failed to generate content from OpenAI API.")
+
+
+def _claude_candidates_for_base(model_name: str) -> list[str]:
+    candidates: list[str] = []
+    if model_name and str(model_name).lower().startswith("claude-"):
+        candidates.append(model_name)
+    for alt in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"):
+        if alt not in candidates:
+            candidates.append(alt)
+    return candidates
+
+
+def probe_claude_endpoint(api_key: str, base_url: str = "", timeout_sec: float = 8.0) -> tuple[bool, list[str], str]:
+    """Probes GET /models on Anthropic Claude API to verify auth & discover active Claude models."""
+    import requests
+
+    clean_base = (base_url or config_manager.get_claude_base_url()).strip().rstrip("/")
+    if clean_base.endswith("/messages"):
+        clean_base = clean_base[: -len("/messages")]
+    models_url = f"{clean_base}/models"
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": str(api_key or "").strip(),
+        "anthropic-version": "2023-06-01",
+    }
+    try:
+        resp = requests.get(models_url, headers=headers, timeout=timeout_sec)
+        if resp.status_code == 401:
+            return False, [], "HTTP 401 Unauthorized"
+        if resp.status_code == 200:
+            data = resp.json() if resp.content else {}
+            ids = [str(item.get("id", "")).strip() for item in (data.get("data") or []) if isinstance(item, dict) and item.get("id")]
+            return True, ids[:25], f"HTTP 200 ({len(ids)} Claude models visible)"
+        return False, [], f"HTTP {resp.status_code}"
+    except Exception as exc:
+        return False, [], str(exc)
+
+
+def call_claude_generate(
+    api_key: str,
+    model_name: str,
+    prompt: str,
+    temperature: float = None,
+    base_url: str = "",
+    timeout_ms: int = 25000,
+    return_used_model: bool = False,
+) -> str | tuple[str, str]:
+    """Executes Anthropic Messages API calls against Claude (api.anthropic.com or custom base URL)."""
+    import requests
+
+    clean_base = (base_url or config_manager.get_claude_base_url()).strip().rstrip("/")
+    endpoint = clean_base if clean_base.endswith("/messages") else f"{clean_base}/messages"
+    candidates = _claude_candidates_for_base(model_name)
+    timeout_sec = max(10.0, float(timeout_ms) / 1000.0)
+    last_err = None
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": str(api_key or "").strip(),
+        "anthropic-version": "2023-06-01",
+    }
+
+    for candidate in candidates:
+        try:
+            payload = {
+                "model": candidate,
+                "max_tokens": 4096,
+                "temperature": float(temperature if temperature is not None else 0.78),
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            resp = requests.post(endpoint, headers=headers, json=payload, timeout=timeout_sec)
+            body_low = resp.text.lower()
+            if resp.status_code == 401:
+                raise RuntimeError("CLAUDE_INVALID_KEY: HTTP 401 Unauthorized — Invalid Anthropic Claude API Key.")
+            if resp.status_code == 402 or (resp.status_code == 400 and any(k in body_low for k in ("credit balance is too low", "billing", "insufficient credits"))):
+                last_err = RuntimeError(f"CLAUDE_BILLING_ZERO: No Active Credits — {resp.text[:220]}")
+                continue
+            if resp.status_code == 429:
+                last_err = RuntimeError(f"CLAUDE_QUOTA_429: HTTP 429 — {resp.text[:200]}")
+                continue
+            if resp.status_code in (400, 403, 404):
+                last_err = RuntimeError(f"CLAUDE_HTTP_{resp.status_code}: {resp.text[:220]}")
+                continue
+            if resp.status_code >= 500:
+                last_err = RuntimeError(f"CLAUDE_SERVER_{resp.status_code}: {resp.text[:200]}")
+                continue
+
+            data = resp.json()
+            blocks = data.get("content") or []
+            parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+            out_txt = "\n".join(parts).strip()
+            if out_txt:
+                return (out_txt, candidate) if return_used_model else out_txt
+        except Exception as e:
+            last_err = e
+            if "CLAUDE_INVALID_KEY" in str(e) or "401" in str(e):
+                raise last_err
+            continue
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("Failed to generate content from Claude API.")
+
+
+def generate_with_claude(
+    prompt: str,
+    model_name: str = None,
+    on_retry=None,
+    temperature: float = None,
+    timeout_ms: int = 25000,
+) -> str:
+    """Executes Claude generation via configured Anthropic key pool or OpenRouter fallback."""
+    keys = config_manager.get_claude_api_keys()
+    clean_base = config_manager.get_claude_base_url()
+    target_model = model_name if (model_name and is_claude_model(model_name)) else "claude-sonnet-5-5"
+
+    if not keys:
+        o_base = config_manager.get_openai_base_url().lower()
+        if "openrouter.ai" in o_base and config_manager.get_openai_api_keys():
+            or_model = f"anthropic/{target_model}" if "/" not in target_model else target_model
+            return generate_with_openai(prompt, model_name=or_model, on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms)
+        raise ValueError("No Anthropic Claude API Key configured.")
+
+    start_key = config_manager.get_next_claude_api_key()
+    ordered_keys = [start_key] + [k for k in keys if k != start_key]
+    ordered_keys = [k for k in ordered_keys if k] or keys
+
+    last_err = None
+    for idx, key in enumerate(ordered_keys):
+        try:
+            return call_claude_generate(
+                api_key=key,
+                model_name=target_model,
+                prompt=prompt,
+                temperature=temperature,
+                base_url=clean_base,
+                timeout_ms=timeout_ms,
+            )
+        except Exception as e:
+            last_err = e
+            err_msg = str(e)
+            if ("CLAUDE_QUOTA_429" in err_msg or "CLAUDE_BILLING_ZERO" in err_msg or "429" in err_msg) and idx < len(ordered_keys) - 1:
+                if on_retry:
+                    on_retry(f"Claude rate/credit limit on key {idx + 1}. Auto-switching to key {idx + 2}/{len(ordered_keys)}...")
+                continue
+            if "CLAUDE_INVALID_KEY" in err_msg or "401" in err_msg:
+                raise last_err
+            if idx < len(ordered_keys) - 1:
+                continue
+            raise last_err
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("Failed to generate content with configured Claude API keys.")
+
+
+def _filter_and_rank_chat_models(raw_ids: list[str], provider: str, base_url: str = "") -> list[str]:
+    """Filters out audio/embedding/image-only endpoints and ranks chat-capable Free/Paid models first."""
+    skip_tokens = (
+        "embedding", "whisper", "tts", "dall-e", "gpt-image", "moderation",
+        "babbage", "davinci", "realtime", "transcribe", "search-", "imagen", "veo", "lyria",
+        "-live", "robotics",
+    )
+    cleaned: list[str] = []
+    for mid in raw_ids:
+        m = str(mid or "").strip()
+        if not m or m in cleaned:
+            continue
+        low = m.lower()
+        if any(tok in low for tok in skip_tokens):
+            continue
+        cleaned.append(m)
+
+    def _score(m: str) -> tuple[int, str]:
+        ml = m.lower()
+        if provider == "claude":
+            if "sonnet" in ml:
+                return (0, ml)
+            if "haiku" in ml:
+                return (1, ml)
+            if "opus" in ml:
+                return (2, ml)
+            return (3, ml)
+        if provider == "gemini":
+            for idx, pref in enumerate((
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-flash-lite-latest",
+                "gemini-4-neon",
+                "gemini-4-carbon",
+                "gemini-flash-latest",
+                "gemini-2.5-flash",
+                "gemini-3-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-pro-latest",
+            )):
+                if pref in ml:
+                    return (idx, ml)
+            return (30, ml)
+        if "openrouter" in base_url.lower() and ":free" in ml:
+            return (0, ml)
+        for idx, pref in enumerate(("gpt-5", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "anthropic/claude", "llama-3.3", "gemini-")):
+            if pref in ml:
+                return (idx + 1, ml)
+        return (50, ml)
+
+    cleaned.sort(key=_score)
+    return cleaned[:25]
+
+
+def detect_api_models_and_tier(
+    api_key: str = "",
+    base_url: str = "",
+    provider: str = "auto",
+    preferred_model: str = "",
+    timeout_sec: float = 10.0,
+) -> dict:
+    """
+    Auto-detects active provider, Free vs. Paid account tier, and live permitted models from
+    OpenAI / Anthropic Claude / OpenRouter / GitHub Models / Groq / Ollama / Gemini endpoints.
+    """
+    import requests
+
+    start_t = time.time()
+    fp = detect_provider_from_key(api_key=api_key, base_url=base_url, model_name=preferred_model)
+    eff_provider = fp["provider"] if provider == "auto" else str(provider).lower()
+    eff_base = (base_url or fp.get("base_url") or "").strip().rstrip("/")
+    raw_k = str(api_key or "").strip()
+
+    if eff_provider == "claude":
+        keys = parse_claude_keys(raw_k)
+        use_key = keys[0] if keys else raw_k
+        eff_base = eff_base or DEFAULT_CLAUDE_BASE_URL
+        auth_ok, vis_raw, probe_note = probe_claude_endpoint(use_key, base_url=eff_base, timeout_sec=min(8.0, timeout_sec))
+        models = _filter_and_rank_chat_models(vis_raw, "claude", eff_base)
+        probe_model = preferred_model if (preferred_model and is_claude_model(preferred_model)) else (models[0] if models else "claude-sonnet-5-5")
+        try:
+            _, actual_m = call_claude_generate(
+                use_key, probe_model, "Ping. Reply OK.", base_url=eff_base, timeout_ms=int(timeout_sec * 1000), return_used_model=True
+            )
+            if actual_m and actual_m not in models:
+                models.insert(0, actual_m)
+            return {
+                "ok": True,
+                "auth_valid": True,
+                "provider": "claude",
+                "tier": "PAID / Active Credits (Claude API)",
+                "working_model": actual_m,
+                "models": models or [actual_m],
+                "base_url": eff_base,
+                "latency_sec": round(time.time() - start_t, 2),
+                "note": probe_note or "Messages API Verified",
+                "error_category": "",
+            }
+        except Exception as exc:
+            err_s = str(exc)
+            cat = "invalid_key" if ("401" in err_s or "CLAUDE_INVALID_KEY" in err_s) else (
+                "billing_zero" if ("CLAUDE_BILLING_ZERO" in err_s or "402" in err_s) else "general_error"
+            )
+            tier = "$0 Credit / Billing Required (Claude)" if cat == "billing_zero" else (
+                "Invalid Key (401)" if cat == "invalid_key" else fp["tier"]
+            )
+            return {
+                "ok": False,
+                "auth_valid": auth_ok,
+                "provider": "claude",
+                "tier": tier,
+                "working_model": probe_model if auth_ok else "",
+                "models": models,
+                "base_url": eff_base,
+                "latency_sec": round(time.time() - start_t, 2),
+                "note": err_s[:240],
+                "error_category": cat,
+            }
+
+    if eff_provider == "openai":
+        keys = parse_openai_keys(raw_k)
+        use_key = keys[0] if keys else raw_k
+        if not use_key and is_local_openai_base(eff_base):
+            use_key = "ollama"
+        eff_base = eff_base or DEFAULT_OPENAI_BASE_URL
+        auth_ok, vis_raw, probe_note = probe_openai_endpoint(use_key, base_url=eff_base, timeout_sec=min(8.0, timeout_sec))
+        models = _filter_and_rank_chat_models(vis_raw, "openai", eff_base)
+
+        # Optional OpenRouter credit/tier lookup
+        or_tier = ""
+        if "openrouter.ai" in eff_base.lower() and use_key:
+            try:
+                kr = requests.get(
+                    "https://openrouter.ai/api/v1/auth/key",
+                    headers={"Authorization": f"Bearer {use_key}"},
+                    timeout=5.0,
+                )
+                if kr.status_code == 200:
+                    kd = (kr.json() or {}).get("data") or {}
+                    if kd.get("is_free_tier"):
+                        or_tier = "FREE Tier (OpenRouter :free Models)"
+                    else:
+                        rem = kd.get("limit_remaining")
+                        or_tier = f"PAID Credits OpenRouter (Remaining: ${rem})" if rem is not None else "PAID OpenRouter Account"
+            except Exception:
+                pass
+
+        is_local = is_local_openai_base(eff_base)
+        is_free_host = any(h in eff_base.lower() for h in ("models.github.ai", "openrouter.ai", "api.groq.com"))
+        probe_model = (
+            preferred_model
+            if (preferred_model and (is_openai_model(preferred_model) or not ("api.openai.com" in eff_base.lower())))
+            else (models[0] if models else _default_model_for_base(eff_base))
+        )
+        try:
+            _, actual_m = call_openai_generate(
+                use_key, probe_model, "Ping. Reply OK.", base_url=eff_base, timeout_ms=int(timeout_sec * 1000), return_used_model=True
+            )
+            if actual_m and actual_m not in models:
+                models.insert(0, actual_m)
+            if is_local:
+                tier = "FREE Local Runtime (Ollama / LM Studio)"
+            elif or_tier:
+                tier = or_tier
+            elif is_free_host:
+                tier = f"FREE Tier ({fp['label']})"
+            elif actual_m.endswith(":free"):
+                tier = "FREE Model (:free)"
+            else:
+                tier = "PAID / Active Credits (OpenAI)"
+            return {
+                "ok": True,
+                "auth_valid": True,
+                "provider": "openai",
+                "tier": tier,
+                "working_model": actual_m,
+                "models": models or [actual_m],
+                "base_url": eff_base,
+                "latency_sec": round(time.time() - start_t, 2),
+                "note": probe_note or "Chat Completions Verified",
+                "error_category": "",
+            }
+        except Exception as exc:
+            err_s = str(exc)
+            cat = "invalid_key" if ("401" in err_s or "OPENAI_INVALID_KEY" in err_s) else (
+                "billing_zero" if ("OPENAI_BILLING_ZERO" in err_s or "402" in err_s or "insufficient_quota" in err_s.lower()) else (
+                    "quota_exhausted" if "429" in err_s else "general_error"
+                )
+            )
+            tier = "FREE / $0 Credit Quota (Add Credits or Switch to Free Host)" if cat == "billing_zero" else (
+                "Invalid Key (401)" if cat == "invalid_key" else fp["tier"]
+            )
+            return {
+                "ok": False,
+                "auth_valid": auth_ok,
+                "provider": "openai",
+                "tier": tier,
+                "working_model": models[0] if (auth_ok and models) else "",
+                "models": models,
+                "base_url": eff_base,
+                "latency_sec": round(time.time() - start_t, 2),
+                "note": err_s[:240],
+                "error_category": cat,
+            }
+
+    # Gemini live model discovery + 1-token ping
+    from app.config import parse_api_keys
+    g_keys = parse_api_keys(raw_k)
+    g_key = g_keys[0] if g_keys else raw_k
+    try:
+        from google import genai
+        from google.genai import types
+        client = genai.Client(api_key=g_key, http_options=types.HttpOptions(timeout=int(timeout_sec * 1000)))
+        vis_g: list[str] = []
+        try:
+            for item in client.models.list():
+                mid = str(getattr(item, "name", "") or "").replace("models/", "").strip()
+                if mid and "gemini" in mid.lower() and not any(s in mid.lower() for s in ("embedding", "imagen", "veo", "lyria", "tts")):
+                    vis_g.append(mid)
+        except Exception:
+            pass
+        models = _filter_and_rank_chat_models(vis_g, "gemini", "") or [
+            "gemini-flash-lite-latest",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-3-flash-preview",
+            "gemini-pro-latest",
+        ]
+        probe_m = preferred_model if (preferred_model and preferred_model.startswith("gemini")) else models[0]
+        call_gemini_generate(client, probe_m, "Ping. Reply OK.")
+        return {
+            "ok": True,
+            "auth_valid": True,
+            "provider": "gemini",
+            "tier": "FREE + Pay-As-You-Go (Google Gemini)",
+            "working_model": probe_m,
+            "models": models,
+            "base_url": "",
+            "latency_sec": round(time.time() - start_t, 2),
+            "note": f"HTTP 200 ({len(models)} Gemini models visible)",
+            "error_category": "",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "auth_valid": False,
+            "provider": "gemini",
+            "tier": "Gemini Key Error / Quota",
+            "working_model": "",
+            "models": [],
+            "base_url": "",
+            "latency_sec": round(time.time() - start_t, 2),
+            "note": str(exc)[:240],
+            "error_category": "general_error",
+        }
+
+
+def generate_with_openai(
+    prompt: str,
+    model_name: str = None,
+    on_retry=None,
+    temperature: float = None,
+    timeout_ms: int = 25000,
+) -> str:
+    """Executes OpenAI text generation using configured OpenAI key rotation pool."""
+    keys = config_manager.get_openai_api_keys()
+    clean_base = config_manager.get_openai_base_url()
+    if not keys:
+        if is_local_openai_base(clean_base):
+            keys = ["ollama"]
+        else:
+            raise ValueError("No OpenAI API Key configured.")
+
+    is_official = "api.openai.com" in clean_base.lower()
+    if model_name and (is_openai_model(model_name) or not is_official):
+        target_model = model_name
+    else:
+        target_model = _default_model_for_base(clean_base)
+
+    start_key = config_manager.get_next_openai_api_key()
+    ordered_keys = [start_key] + [k for k in keys if k != start_key]
+    ordered_keys = [k for k in ordered_keys if k] or keys
+
+    last_err = None
+    for idx, key in enumerate(ordered_keys):
+        try:
+            return call_openai_generate(
+                api_key=key,
+                model_name=target_model,
+                prompt=prompt,
+                temperature=temperature,
+                base_url=clean_base,
+                timeout_ms=timeout_ms,
+            )
+        except Exception as e:
+            last_err = e
+            err_msg = str(e)
+            if ("OPENAI_QUOTA_429" in err_msg or "OPENAI_BILLING_ZERO" in err_msg or "429" in err_msg) and idx < len(ordered_keys) - 1:
+                if on_retry:
+                    on_retry(f"OpenAI rate/quota limit on key {idx + 1}. Auto-switching to key {idx + 2}/{len(ordered_keys)}...")
+                continue
+            if "OPENAI_INVALID_KEY" in err_msg or "401" in err_msg:
+                raise last_err
+            if idx < len(ordered_keys) - 1:
+                continue
+            raise last_err
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("Failed to generate content with configured OpenAI API keys.")
+
+
 def generate_with_gemini(prompt: str, model_name: str = None, on_retry=None, temperature: float = None, timeout_ms: int = 25000) -> str:
     """
-    Executes content generation using the configured multi-API key rotation pool.
-    Balances load across active keys and automatically switches to the next available key
-    if a 429 (RESOURCE_EXHAUSTED / quota limit) error is encountered.
+    Unified Cloud AI Generator (Google Gemini Pool + OpenAI GPT Pool + Anthropic Claude Pool):
+    - Routes directly to Anthropic Claude when a Claude model (claude-*) is selected.
+    - Routes directly to OpenAI / OpenRouter / GitHub / Groq / Ollama when an OpenAI-compat model is selected.
+    - Routes to Gemini multi-key rotation pool when a Gemini model is selected, with seamless fallback
+      to OpenAI or Claude if Gemini keys are absent or quota is exhausted.
     """
+    if not model_name:
+        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+
+    if is_claude_model(model_name):
+        return generate_with_claude(
+            prompt, model_name=model_name, on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+        )
+
+    if is_openai_model(model_name):
+        return generate_with_openai(
+            prompt, model_name=model_name, on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+        )
+
     from google import genai
     from google.genai import types
 
     keys = config_manager.get_api_keys()
     if not keys:
+        if config_manager.get_openai_api_keys():
+            if on_retry:
+                on_retry("No Gemini key set — routing automatically to OpenAI GPT...")
+            return generate_with_openai(
+                prompt, model_name="gpt-4.1-mini", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+            )
+        if config_manager.get_claude_api_keys():
+            if on_retry:
+                on_retry("No Gemini key set — routing automatically to Anthropic Claude...")
+            return generate_with_claude(
+                prompt, model_name="claude-sonnet-5-5", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+            )
         raise ValueError("No Gemini API Key configured.")
-
-    if not model_name:
-        model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
 
     # Start with next round-robin key, then try remaining keys in pool
     start_key = config_manager.get_next_api_key()
@@ -414,6 +802,14 @@ def generate_with_gemini(prompt: str, model_name: str = None, on_retry=None, tem
     ordered_keys = [k for k in ordered_keys if k and not any(d in k.lower() for d in ["demo", "sample", "xyz123"])]
 
     if not ordered_keys:
+        if config_manager.get_openai_api_keys():
+            return generate_with_openai(
+                prompt, model_name="gpt-4.1-mini", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+            )
+        if config_manager.get_claude_api_keys():
+            return generate_with_claude(
+                prompt, model_name="claude-sonnet-5-5", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+            )
         raise ValueError("No valid Gemini API Key configured.")
 
     last_err = None
@@ -435,6 +831,24 @@ def generate_with_gemini(prompt: str, model_name: str = None, on_retry=None, tem
                 raise last_err
             if idx < len(ordered_keys) - 1:
                 continue
+            if config_manager.get_openai_api_keys():
+                try:
+                    if on_retry:
+                        on_retry("Gemini quota/service busy — falling back seamlessly to OpenAI GPT...")
+                    return generate_with_openai(
+                        prompt, model_name="gpt-4.1-mini", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+                    )
+                except Exception:
+                    pass
+            if config_manager.get_claude_api_keys():
+                try:
+                    if on_retry:
+                        on_retry("Gemini quota/service busy — falling back seamlessly to Anthropic Claude...")
+                    return generate_with_claude(
+                        prompt, model_name="claude-sonnet-5-5", on_retry=on_retry, temperature=temperature, timeout_ms=timeout_ms
+                    )
+                except Exception:
+                    pass
             raise last_err
 
     if last_err:
@@ -444,22 +858,169 @@ def generate_with_gemini(prompt: str, model_name: str = None, on_retry=None, tem
 
 class ConnectionTestWorker(QThread):
     """
-    Dedicated Non-Blocking Background Worker for testing Google Gemini API Keys.
-    Runs off the main thread with a strict 10s timeout to completely prevent UI freezing.
-    Automatically tests model availability and falls back to canonical models if needed.
+    Dedicated Non-Blocking Background Worker for testing Google Gemini or OpenAI API Keys.
+    Runs off the main thread with a strict timeout to prevent UI freezing.
     """
     status_update = pyqtSignal(str)
     finished_success = pyqtSignal(str, str, float, int)  # response_text, active_model, latency_sec, pool_count
     finished_error = pyqtSignal(str, str)                # error_message, error_category
 
-    def __init__(self, key: str = "", model: str = "gemini-flash-lite-latest", parent=None):
+    def __init__(self, key: str = "", model: str = "gemini-flash-lite-latest", parent=None, provider: str = "auto", base_url: str = ""):
         super().__init__(parent)
         self.key = key
         self.model = model or "gemini-flash-lite-latest"
+        self.provider = str(provider or "auto").lower()
+        self.base_url = str(base_url or "").strip()
+
+    def _run_openai_test(self):
+        clean_base = (self.base_url or config_manager.get_openai_base_url()).strip().rstrip("/") or DEFAULT_OPENAI_BASE_URL
+        parsed = parse_openai_keys(self.key)
+        test_key = parsed[0] if parsed else (self.key.strip() if self.key else "")
+        if not test_key and is_local_openai_base(clean_base):
+            test_key = "ollama"
+        pool_count = len(parsed) if parsed else (1 if test_key else 0)
+        if not test_key:
+            self.finished_error.emit(
+                "សូមបញ្ចូល ឬ Paste OpenAI / Free API Key មុននឹងធ្វើតេស្ត។\n"
+                "Please enter an OpenAI Paid Key (sk-...), Free GitHub/OpenRouter/Groq key, or select Local Ollama Free before testing.",
+                "missing_key",
+            )
+            return
+
+        is_official = "api.openai.com" in clean_base.lower()
+        if self.model and (is_openai_model(self.model) or not is_official):
+            test_model = self.model
+        else:
+            test_model = _default_model_for_base(clean_base)
+
+        tier_label = "OpenAI API" if is_official else f"Free/Compat Endpoint ({clean_base})"
+        self.status_update.emit(f"Connecting to {tier_label} ({test_model})...")
+        start_time = time.time()
+        try:
+            resp_text, actual_model = call_openai_generate(
+                api_key=test_key,
+                model_name=test_model,
+                prompt="Ping. Respond with 'Connection Verified'.",
+                base_url=clean_base,
+                timeout_ms=15000,
+                return_used_model=True,
+            )
+            latency = round(time.time() - start_time, 2)
+            self.finished_success.emit(resp_text or "Connection Verified", actual_model or test_model, latency, pool_count)
+        except Exception as e:
+            err_msg = str(e)
+            if "OPENAI_INVALID_KEY" in err_msg or "401" in err_msg:
+                self.finished_error.emit(
+                    "OpenAI / Endpoint API Key មិនត្រឹមត្រូវ (401 Unauthorized):\n\n"
+                    f"Endpoint: {clean_base}\n"
+                    "• Paid OpenAI: check key (sk-... / sk-proj-...) at platform.openai.com/api-keys\n"
+                    "• Free Endpoints: verify GitHub PAT (github_pat_...), OpenRouter (sk-or-...), or Groq (gsk_...) token.",
+                    "invalid_key",
+                )
+            elif "OPENAI_BILLING_ZERO" in err_msg or "insufficient_quota" in err_msg.lower() or "402" in err_msg:
+                auth_ok, vis_models, _probe_note = probe_openai_endpoint(test_key, base_url=clean_base, timeout_sec=6.0)
+                auth_line = (
+                    f"✓ Key Authenticated Valid ({len(vis_models)} models visible)"
+                    if auth_ok else "Key accepted, billing balance required"
+                )
+                self.finished_error.emit(
+                    f"OpenAI Free / $0 Quota Limit ({auth_line}):\n\n"
+                    "Your OpenAI account key reached Free Tier / $0 credit quota (HTTP 429 insufficient_quota).\n\n"
+                    "How to connect:\n"
+                    "1. OpenAI PAID: Add $5+ prepaid credits at platform.openai.com/settings/organization/billing.\n"
+                    "2. OpenAI FREE Alternative (1-Click): Choose 'GitHub Models FREE (GPT-4o-mini / GPT-4.1)', "
+                    "'OpenRouter FREE', 'Groq FREE', or 'Local Ollama FREE' in the Tier/Endpoint dropdown!",
+                    "billing_zero",
+                )
+            elif "429" in err_msg or "quota" in err_msg.lower():
+                self.finished_error.emit(
+                    f"OpenAI Rate Limit / Quota Burst (429 — Active key hit RPM/TPM limit):\n\n{err_msg}",
+                    "quota_exhausted",
+                )
+            else:
+                self.finished_error.emit(f"Could not connect to OpenAI / Compatible API ({clean_base}):\n\n{err_msg}", "general_error")
+
+    def _run_claude_test(self):
+        clean_base = (self.base_url or config_manager.get_claude_base_url()).strip().rstrip("/") or DEFAULT_CLAUDE_BASE_URL
+        parsed = parse_claude_keys(self.key)
+        test_key = parsed[0] if parsed else (self.key.strip() if self.key else "")
+        pool_count = len(parsed) if parsed else (1 if test_key else 0)
+        if not test_key:
+            self.finished_error.emit(
+                "Please enter an Anthropic Claude API Key (sk-ant-...) before testing.\n"
+                "Tip: For free/mixed Claude routing, select 'Claude via OpenRouter' in the Tier/Mode preset.",
+                "missing_key",
+            )
+            return
+
+        test_model = self.model if (self.model and is_claude_model(self.model)) else "claude-sonnet-5-5"
+        self.status_update.emit(f"Connecting to Anthropic Claude API ({test_model})...")
+        start_time = time.time()
+        try:
+            resp_text, actual_model = call_claude_generate(
+                api_key=test_key,
+                model_name=test_model,
+                prompt="Ping. Respond with 'Connection Verified'.",
+                base_url=clean_base,
+                timeout_ms=15000,
+                return_used_model=True,
+            )
+            latency = round(time.time() - start_time, 2)
+            self.finished_success.emit(resp_text or "Connection Verified", actual_model or test_model, latency, pool_count)
+        except Exception as e:
+            err_msg = str(e)
+            if "CLAUDE_INVALID_KEY" in err_msg or "401" in err_msg:
+                self.finished_error.emit(
+                    "Anthropic Claude API Key Invalid (401 Unauthorized):\n\n"
+                    "Verify your key (sk-ant-api03-...) at console.anthropic.com/settings/keys.",
+                    "invalid_key",
+                )
+            elif "CLAUDE_BILLING_ZERO" in err_msg or "402" in err_msg:
+                auth_ok, vis_models, _ = probe_claude_endpoint(test_key, base_url=clean_base, timeout_sec=6.0)
+                auth_line = f"✓ Key Authenticated ({len(vis_models)} Claude models visible)" if auth_ok else "Key requires billing credits"
+                self.finished_error.emit(
+                    f"Claude $0 Credit / Billing Required ({auth_line}):\n\n"
+                    "Official api.anthropic.com requires prepaid credits.\n"
+                    "Options:\n"
+                    "1. Paid: Add credits at console.anthropic.com/settings/billing.\n"
+                    "2. Free Alternative: Choose 'OpenRouter FREE' / 'GitHub Models FREE' / 'Groq FREE' in Tier/Mode.",
+                    "billing_zero",
+                )
+            elif "429" in err_msg:
+                self.finished_error.emit(f"Claude Rate Limit (429): {err_msg}", "quota_exhausted")
+            else:
+                self.finished_error.emit(f"Could not connect to Claude API ({clean_base}):\n\n{err_msg}", "general_error")
 
     def run(self):
         import time
         from app.config import parse_api_keys
+
+        raw_k = (self.key or "").strip()
+        use_claude = (
+            self.provider == "claude"
+            or (
+                self.provider == "auto"
+                and (is_claude_model(self.model) or raw_k.startswith("sk-ant-") or "anthropic.com" in self.base_url.lower())
+            )
+        )
+        if use_claude:
+            self._run_claude_test()
+            return
+
+        use_openai = (
+            self.provider == "openai"
+            or (
+                self.provider == "auto"
+                and (
+                    is_openai_model(self.model)
+                    or is_local_openai_base(self.base_url)
+                    or raw_k.startswith(("sk-", "github_pat_", "ghp_", "gsk_"))
+                )
+            )
+        )
+        if use_openai:
+            self._run_openai_test()
+            return
 
         parsed = parse_api_keys(self.key)
         test_key = parsed[0] if parsed else (self.key.strip() if self.key else "")
@@ -481,6 +1042,10 @@ class ConnectionTestWorker(QThread):
         http_opts = types.HttpOptions(timeout=15000)
         canonical_fallbacks = [
             "gemini-flash-lite-latest",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-4-neon",
+            "gemini-4-carbon",
             "gemini-flash-latest",
             "gemini-2.5-flash",
             "gemini-3-flash-preview",
@@ -582,6 +1147,42 @@ class ConnectionTestWorker(QThread):
             )
         else:
             self.finished_error.emit(f"Could not connect to Gemini API:\n\n{err_msg}", "general_error")
+
+
+class ModelDetectWorker(QThread):
+    """Non-blocking background worker that probes live models and Free vs Paid tier status."""
+    finished_detect = pyqtSignal(dict)
+
+    def __init__(self, key: str = "", base_url: str = "", provider: str = "auto", preferred_model: str = "", parent=None):
+        super().__init__(parent)
+        self.key = key
+        self.base_url = base_url
+        self.provider = provider
+        self.preferred_model = preferred_model
+
+    def run(self):
+        try:
+            res = detect_api_models_and_tier(
+                api_key=self.key,
+                base_url=self.base_url,
+                provider=self.provider,
+                preferred_model=self.preferred_model,
+                timeout_sec=10.0,
+            )
+            self.finished_detect.emit(res)
+        except Exception as exc:
+            self.finished_detect.emit({
+                "ok": False,
+                "auth_valid": False,
+                "provider": self.provider,
+                "tier": "Detection Error",
+                "working_model": "",
+                "models": [],
+                "base_url": self.base_url,
+                "latency_sec": 0.0,
+                "note": str(exc)[:220],
+                "error_category": "general_error",
+            })
 
 
 class LocalCodeLyricEngine:
@@ -907,8 +1508,8 @@ class GenerateLyricWorker(QThread):
     def run(self):
         from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
 
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, prov_name, pool_cnt = has_cloud_ai_for_model(model_name)
 
         genre = self.params.get("genre", "Pop & Synthpop")
         region = self.params.get("region", "North America & Global Pop")
@@ -963,7 +1564,7 @@ class GenerateLyricWorker(QThread):
             return cur_t, cur_l
 
         # Check if Local Code Engine is selected or no API Key is configured
-        if not keys or model_name == "local-code-engine" or self.params.get("demo_only"):
+        if not has_cloud or model_name == "local-code-engine" or self.params.get("demo_only"):
             self.status_update.emit("⚡ Composing unique lyrics with Built-in Local Anti-Duplication Engine...")
             time.sleep(0.25)
             title, lyrics = LocalCodeLyricEngine.compose_song(self.params)
@@ -971,8 +1572,8 @@ class GenerateLyricWorker(QThread):
             self.finished.emit(title, lyrics)
             return
 
-        pool_str = f" (Key Pool: {len(keys)} active)" if len(keys) > 1 else ""
-        self.status_update.emit(f"Connecting to Gemini ({model_name}){pool_str}...")
+        pool_str = f" (Key Pool: {pool_cnt} active)" if pool_cnt > 1 else ""
+        self.status_update.emit(f"Connecting to {prov_name} ({model_name}){pool_str}...")
         try:
             system_prompt = build_system_prompt(
                 region=region,
@@ -1032,10 +1633,10 @@ class RewriteWorker(QThread):
         self.genre = genre
 
     def run(self):
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model_name)
 
-        if not keys or model_name == "local-code-engine":
+        if not has_cloud or model_name == "local-code-engine":
             time.sleep(0.25)
             self.finished.emit(LocalCodeLyricEngine.rewrite_lyrics(self.selected_text, self.instruction, self.genre))
             return
@@ -1069,10 +1670,10 @@ class RhymeWorker(QThread):
         self.genre = genre
 
     def run(self):
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model_name)
 
-        if not keys or model_name == "local-code-engine":
+        if not has_cloud or model_name == "local-code-engine":
             self.finished.emit(LocalCodeLyricEngine.find_rhymes(self.word, self.genre))
             return
 
@@ -1104,10 +1705,10 @@ class SunoPromptWorker(QThread):
         self.lyrics_sample = lyrics_sample
 
     def run(self):
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model_name)
 
-        if not keys or model_name == "local-code-engine":
+        if not has_cloud or model_name == "local-code-engine":
             self.finished.emit(LocalCodeLyricEngine.build_suno_prompt(self.genre, self.region, self.mood, self.lyrics_sample))
             return
 
@@ -1149,10 +1750,10 @@ class DeepenLyricWorker(QThread):
         self.depth_mode = depth_mode
 
     def run(self):
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model_name)
 
-        if not keys or model_name == "local-code-engine":
+        if not has_cloud or model_name == "local-code-engine":
             time.sleep(0.35)
             from app.humanizer_engine import HumanizerEngine
             h_lyrics = HumanizerEngine.humanize_lyrics_locally(self.lyrics, self.language)
@@ -1243,9 +1844,8 @@ class BatchGenerateWorker(QThread):
         import json
         import re
 
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
-        real_keys = [k for k in keys if k and not any(d in k.lower() for d in ["demo", "sample", "xyz123"]) and len(k) >= 25]
+        has_cloud, prov_name, pool_cnt = has_cloud_ai_for_model(model_name)
 
         # Load Cross-Session Persistent Memory Vault (last 300 titles & chorus hooks)
         from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
@@ -1334,7 +1934,7 @@ class BatchGenerateWorker(QThread):
             return song_obj
 
         # ── 1. Fast Local Code Engine (If local-code-engine selected or no API Key) ──
-        if not real_keys or model_name == "local-code-engine":
+        if not has_cloud or model_name == "local-code-engine":
             self.status_update.emit(f"⚡ Generating {self.count} tracks via Built-in Local Anti-Duplication Code Engine...")
             time.sleep(0.25)
             songs = self._get_demo_batch(self.theme, self.language, self.count, self.diversity_mode, offset=self.offset, existing_titles=all_banned_titles, depth_mode=self.depth_mode, vocal_persona=self.vocal_persona, album_arc=self.album_arc)
@@ -1349,9 +1949,9 @@ class BatchGenerateWorker(QThread):
             self.batch_finished.emit(final_offline)
             return
 
-        # ── 2. Live Gemini API Batch Generation with Anti-Duplication Engine ──
-        pool_badge = f" (Key Pool: {len(real_keys)} active)" if len(real_keys) > 1 else ""
-        self.status_update.emit(f"Connecting to Gemini ({model_name}){pool_badge} with Anti-Duplication Engine ({self.count} Songs)...")
+        # ── 2. Live Cloud AI API Batch Generation (Gemini / OpenAI) with Anti-Duplication Engine ──
+        pool_badge = f" (Key Pool: {pool_cnt} active)" if pool_cnt > 1 else ""
+        self.status_update.emit(f"Connecting to {prov_name} ({model_name}){pool_badge} with Anti-Duplication Engine ({self.count} Songs)...")
         try:
 
             vocal_instruction = "Vocal Arrangement: Mixed lead vocals (male, female, breathy falsetto, raw belt)."
@@ -1614,17 +2214,25 @@ Format:
                         except Exception:
                             pass
 
-                if not chunk_data or not isinstance(chunk_data, list):
-                    chunk_data = self._get_demo_batch(
-                        self.theme, self.language, chunk_len, self.diversity_mode,
-                        offset=self.offset + start_i, existing_titles=rolling_banned_titles,
+                if isinstance(chunk_data, list):
+                    chunk_data = [x for x in chunk_data if isinstance(x, dict)]
+                else:
+                    chunk_data = []
+
+                if len(chunk_data) < chunk_len:
+                    missing = chunk_len - len(chunk_data)
+                    pad_songs = self._get_demo_batch(
+                        self.theme, self.language, missing, self.diversity_mode,
+                        offset=self.offset + start_i + len(chunk_data),
+                        existing_titles=rolling_banned_titles + [str(x.get("title", "")) for x in chunk_data if x.get("title")],
                         depth_mode=self.depth_mode, vocal_persona=self.vocal_persona, album_arc=self.album_arc
                     )
+                    chunk_data.extend(pad_songs[:missing])
 
                 for local_idx, s in enumerate(chunk_data[:chunk_len]):
                     global_i = start_i + local_idx
                     slot_info = chunk_slots[local_idx]
-                    t_val = s.get("title", f"Track {self.offset + global_i + 1}")
+                    t_val = s.get("title", f"Track {global_i + 1}")
                     l_val = s.get("lyrics", "[Verse 1]\n...")
                     has_kh = any('\u1780' <= c <= '\u17ff' for c in t_val + l_val)
                     track_lang = "Khmer" if has_kh else ("Khmer" if (is_both_mode and global_i % 2 == 0) else "English")
@@ -2227,11 +2835,11 @@ class HumanizeApproveWorker(QThread):
 
         from app.humanizer_engine import HumanizerEngine
 
-        keys = config_manager.get_api_keys()
         model_name = config_manager.get("gemini_model", "gemini-flash-lite-latest")
+        has_cloud, _, _ = has_cloud_ai_for_model(model_name)
 
-        # Try Gemini API if key is available
-        if keys:
+        # Try Cloud AI API (Gemini or OpenAI) if key is available
+        if has_cloud:
             try:
                 prompt = HumanizerEngine.build_gemini_humanizer_prompt(title, genre, lyrics, style_prompt, language)
                 raw_res = generate_with_gemini(prompt, model_name).strip()

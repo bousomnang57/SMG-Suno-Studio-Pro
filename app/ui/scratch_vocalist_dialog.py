@@ -7,13 +7,14 @@ interactive timeline playback, pitch/tempo tuning, and vocal audio export.
 import os
 import shutil
 from pathlib import Path
+from typing import Optional
 from PyQt6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QComboBox, QSlider, QProgressBar, QTextEdit,
-    QGroupBox, QFileDialog, QMessageBox, QFrame, QScrollArea,
-    QButtonGroup, QRadioButton
+    QPushButton, QComboBox, QSlider, QTextEdit, QGroupBox,
+    QFileDialog, QMessageBox, QFrame, QScrollArea, QButtonGroup,
+    QRadioButton
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QTimer
+from PyQt6.QtCore import Qt, pyqtSignal, QUrl
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 from app.scratch_vocalist import (
     STUDIO_VOCALISTS, VOCAL_STYLES, ScratchVocalWorker, clean_lyrics_for_vocalist
