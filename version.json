@@ -1,25 +1,25 @@
 {
-  "version": "3.2.0",
+  "version": "3.0.0",
   "name": "SMG Suno Studio Pro",
-  "title_kh": "SMG Suno Studio Pro v3.2.0 — Replace Pro 5-Feature Suite, Pro Song Titles & Zero-Error Portable Build",
-  "title_en": "SMG Suno Studio Pro v3.2.0 — Replace Pro 5-Feature Suite, Pro Song Titles & Zero-Error Portable Build",
-  "release_date": "2026-12-20",
+  "title_kh": "SMG Suno Studio Pro v3.0.0 — Smooth Human Voice Studio, Pro Mastering Suite & 3-Website Multi-Account Pro",
+  "title_en": "SMG Suno Studio Pro v3.0.0 — Smooth Human Voice Studio, Pro Mastering Suite & 3-Website Multi-Account Pro",
+  "release_date": "2026-12-04",
   "min_os_version": "Windows 10 / 11 (64-bit)",
-  "download_url": "https://github.com/bousomnang57/SMG-Suno-Studio-Pro/releases/latest/download/SMG_Suno_Studio_Pro_v3.2.0_Setup.exe",
-  "installer_name": "SMG_Suno_Studio_Pro_v3.2.0_Setup.exe",
-  "file_size_mb": 277.1,
+  "download_url": "https://github.com/bousomnang57/SMG-Suno-Studio-Pro/releases/latest/download/SMG_Suno_Studio_Pro_v3.0.0_Setup.exe",
+  "installer_name": "SMG_Suno_Studio_Pro_v3.0.0_Setup.exe",
+  "file_size_mb": 227.8,
   "changelog_kh": [
-    "🎙️ New Voice Replace Pro (Tab 7): 10s Chorus A/B Preview (A: Orig / B: New), Smart Stem Cache Reuse, Reference Singer Timbre-Match, Auto Chorus Harmony Stack & Selective Region Replace (Full / Chorus / IN-OUT)",
-    "✨ New Voice Replace Vocal Silk Master (48kHz / -14 LUFS): Auto-select post-replace chain + Dynamic Envelope Vocal Pocket + Studio Early-Reflection Room Glue + Clean Store Filename Sanitization",
-    "🏷️ Batch Pro Song Titles & Anti-Duplicate Engine: 5 Commercial Title Styles, Chorus-Hook Lock, Store Title Case Polish, 1-Click Pro Titles Upgrade, Per-Card 3-Option Title Picker & Fuzzy EN/Khmer 3-Gram Deduplication",
-    "🛡️ Mode 7 YouTube 11-Channel Safe Guard: 1-Click Safe YT preset for DistroKid & TuneCore (Audio/Red/Ads/Shorts ON, Content ID OFF unless 100% human)",
-    "📦 Modular Engine Architecture & Clean-PC Portable Build v3.2.0: Pinned Qt plugin isolation, full VC++ & WebEngine bundling, and hardened Inno Setup upgrade installer"
+    "🎙️ Tab 7 Smooth Human New Voice Studio: Phase-Coherent Velvet Formant Morph, 2D-Smoothed Clean Stem Mask, LA-2A Silk Strip + Dynamic De-Esser & Anti-Double-Vocal Guard",
+    "🎚️ Pro Mastering-House Suite: Dynamic Chorus Lift, Spotify/Apple/TikTok Codec Audition, Album Continuity Plan, 30s Hook Exporter, 4-Axis Reference Clone & HTML QC Certificate",
+    "👤 3-Website Isolated Multi-Account Switcher (Suno / DistroKid / TuneCore): បន្ថែមគណនីថ្មី (＋), កែឈ្មោះ (✎), លុប (🗑) + OAuth Popup Isolation ដោយមិនបាត់ Login ឡើយ",
+    "📥 Official Suno Downloads Auto-Queue & Folder Watcher: នាំចូលបទពី Suno ទៅ Mode 6 Mastering និងរៀបចំ All 7 Tabs ដោយស្វ័យប្រវត្តិ",
+    "🛠️ Zero-Error Portable EXE & Inno Setup Installer v3.0.0: បញ្ចូល SciPy, NumPy, SoundFile, FFmpeg, VC++ DLLs, Chromium WebEngine & Khmer Fonts ពេញលេញសម្រាប់គ្រប់ PC"
   ],
   "changelog_en": [
-    "🎙️ New Voice Replace Pro (Tab 7): Instant 10s Chorus A/B Preview, Smart Stem Cache Reuse, Offline Reference Singer Timbre-Match, Gated Chorus Harmony Stack & Section-Only Region Replace",
-    "✨ Post-Replace Vocal Silk Master (48kHz / -14 LUFS): Auto-selected gentle mastering chain for replaced/hybrid tracks + Dynamic Vocal Pocket Ducking + Early-Reflection Room Glue + Clean Store Filename Sanitization",
-    "🏷️ Batch Pro Song Titles & Fuzzy Dedup: 5 Commercial Title Styles, Chorus-Hook Lock, Spotify/Apple Title Case Polish, Title Score (0-100), 1-Click Pro Titles Upgrade, Per-Card 3-Option Picker & Khmer 3-Gram Title Similarity Guard",
-    "🛡️ Mode 7 YouTube 11-Channel Safe Guard UI: Live TuneCore/DistroKid channel badge & 1-Click Safe YT preset",
-    "📦 Modular Architecture & Clean-PC Portable Installer v3.2.0: Isolated QT_PLUGIN_PATH/PYTHONPATH boot guard, expanded frozen --smoke-test & hardened Inno Setup v7 installer"
+    "🎙️ Tab 7 Smooth Human New Voice Studio: Phase-Coherent Velvet Formant Morph, 2D-Smoothed Clean Stem Mask, Built-In LA-2A Silk Chain + Dynamic De-Esser, 4 Silky Presets & Anti-Double-Vocal Guard",
+    "🎚️ Pro Mastering-House Suite: Dynamic Chorus Lift, Spotify/Apple/TikTok Codec Stress Audition, Album Continuity Normalizer, 30s Hook Exporter, 4-Axis Reference Clone & HTML QC Certificate",
+    "👤 3-Website Isolated Multi-Account Switcher (Suno / DistroKid / TuneCore): Add (＋), Rename (✎), Delete (🗑) + Isolated OAuth Popups + Guaranteed Cookie Persistence Across Restarts",
+    "📥 Official Suno Downloads Auto-Queue & Live Folder Watcher straight into Mode 6 Mastering with Instant 7-Tab Detection",
+    "🛠️ Zero-Error Portable EXE & Inno Setup v3.0.0: Full SciPy/OpenBLAS, NumPy, SoundFile, FFmpeg, VC++ Runtime, QtWebEngine Resources & Clean Upgrade InstallDelete for ANY Windows 10/11 PC"
   ]
 }
