@@ -16,6 +16,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from app.music_data import VISUAL_GENRE_PILLS, KHMER_STUDIO_TAGS, LANGUAGES, ENGLISH_STUDIO_TAGS
 from app.chord_engine import ChordEngine, AudioChordSynthesizer, SEMITONES_SHARP
 from app.ui.styles import get_theme
+from app.ui.ui_kit import CardGrid, PlainCombo, button_text, set_icon, set_kind, set_role, strip_emoji
 
 # ── 6 Master Studio Sound Presets (Berklee & Commercial Hit Profiles) ──
 MASTER_PRESETS = [
@@ -107,6 +108,12 @@ MASTER_PRESETS = [
 
 
 class VisualStudioView(QWidget):
+    BUTTON_ICONS = {
+        "btn_random_khmer": "shuffle", "btn_random_en": "shuffle", "btn_del_user_preset": "trash",
+        "btn_vs_play_chords": "play", "btn_vs_stop_chords": "stop", "btn_copy": "copy",
+        "btn_copy_template": "copy", "btn_copy_en_hook": "copy",
+    }
+
     generate_requested = pyqtSignal(dict)
     demo_requested = pyqtSignal(dict)
     open_editor_requested = pyqtSignal(dict)
@@ -129,7 +136,6 @@ class VisualStudioView(QWidget):
         self.current_story = "Midnight Vintage Drive: Windows down on the coastal highway, city lights bleeding violet"
         self.current_language = "English"
 
-        self.info_cards = []
         self.khmer_pill_btns = []
         self.english_style_btns = []
         self.english_story_btns = []
@@ -153,55 +159,39 @@ class VisualStudioView(QWidget):
 
         # Main Title Header
         header_row = QHBoxLayout()
-        self.title_lbl = QLabel("🎨 Visual Arranger & Sound Designer")
-        self.title_lbl.setStyleSheet("font-size: 18px; font-weight: 800; color: #1e293b;")
+        self.title_lbl = QLabel("Visual arranger")
+        set_role(self.title_lbl, "title")
         header_row.addWidget(self.title_lbl)
         header_row.addStretch()
         left_layout.addLayout(header_row)
 
         # Top Category Buttons (Tabs)
         self.tab_bar = QFrame()
-        self.tab_bar.setStyleSheet("background-color: #f1f5f9; border-radius: 10px; padding: 4px;")
+        set_role(self.tab_bar, "clear")
         tab_layout = QHBoxLayout(self.tab_bar)
         tab_layout.setContentsMargins(4, 4, 4, 4)
         tab_layout.setSpacing(6)
 
-        self.btn_tab_english = QPushButton("🌟 English Hits (Billboard)")
+        self.btn_tab_english = QPushButton("English hits")
         self.btn_tab_english.setCheckable(True)
         self.btn_tab_english.setChecked(True)
         self.btn_tab_english.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_tab_english.clicked.connect(lambda: self._switch_tab(2))
 
-        self.btn_tab_explore = QPushButton("🔍 Explore Genres")
+        self.btn_tab_explore = QPushButton("Genres")
         self.btn_tab_explore.setCheckable(True)
         self.btn_tab_explore.setChecked(False)
         self.btn_tab_explore.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_tab_explore.clicked.connect(lambda: self._switch_tab(0))
 
-        self.btn_tab_khmer = QPushButton("🇰🇭 World && Khmer Studio")
+        self.btn_tab_khmer = QPushButton("World and Khmer")
         self.btn_tab_khmer.setCheckable(True)
         self.btn_tab_khmer.setChecked(False)
         self.btn_tab_khmer.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_tab_khmer.clicked.connect(lambda: self._switch_tab(1))
 
         for btn in [self.btn_tab_english, self.btn_tab_explore, self.btn_tab_khmer]:
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: transparent;
-                    color: #475569;
-                    font-weight: 600;
-                    padding: 7px 16px;
-                    border: none;
-                    border-radius: 7px;
-                    font-size: 11.5px;
-                }
-                QPushButton:checked {
-                    background-color: #ffffff;
-                    color: #1e293b;
-                    font-weight: 800;
-                    border: 1px solid #cbd5e1;
-                }
-            """)
+            set_kind(btn, "ghost")
             tab_layout.addWidget(btn)
 
         tab_layout.addStretch()
@@ -211,7 +201,6 @@ class VisualStudioView(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background-color: transparent;")
 
         self.content_widget = QWidget()
         self.content_layout = QVBoxLayout(self.content_widget)
@@ -238,7 +227,6 @@ class VisualStudioView(QWidget):
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        right_scroll.setStyleSheet("background-color: transparent;")
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right_scroll.setMinimumWidth(330)
         right_scroll.setMaximumWidth(465)
@@ -265,104 +253,57 @@ class VisualStudioView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        # 3 Summary Cards
-        summary_row = QHBoxLayout()
-        summary_row.setSpacing(8)
-
-        card1 = self._make_info_card("Genre Explorer", "30+ trending production styles & sonic palettes")
-        card2 = self._make_info_card("Instant Chords", "Auto-matched harmonic progressions & BPM")
-        card3 = self._make_info_card("Suno v6 Ready", "1-click style prompt & section tag builder")
-        summary_row.addWidget(card1)
-        summary_row.addWidget(card2)
-        summary_row.addWidget(card3)
-        layout.addLayout(summary_row)
-
         # Genre Title
         g_head = QHBoxLayout()
-        self.lbl_g_head = QLabel("📈 Explore Global Music Genres")
-        self.lbl_g_head.setStyleSheet("font-size: 14px; font-weight: 700; color: #1e293b;")
+        self.lbl_g_head = QLabel("Genres")
+        set_role(self.lbl_g_head, "section")
         g_head.addWidget(self.lbl_g_head)
         g_head.addStretch()
         layout.addLayout(g_head)
 
-        self.sub_g = QLabel("Click any genre tile below to automatically configure your Suno Style Prompt, tempo, instruments, and chord progression.")
-        self.sub_g.setStyleSheet("color: #64748b; font-size: 11.5px;")
+        self.sub_g = QLabel("Pick a genre to set the style, tempo, instruments and chords")
+        set_role(self.sub_g, "hint")
         layout.addWidget(self.sub_g)
 
         # Pills Grid
         self.grid_frame = QFrame()
-        self.grid_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
-        grid_layout = QGridLayout(self.grid_frame)
-        grid_layout.setSpacing(6)
-
-        cols = 5
-        for i, item in enumerate(VISUAL_GENRE_PILLS):
-            btn = QPushButton(item["name"])
+        set_role(self.grid_frame, "panel")
+        grid_box = QVBoxLayout(self.grid_frame)
+        genre_grid = CardGrid(130, 5)
+        grid_box.addWidget(genre_grid)
+        for item in VISUAL_GENRE_PILLS:
+            btn = QPushButton(button_text(item["name"]))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            bg = item.get("bg", "#3b82f6")
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {bg};
-                    color: #ffffff;
-                    font-weight: 700;
-                    font-size: 11px;
-                    padding: 8px 10px;
-                    border: none;
-                    border-radius: 6px;
-                }}
-                QPushButton:hover {{
-                    opacity: 0.9;
-                    border: 2px solid #ffffff;
-                }}
-                QPushButton:pressed {{
-                    background-color: #1e293b;
-                }}
-            """)
+            set_kind(btn, "small")
             btn.clicked.connect(lambda _, it=item: self._on_genre_pill_clicked(it))
-            row = i // cols
-            col = i % cols
-            grid_layout.addWidget(btn, row, col)
+            genre_grid.add(btn)
 
         layout.addWidget(self.grid_frame)
 
         # Bottom language & custom text
         self.bottom_box = QFrame()
-        self.bottom_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.bottom_box, "panel")
         b_layout = QVBoxLayout(self.bottom_box)
         b_layout.setSpacing(6)
 
-        b_layout.addWidget(QLabel("Song Language:"))
-        self.lang_picker = QComboBox()
+        b_layout.addWidget(QLabel("Song language"))
+        self.lang_picker = PlainCombo()
         for l in LANGUAGES:
             self.lang_picker.addItem(f"{l['name']} ({l['native']})", l["name"])
-        self.lang_picker.setStyleSheet("padding: 5px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11.5px;")
         self.lang_picker.currentIndexChanged.connect(lambda _: self._on_lang_changed())
         b_layout.addWidget(self.lang_picker)
 
-        b_layout.addWidget(QLabel("Custom Song Concept (Optional):"))
+        b_layout.addWidget(QLabel("Your own idea (optional)"))
         self.explore_idea_input = QTextEdit()
         self.explore_idea_input.setPlaceholderText("Enter a song topic, storyline, or key lyric phrase...")
         self.explore_idea_input.setMaximumHeight(55)
-        self.explore_idea_input.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px; font-size: 11px;")
         b_layout.addWidget(self.explore_idea_input)
 
         layout.addWidget(self.bottom_box)
+        layout.addStretch()
         return widget
 
-    def _make_info_card(self, title: str, subtitle: str) -> QFrame:
-        card = QFrame()
-        card.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px;")
-        c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(6, 6, 6, 6)
-        c_layout.setSpacing(3)
-        t = QLabel(title)
-        t.setStyleSheet("font-weight: 700; color: #1e293b; font-size: 12px;")
-        s = QLabel(subtitle)
-        s.setStyleSheet("color: #64748b; font-size: 10.5px;")
-        c_layout.addWidget(t)
-        c_layout.addWidget(s)
-        self.info_cards.append((card, t, s))
-        return card
+
 
     # --- View 2: Khmer Studio View with Storylines & Instruments ---
     def _create_khmer_view(self) -> QWidget:
@@ -373,45 +314,44 @@ class VisualStudioView(QWidget):
 
         # Header with Randomize button
         top_bar = QHBoxLayout()
-        self.khmer_title = QLabel("🇰🇭 World & Khmer Heritage Music Studio")
-        self.khmer_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #1e293b;")
+        self.khmer_title = QLabel("World and Khmer")
+        set_role(self.khmer_title, "section")
         top_bar.addWidget(self.khmer_title)
         top_bar.addStretch()
 
-        self.btn_random_khmer = QPushButton("🎲 Auto-Pick Khmer Preset")
-        self.btn_random_khmer.setStyleSheet("background-color: #f1f5f9; color: #2563eb; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
+        self.btn_random_khmer = QPushButton("Surprise me")
         self.btn_random_khmer.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_random_khmer.clicked.connect(self._auto_randomize_khmer)
         top_bar.addWidget(self.btn_random_khmer)
         layout.addLayout(top_bar)
 
-        self.sub_text_khmer = QLabel("Pick a traditional or modern Khmer storyline and instrument palette — automatically configures your Style Prompt and chords.")
-        self.sub_text_khmer.setStyleSheet("color: #64748b; font-size: 11.5px;")
+        self.sub_text_khmer = QLabel("Pick a storyline and instruments to set the style and chords")
+        set_role(self.sub_text_khmer, "hint")
         layout.addWidget(self.sub_text_khmer)
 
         # Section 1: Storylines
         self.khmer_story_box = QFrame()
-        self.khmer_story_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.khmer_story_box, "panel")
         s_layout = QVBoxLayout(self.khmer_story_box)
         s_layout.setSpacing(8)
 
-        s_title = QLabel("❶ Storylines & Themes")
-        s_title.setStyleSheet("font-weight: 700; color: #1e293b; font-size: 12.5px;")
+        s_title = QLabel("Storylines")
+        set_role(s_title, "section")
         s_layout.addWidget(s_title)
 
-        s_layout.addWidget(QLabel("Love & Romance:"))
+        s_layout.addWidget(QLabel("Love and romance"))
         s_layout.addWidget(self._create_pills_flow(
             KHMER_STUDIO_TAGS["storylines"]["love_stories"],
             lambda item: self._on_story_pill_clicked(item)
         ))
 
-        s_layout.addWidget(QLabel("Life, Heritage & Family:"))
+        s_layout.addWidget(QLabel("Life, heritage and family"))
         s_layout.addWidget(self._create_pills_flow(
             KHMER_STUDIO_TAGS["storylines"]["life_and_family"],
             lambda item: self._on_story_pill_clicked(item)
         ))
 
-        s_layout.addWidget(QLabel("Festivals & Celebrations:"))
+        s_layout.addWidget(QLabel("Festivals and celebrations"))
         s_layout.addWidget(self._create_pills_flow(
             KHMER_STUDIO_TAGS["storylines"]["festivals_and_occasions"],
             lambda item: self._on_story_pill_clicked(item)
@@ -420,12 +360,12 @@ class VisualStudioView(QWidget):
 
         # Section 2: Musical Styles & Instruments
         self.khmer_inst_box = QFrame()
-        self.khmer_inst_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.khmer_inst_box, "panel")
         i_layout = QVBoxLayout(self.khmer_inst_box)
         i_layout.setSpacing(8)
 
-        i_title = QLabel("❷ Traditional & Modern Sound Design & Instruments")
-        i_title.setStyleSheet("font-weight: 700; color: #1e293b; font-size: 12.5px;")
+        i_title = QLabel("Instruments and sound")
+        set_role(i_title, "section")
         i_layout.addWidget(i_title)
 
         i_layout.addWidget(self._create_pills_flow(
@@ -437,42 +377,16 @@ class VisualStudioView(QWidget):
         return widget
 
     def _create_pills_flow(self, items: list, callback) -> QWidget:
-        container = QWidget()
-        grid = QGridLayout(container)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(6)
-
-        cols = 3
-        for i, item in enumerate(items):
+        container = CardGrid(180, 3)
+        for item in items:
             kh_txt = item.get("kh", "")
             en_txt = item.get("en", "")
-            btn = QPushButton(f"{kh_txt}\n{en_txt}")
+            btn = QPushButton(button_text(kh_txt) + "\n" + button_text(en_txt))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #f8fafc;
-                    color: #334155;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 6px;
-                    padding: 5px 8px;
-                    font-size: 10.5px;
-                    text-align: left;
-                }
-                QPushButton:hover {
-                    background-color: #eff6ff;
-                    border-color: #93c5fd;
-                    color: #1d4ed8;
-                }
-                QPushButton:pressed {
-                    background-color: #2563eb;
-                    color: #ffffff;
-                }
-            """)
+            set_kind(btn, "card")
             btn.clicked.connect(lambda _, it=item: callback(it))
             self.khmer_pill_btns.append(btn)
-            row = i // cols
-            col = i % cols
-            grid.addWidget(btn, row, col)
+            container.add(btn)
 
         return container
 
@@ -485,141 +399,89 @@ class VisualStudioView(QWidget):
 
         # Header with Randomize button
         top_bar = QHBoxLayout()
-        self.en_title = QLabel("🌟 English Hits Studio (Billboard & Streaming)")
-        self.en_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #1e293b;")
+        self.en_title = QLabel("English hits")
+        set_role(self.en_title, "section")
         top_bar.addWidget(self.en_title)
         top_bar.addStretch()
 
-        self.btn_random_en = QPushButton("🎲 Auto-Pick Hit Formula")
-        self.btn_random_en.setStyleSheet("background-color: #eff6ff; color: #2563eb; font-weight: 700; border: 1px solid #bfdbfe; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
+        self.btn_random_en = QPushButton("Surprise me")
         self.btn_random_en.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_random_en.clicked.connect(self._auto_randomize_english)
         top_bar.addWidget(self.btn_random_en)
         layout.addLayout(top_bar)
 
-        self.sub_text_en = QLabel("Select a chart-ready Billboard production style (Max Martin, Taylor Swift, Billie Eilish, The Weeknd, Coldplay, Adele) and song theme — automatically builds your Suno/Udio prompt and chord progression.")
-        self.sub_text_en.setStyleSheet("color: #64748b; font-size: 11.5px; line-height: 1.3;")
+        self.sub_text_en = QLabel("Pick a production style and a theme to build the Suno or Udio prompt and chords")
+        set_role(self.sub_text_en, "hint")
         self.sub_text_en.setWordWrap(True)
         layout.addWidget(self.sub_text_en)
 
         # Section 1: Billboard & Suno Production Styles
         self.english_style_box = QFrame()
-        self.english_style_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.english_style_box, "panel")
         st_layout = QVBoxLayout(self.english_style_box)
         st_layout.setSpacing(8)
 
-        self.st_title = QLabel("❶ Billboard & Streaming Sound Design")
-        self.st_title.setStyleSheet("font-weight: 800; color: #1e293b; font-size: 12.5px;")
+        self.st_title = QLabel("Production style")
+        set_role(self.st_title, "section")
         st_layout.addWidget(self.st_title)
 
-        styles_grid = QWidget()
-        s_g_layout = QGridLayout(styles_grid)
-        s_g_layout.setContentsMargins(0, 0, 0, 0)
-        s_g_layout.setSpacing(6)
-
-        for i, s_item in enumerate(ENGLISH_STUDIO_TAGS["production_styles"]):
-            s_btn = QPushButton(f"{s_item['name']}\n{s_item['bpm']} • {s_item['genre']}\nChords: {' - '.join(s_item['chords'])}")
+        styles_grid = CardGrid(260, 2)
+        for s_item in ENGLISH_STUDIO_TAGS["production_styles"]:
+            s_btn = QPushButton(f"{button_text(s_item['name'])}\n{s_item['bpm']} • {button_text(s_item['genre'])}\nChords: {' - '.join(s_item['chords'])}")
             s_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            s_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #f8fafc;
-                    color: #1e293b;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 6px 8px;
-                    font-size: 10.5px;
-                    font-weight: 600;
-                    text-align: left;
-                }
-                QPushButton:hover {
-                    background-color: #f0fdf4;
-                    border-color: #86efac;
-                    color: #15803d;
-                }
-                QPushButton:pressed {
-                    background-color: #16a34a;
-                    color: #ffffff;
-                }
-            """)
+            set_kind(s_btn, "card")
             s_btn.clicked.connect(lambda _, it=s_item: self._on_english_style_clicked(it))
             self.english_style_btns.append(s_btn)
-            row = i // 2
-            col = i % 2
-            s_g_layout.addWidget(s_btn, row, col)
+            styles_grid.add(s_btn)
 
         st_layout.addWidget(styles_grid)
         layout.addWidget(self.english_style_box)
 
         # Section 2: Storylines & Themes
         self.english_story_box = QFrame()
-        self.english_story_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.english_story_box, "panel")
         s_layout = QVBoxLayout(self.english_story_box)
         s_layout.setSpacing(8)
 
-        self.s_title = QLabel("❷ Song Themes & Emotional Storylines")
-        self.s_title.setStyleSheet("font-weight: 800; color: #1e293b; font-size: 12.5px;")
+        self.s_title = QLabel("Song theme")
+        set_role(self.s_title, "section")
         s_layout.addWidget(self.s_title)
 
-        s_layout.addWidget(QLabel("💔 Heartbreak, Regrets & Moving On:"))
+        s_layout.addWidget(QLabel("Heartbreak and moving on"))
         s_layout.addWidget(self._create_english_story_flow(ENGLISH_STUDIO_TAGS["storylines"]["heartbreak_and_memories"]))
 
-        s_layout.addWidget(QLabel("✨ Euphoric Romance & Midnight Drives:"))
+        s_layout.addWidget(QLabel("Romance and nightlife"))
         s_layout.addWidget(self._create_english_story_flow(ENGLISH_STUDIO_TAGS["storylines"]["romance_and_nightlife"]))
 
-        s_layout.addWidget(QLabel("🔥 Hustle, Ambition & Winning:"))
+        s_layout.addWidget(QLabel("Ambition and winning"))
         s_layout.addWidget(self._create_english_story_flow(ENGLISH_STUDIO_TAGS["storylines"]["ambition_and_confidence"]))
 
-        s_layout.addWidget(QLabel("🌌 Dark Alt-Pop & Late-Night Thoughts:"))
+        s_layout.addWidget(QLabel("Dark and late-night"))
         s_layout.addWidget(self._create_english_story_flow(ENGLISH_STUDIO_TAGS["storylines"]["dark_and_psychological"]))
 
-        s_layout.addWidget(QLabel("🏟️ Stadium Resilience & Triumph:"))
+        s_layout.addWidget(QLabel("Resilience and triumph"))
         s_layout.addWidget(self._create_english_story_flow(ENGLISH_STUDIO_TAGS["storylines"]["stadium_resilience_and_hope"]))
 
         layout.addWidget(self.english_story_box)
 
         # Section 3: One-Click Suno / Udio Pro Modifiers
         self.english_mod_box = QFrame()
-        self.english_mod_box.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;")
+        set_role(self.english_mod_box, "panel")
         m_layout = QVBoxLayout(self.english_mod_box)
         m_layout.setSpacing(8)
 
-        self.m_title = QLabel("❸ Suno / Udio One-Click Vocal & Production Tags")
-        self.m_title.setStyleSheet("font-weight: 800; color: #1e293b; font-size: 12.5px;")
+        self.m_title = QLabel("Vocal and production tags")
+        set_role(self.m_title, "section")
         m_layout.addWidget(self.m_title)
 
-        tag_flow = QWidget()
-        t_grid = QGridLayout(tag_flow)
-        t_grid.setContentsMargins(0, 0, 0, 0)
-        t_grid.setSpacing(5)
-
-        for i, mod in enumerate(ENGLISH_STUDIO_TAGS["pro_modifiers"]):
-            tag_btn = QPushButton(mod["label"])
+        tag_flow = CardGrid(190, 4)
+        for mod in ENGLISH_STUDIO_TAGS["pro_modifiers"]:
+            tag_btn = QPushButton(button_text(mod["label"]))
             tag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            tag_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #fdf4ff;
-                    color: #86198f;
-                    border: 1px solid #f0abfc;
-                    border-radius: 5px;
-                    padding: 5px 8px;
-                    font-size: 10.5px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #fae8ff;
-                    border-color: #d946ef;
-                    color: #701a75;
-                }
-                QPushButton:pressed {
-                    background-color: #c026d3;
-                    color: #ffffff;
-                }
-            """)
+            set_kind(tag_btn, "small")
             tag_btn.clicked.connect(lambda _, t=mod["tag"]: self._on_pro_modifier_clicked(t))
             self.english_mod_btns.append(tag_btn)
-            row = i // 4
-            col = i % 4
-            t_grid.addWidget(tag_btn, row, col)
+            tag_flow.add(tag_btn)
 
         m_layout.addWidget(tag_flow)
         layout.addWidget(self.english_mod_box)
@@ -627,42 +489,16 @@ class VisualStudioView(QWidget):
         return widget
 
     def _create_english_story_flow(self, items: list) -> QWidget:
-        container = QWidget()
-        grid = QGridLayout(container)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(5)
-
-        cols = 3
-        for i, item in enumerate(items):
+        container = CardGrid(250, 3)
+        for item in items:
             title = item.get("title", "")
             desc = item.get("desc", "")
-            btn = QPushButton(f"{title}\n{desc[:38]}...")
+            btn = QPushButton(f"{button_text(title)}\n{button_text(desc[:38])}…")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #f8fafc;
-                    color: #334155;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 6px;
-                    padding: 5px 8px;
-                    font-size: 10px;
-                    text-align: left;
-                }
-                QPushButton:hover {
-                    background-color: #eff6ff;
-                    border-color: #93c5fd;
-                    color: #1d4ed8;
-                }
-                QPushButton:pressed {
-                    background-color: #2563eb;
-                    color: #ffffff;
-                }
-            """)
+            set_kind(btn, "card")
             btn.clicked.connect(lambda _, it=item: self._on_english_story_clicked(it))
             self.english_story_btns.append(btn)
-            row = i // cols
-            col = i % cols
-            grid.addWidget(btn, row, col)
+            container.add(btn)
 
         return container
 
@@ -670,28 +506,22 @@ class VisualStudioView(QWidget):
     def _create_formula_panel(self) -> QFrame:
         self.formula_card = QFrame()
         self.formula_card.setObjectName("formulaCard")
-        self.formula_card.setStyleSheet("QFrame#formulaCard { background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; }")
+        set_role(self.formula_card, "panel")
         outer_layout = QVBoxLayout(self.formula_card)
         outer_layout.setContentsMargins(10, 10, 10, 10)
         outer_layout.setSpacing(6)
 
         # Header with Pro Auditor Status (Pinned Top)
         h_row = QHBoxLayout()
-        self.lbl_formula_title = QLabel("✨ Live Song Formula")
-        self.lbl_formula_title.setStyleSheet("font-size: 13.5px; font-weight: 800; color: #1e293b; border: none; background: transparent;")
+        self.lbl_formula_title = QLabel("Song formula")
+        set_role(self.lbl_formula_title, "section")
         h_row.addWidget(self.lbl_formula_title)
         h_row.addStretch()
 
-        badge_gemini = QLabel("GMIV-C Pro")
-        badge_gemini.setStyleSheet("color: #6366f1; font-weight: 800; font-size: 10px; background: #e0e7ff; padding: 2px 6px; border-radius: 4px;")
-        h_row.addWidget(badge_gemini)
+        self.lbl_pro_status = QLabel("Fits the limit")
+        set_role(self.lbl_pro_status, "ok")
+        h_row.addWidget(self.lbl_pro_status)
         outer_layout.addLayout(h_row)
-
-        # Pro Readiness Score Badge (Pinned Top)
-        self.lbl_pro_status = QLabel("⭐ Pro Ready: Optimal Keyword Density")
-        self.lbl_pro_status.setWordWrap(True)
-        self.lbl_pro_status.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 700; font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid #a7f3d0;")
-        outer_layout.addWidget(self.lbl_pro_status)
 
         # Scrollable Middle Studio Section so 1366x768 & 1280x720 never cut off bottom action buttons
         self.formula_scroll = QScrollArea()
@@ -699,23 +529,22 @@ class VisualStudioView(QWidget):
         self.formula_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.formula_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.formula_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.formula_scroll.setStyleSheet("background: transparent;")
+        set_role(self.formula_scroll, "clear")
 
         scroll_inner = QWidget()
-        scroll_inner.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(scroll_inner)
         layout.setContentsMargins(0, 0, 2, 0)
         layout.setSpacing(6)
 
         # ── 1-Click Master Sound Design Presets ──
         self.preset_frame = QFrame()
-        self.preset_frame.setStyleSheet("background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 3px;")
+        set_role(self.preset_frame, "clear")
         p_layout = QVBoxLayout(self.preset_frame)
         p_layout.setContentsMargins(3, 3, 3, 3)
         p_layout.setSpacing(3)
 
-        self.lbl_presets_head = QLabel("⚡ 1-Click Master Presets:")
-        self.lbl_presets_head.setStyleSheet("font-size: 11px; font-weight: 800; color: #475569;")
+        self.lbl_presets_head = QLabel("Presets")
+        set_role(self.lbl_presets_head, "field")
         p_layout.addWidget(self.lbl_presets_head)
 
         preset_grid = QGridLayout()
@@ -723,24 +552,9 @@ class VisualStudioView(QWidget):
         preset_grid.setSpacing(3)
 
         for idx, p_item in enumerate(MASTER_PRESETS):
-            p_btn = QPushButton(p_item["label"])
+            p_btn = QPushButton(button_text(p_item["label"]))
             p_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            p_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #1e293b;
-                    font-size: 11px;
-                    font-weight: 700;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 4px;
-                    padding: 3px 3px;
-                }
-                QPushButton:hover {
-                    background-color: #eff6ff;
-                    border-color: #3b82f6;
-                    color: #1d4ed8;
-                }
-            """)
+            set_kind(p_btn, "small")
             p_btn.clicked.connect(lambda _, it=p_item: self._load_master_preset(it))
             self.preset_btns.append(p_btn)
             row = idx // 3
@@ -752,25 +566,24 @@ class VisualStudioView(QWidget):
         # Custom User Presets Bar (Save / Recall / Delete)
         my_p_row = QHBoxLayout()
         my_p_row.setSpacing(3)
-        self.combo_user_presets = QComboBox()
-        self.combo_user_presets.setFixedHeight(22)
-        self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px;")
+        self.combo_user_presets = PlainCombo()
+        self.combo_user_presets.setFixedHeight(28)
         self.combo_user_presets.currentIndexChanged.connect(self._on_user_preset_selected)
         my_p_row.addWidget(self.combo_user_presets, stretch=1)
 
-        self.btn_save_user_preset = QPushButton("⭐ Save")
+        self.btn_save_user_preset = QPushButton("Save")
         self.btn_save_user_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_user_preset.setToolTip("Save current Genre, Mood, Key, BPM & Suno Style as a reusable custom preset")
-        self.btn_save_user_preset.setFixedHeight(22)
-        self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
+        self.btn_save_user_preset.setFixedHeight(28)
+        set_kind(self.btn_save_user_preset, "small")
         self.btn_save_user_preset.clicked.connect(self._save_custom_preset)
         my_p_row.addWidget(self.btn_save_user_preset)
 
-        self.btn_del_user_preset = QPushButton("🗑")
+        self.btn_del_user_preset = QPushButton()
         self.btn_del_user_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_del_user_preset.setToolTip("Delete selected custom preset")
-        self.btn_del_user_preset.setFixedSize(22, 22)
-        self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
+        self.btn_del_user_preset.setFixedSize(28, 28)
+        set_kind(self.btn_del_user_preset, "icon")
         self.btn_del_user_preset.clicked.connect(self._delete_custom_preset)
         my_p_row.addWidget(self.btn_del_user_preset)
 
@@ -780,40 +593,39 @@ class VisualStudioView(QWidget):
         layout.addWidget(self.preset_frame)
 
         # G, M, I, V, C rows
-        self.lbl_g = self._create_gmiv_row(layout, "G", "Billboard Pop & Synthwave", "#2563eb")
-        self.lbl_m = self._create_gmiv_row(layout, "M", "Euphoric & Uplifting", "#7c3aed")
-        self.lbl_i = self._create_gmiv_row(layout, "I", "Analog Moog Bass, 80s LinnDrum, Juno-106 Synth Arps", "#059669")
-        self.lbl_v = self._create_gmiv_row(layout, "V", "punchy high-energy lead vocal, soaring vocal belt", "#d97706")
-        self.lbl_c = self._create_gmiv_row(layout, "C", "[Am] - [F] - [C] - [G]  (vi - IV - I - V Pop Axis)", "#8b5cf6")
+        self.lbl_g = self._create_gmiv_row(layout, "Genre", "Billboard Pop & Synthwave")
+        self.lbl_m = self._create_gmiv_row(layout, "Mood", "Euphoric & Uplifting")
+        self.lbl_i = self._create_gmiv_row(layout, "Instruments", "Analog Moog Bass, 80s LinnDrum, Juno-106 Synth Arps")
+        self.lbl_v = self._create_gmiv_row(layout, "Vocals", "punchy high-energy lead vocal, soaring vocal belt")
+        self.lbl_c = self._create_gmiv_row(layout, "Chords", "[Am] - [F] - [C] - [G]  (vi - IV - I - V Pop Axis)")
 
         # ── Compact Music Control Bar: Key, Transpose, BPM & Synth Audition ──
         key_bpm_bar = QHBoxLayout()
         key_bpm_bar.setSpacing(4)
 
-        self.lbl_k = QLabel("Key:")
-        self.lbl_k.setStyleSheet("font-size: 10px; font-weight: 700; color: #475569;")
+        self.lbl_k = QLabel("Key")
+        set_role(self.lbl_k, "field")
         key_bpm_bar.addWidget(self.lbl_k)
 
-        self.key_combo = QComboBox()
+        self.key_combo = PlainCombo()
         self.key_combo.addItems(["Am", "C", "Dm", "F", "Em", "G", "Bm", "D", "F#m", "A", "C#m", "E", "Gm", "Bb", "Cm", "Eb"])
         self.key_combo.setCurrentText(self.current_key)
-        self.key_combo.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px;")
         self.key_combo.currentTextChanged.connect(self._on_key_selected)
         key_bpm_bar.addWidget(self.key_combo)
 
         self.btn_trans_down = QPushButton("♭")
         self.btn_trans_down.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_trans_down.setToolTip("Transpose down -1 semitone")
-        self.btn_trans_down.setFixedSize(26, 24)
-        self.btn_trans_down.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 0px;")
+        self.btn_trans_down.setFixedSize(28, 28)
+        set_kind(self.btn_trans_down, "icon")
         self.btn_trans_down.clicked.connect(lambda: self._transpose_chords(-1))
         key_bpm_bar.addWidget(self.btn_trans_down)
 
         self.btn_trans_up = QPushButton("♯")
         self.btn_trans_up.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_trans_up.setToolTip("Transpose up +1 semitone")
-        self.btn_trans_up.setFixedSize(26, 24)
-        self.btn_trans_up.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 0px;")
+        self.btn_trans_up.setFixedSize(28, 28)
+        set_kind(self.btn_trans_up, "icon")
         self.btn_trans_up.clicked.connect(lambda: self._transpose_chords(1))
         key_bpm_bar.addWidget(self.btn_trans_up)
 
@@ -821,36 +633,36 @@ class VisualStudioView(QWidget):
 
         self.btn_bpm_minus = QPushButton("-")
         self.btn_bpm_minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_bpm_minus.setFixedSize(24, 24)
-        self.btn_bpm_minus.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; font-weight: 800; padding: 0px;")
+        self.btn_bpm_minus.setFixedSize(28, 28)
+        set_kind(self.btn_bpm_minus, "icon")
         self.btn_bpm_minus.clicked.connect(lambda: self._adjust_bpm(-5))
         key_bpm_bar.addWidget(self.btn_bpm_minus)
 
         self.lbl_bpm_display = QLabel(self.current_bpm)
-        self.lbl_bpm_display.setStyleSheet("font-size: 10.5px; font-weight: 800; color: #2563eb; border: none; background: transparent;")
+        set_role(self.lbl_bpm_display, "value")
         key_bpm_bar.addWidget(self.lbl_bpm_display)
 
         self.btn_bpm_plus = QPushButton("+")
         self.btn_bpm_plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_bpm_plus.setFixedSize(24, 24)
-        self.btn_bpm_plus.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; font-weight: 800; padding: 0px;")
+        self.btn_bpm_plus.setFixedSize(28, 28)
+        set_kind(self.btn_bpm_plus, "icon")
         self.btn_bpm_plus.clicked.connect(lambda: self._adjust_bpm(5))
         key_bpm_bar.addWidget(self.btn_bpm_plus)
 
         key_bpm_bar.addStretch()
 
-        self.btn_vs_play_chords = QPushButton("🔊 Chords")
+        self.btn_vs_play_chords = QPushButton("Chords")
         self.btn_vs_play_chords.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vs_play_chords.setToolTip("Audition progression with live synth")
-        self.btn_vs_play_chords.setFixedHeight(24)
-        self.btn_vs_play_chords.setStyleSheet("background-color: #f5f3ff; color: #7c3aed; font-weight: 700; font-size: 10px; border: 1px solid #ddd6fe; border-radius: 4px; padding: 0px 8px;")
+        self.btn_vs_play_chords.setFixedHeight(28)
+        set_kind(self.btn_vs_play_chords, "small")
         self.btn_vs_play_chords.clicked.connect(self._play_vs_chords)
         key_bpm_bar.addWidget(self.btn_vs_play_chords)
 
-        self.btn_vs_stop_chords = QPushButton("⏹")
+        self.btn_vs_stop_chords = QPushButton()
         self.btn_vs_stop_chords.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_vs_stop_chords.setFixedSize(26, 24)
-        self.btn_vs_stop_chords.setStyleSheet("background-color: #f1f5f9; color: #475569; font-weight: 700; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0px;")
+        self.btn_vs_stop_chords.setFixedSize(28, 28)
+        set_kind(self.btn_vs_stop_chords, "icon")
         self.btn_vs_stop_chords.clicked.connect(self._stop_vs_chords)
         key_bpm_bar.addWidget(self.btn_vs_stop_chords)
 
@@ -860,11 +672,11 @@ class VisualStudioView(QWidget):
         suno_head = QHBoxLayout()
         suno_head.setSpacing(4)
 
-        self.eng_lbl = QLabel("Engine:")
-        self.eng_lbl.setStyleSheet("font-weight: 700; font-size: 10px; color: #475569;")
+        self.eng_lbl = QLabel("Engine")
+        set_role(self.eng_lbl, "field")
         suno_head.addWidget(self.eng_lbl)
 
-        self.vs_engine_combo = QComboBox()
+        self.vs_engine_combo = PlainCombo()
         self.vs_engine_combo.addItems([
             "Suno v6 Pro / Max (1000c - HDR)",
             "Suno v5 / v4.5 (1000c - HiFi)",
@@ -873,28 +685,26 @@ class VisualStudioView(QWidget):
             "Udio v1.5 / v2 (350c - Prose)"
         ])
         self.vs_engine_combo.setCurrentIndex(0) # Default Suno v6 Pro (1000 Chars)
-        self.vs_engine_combo.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px;")
         self.vs_engine_combo.currentIndexChanged.connect(lambda _: self._on_prompt_text_changed())
         suno_head.addWidget(self.vs_engine_combo)
 
         suno_head.addStretch()
 
         self.lbl_char_count = QLabel("0 / 1000 chars")
-        self.lbl_char_count.setStyleSheet("font-size: 10px; font-weight: 800; color: #059669; background: #ecfdf5; padding: 2px 6px; border-radius: 4px;")
+        set_role(self.lbl_char_count, "badge")
         suno_head.addWidget(self.lbl_char_count)
         layout.addLayout(suno_head)
 
         self.prompt_box_frame = QFrame()
-        self.prompt_box_frame.setStyleSheet("background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px;")
+        set_role(self.prompt_box_frame, "subpanel")
         p_inner_layout = QVBoxLayout(self.prompt_box_frame)
         p_inner_layout.setContentsMargins(3, 2, 3, 2)
         p_inner_layout.setSpacing(3)
 
         self.txt_suno_prompt = QTextEdit()
         self.txt_suno_prompt.setReadOnly(False)
-        self.txt_suno_prompt.setStyleSheet("background: transparent; border: none; font-size: 11px; color: #334155;")
-        self.txt_suno_prompt.setMinimumHeight(48)
-        self.txt_suno_prompt.setMaximumHeight(64)
+        self.txt_suno_prompt.setMinimumHeight(84)
+        self.txt_suno_prompt.setMaximumHeight(100)
         self.txt_suno_prompt.textChanged.connect(self._on_prompt_text_changed)
         p_inner_layout.addWidget(self.txt_suno_prompt)
 
@@ -903,36 +713,36 @@ class VisualStudioView(QWidget):
         prompt_actions = QHBoxLayout()
         prompt_actions.setSpacing(3)
 
-        self.btn_optimize = QPushButton("✨ Optimize")
+        self.btn_optimize = QPushButton("Optimize")
         self.btn_optimize.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_optimize.setToolTip("Smart-compress prompt into engine sweet spot with zero truncation risk")
-        self.btn_optimize.setStyleSheet("background-color: #fdf4ff; color: #86198f; border: 1px solid #f0abfc; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
+        set_kind(self.btn_optimize, "small")
         self.btn_optimize.clicked.connect(self._optimize_prompt)
         prompt_actions.addWidget(self.btn_optimize)
 
-        self.btn_studio_cues = QPushButton("⚡ Cues")
+        self.btn_studio_cues = QPushButton("Cues")
         self.btn_studio_cues.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_studio_cues.setToolTip("Inject Suno v6 Studio Cues [Tempo] [Key] [Spatial Stereo] into prompt")
-        self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
+        set_kind(self.btn_studio_cues, "small")
         self.btn_studio_cues.clicked.connect(self._inject_studio_cues)
         prompt_actions.addWidget(self.btn_studio_cues)
 
-        self.btn_convert = QPushButton("🔄 Convert")
+        self.btn_convert = QPushButton("Convert")
         self.btn_convert.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_convert.setToolTip("Toggle between Suno dense keyword tags and Udio flowing narrative prose")
-        self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
+        set_kind(self.btn_convert, "small")
         self.btn_convert.clicked.connect(self._convert_syntax)
         prompt_actions.addWidget(self.btn_convert)
 
-        self.btn_humanize_style = QPushButton("👤 Humanize")
+        self.btn_humanize_style = QPushButton("Humanize")
         self.btn_humanize_style.setToolTip("Inject organic human live pocket, analog tape warmth, and room mic bleed")
-        self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
+        set_kind(self.btn_humanize_style, "small")
         self.btn_humanize_style.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_humanize_style.clicked.connect(self._humanize_current_style)
         prompt_actions.addWidget(self.btn_humanize_style)
 
-        self.btn_copy = QPushButton("📋 Copy")
-        self.btn_copy.setStyleSheet("background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
+        self.btn_copy = QPushButton("Copy")
+        set_kind(self.btn_copy, "small")
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_prompt)
         prompt_actions.addWidget(self.btn_copy)
@@ -942,23 +752,24 @@ class VisualStudioView(QWidget):
 
         # Suno Lyrics Metatags & Section Macros Drawer
         self.macro_box = QFrame()
-        self.macro_box.setStyleSheet("background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px;")
+        set_role(self.macro_box, "clear")
         m_inner = QVBoxLayout(self.macro_box)
         m_inner.setContentsMargins(4, 4, 4, 4)
         m_inner.setSpacing(4)
 
         m_header = QHBoxLayout()
-        self.lbl_macro = QLabel("🏷️ Section Metatags:")
-        self.lbl_macro.setStyleSheet("font-weight: 700; font-size: 10px; color: #1e293b;")
+        self.lbl_macro = QLabel("Section tags (click to copy)")
+        set_role(self.lbl_macro, "field")
         m_header.addWidget(self.lbl_macro)
         m_header.addStretch()
 
         self.lbl_macro_status = QLabel("")
-        self.lbl_macro_status.setStyleSheet("color: #059669; font-size: 11px; font-weight: 600;")
+        set_role(self.lbl_macro_status, "hint")
         m_header.addWidget(self.lbl_macro_status)
         m_inner.addLayout(m_header)
 
         macro_flow = QWidget()
+        set_role(macro_flow, "clear")
         mf_grid = QGridLayout(macro_flow)
         mf_grid.setContentsMargins(0, 0, 0, 0)
         mf_grid.setSpacing(3)
@@ -971,22 +782,7 @@ class VisualStudioView(QWidget):
         for idx, tag in enumerate(macros):
             t_btn = QPushButton(tag)
             t_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            t_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #475569;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 3px;
-                    padding: 2px 2px;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #eff6ff;
-                    border-color: #3b82f6;
-                    color: #1d4ed8;
-                }
-            """)
+            set_kind(t_btn, "chip")
             t_btn.clicked.connect(lambda _, t=tag: self._copy_macro_tag(t))
             self.macro_btns.append(t_btn)
             mf_grid.addWidget(t_btn, idx // 4, idx % 4)
@@ -997,17 +793,17 @@ class VisualStudioView(QWidget):
         tpl_row.setContentsMargins(0, 0, 0, 0)
         tpl_row.setSpacing(4)
 
-        self.btn_copy_template = QPushButton("📋 Copy Section Template")
+        self.btn_copy_template = QPushButton("Copy template")
         self.btn_copy_template.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_template.setToolTip("Copy complete Suno v6 song structure & lyric skeleton to clipboard")
-        self.btn_copy_template.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #86efac; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-weight: 700;")
+        set_kind(self.btn_copy_template, "small")
         self.btn_copy_template.clicked.connect(self._copy_suno_lyric_template)
         tpl_row.addWidget(self.btn_copy_template, 1)
 
-        self.btn_copy_en_hook = QPushButton("🎤 Copy English Hook")
+        self.btn_copy_en_hook = QPushButton("Copy hook")
         self.btn_copy_en_hook.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_en_hook.setToolTip("Generate and copy a catchy English chorus hook matching your live formula")
-        self.btn_copy_en_hook.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 4px; padding: 4px 6px; font-size: 11px; font-weight: 700;")
+        set_kind(self.btn_copy_en_hook, "small")
         self.btn_copy_en_hook.clicked.connect(self._copy_english_chorus_hook)
         tpl_row.addWidget(self.btn_copy_en_hook, 1)
 
@@ -1017,13 +813,13 @@ class VisualStudioView(QWidget):
 
         # ── Interactive 6-Stage Song Energy Curve Strip ──
         self.energy_frame = QFrame()
-        self.energy_frame.setStyleSheet("background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 3px;")
+        set_role(self.energy_frame, "clear")
         e_outer = QVBoxLayout(self.energy_frame)
         e_outer.setContentsMargins(4, 3, 4, 3)
         e_outer.setSpacing(3)
 
-        self.lbl_energy_head = QLabel("📊 Song Energy Curve (Click section to cycle Soft ➔ Build ➔ Peak ➔ Drop):")
-        self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 11px; color: #475569; border: none; background: transparent;")
+        self.lbl_energy_head = QLabel("Energy by section (click to change)")
+        set_role(self.lbl_energy_head, "field")
         e_outer.addWidget(self.lbl_energy_head)
 
         e_row = QHBoxLayout()
@@ -1041,7 +837,7 @@ class VisualStudioView(QWidget):
         for sec_name, init_lvl in self.section_energy.items():
             eb = QPushButton(f"{sec_name}\n{init_lvl}")
             eb.setCursor(Qt.CursorShape.PointingHandCursor)
-            eb.setFixedHeight(32)
+            eb.setFixedHeight(40)
             eb.clicked.connect(lambda _, s=sec_name: self._cycle_section_energy(s))
             self.energy_btns[sec_name] = eb
             e_row.addWidget(eb, stretch=1)
@@ -1058,34 +854,21 @@ class VisualStudioView(QWidget):
         neg_row = QHBoxLayout()
         neg_row.setContentsMargins(0, 2, 0, 2)
         neg_row.setSpacing(6)
-        self.lbl_neg_head = QLabel("Exclude:")
-        self.lbl_neg_head.setStyleSheet("font-weight: 700; font-size: 10px; color: #475569; border: none; background: transparent;")
+        self.lbl_neg_head = QLabel("Exclude")
+        set_role(self.lbl_neg_head, "field")
         neg_row.addWidget(self.lbl_neg_head)
 
         self.txt_negative = QLineEdit("low quality, noisy mixing, distorted, harsh screaming, clipping, muddy bass")
-        self.txt_negative.setFixedHeight(24)
-        self.txt_negative.setStyleSheet("background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 10px; color: #64748b; padding: 2px 6px;")
+        self.txt_negative.setFixedHeight(28)
+        self.txt_negative.setCursorPosition(0)
         neg_row.addWidget(self.txt_negative)
         outer_layout.addLayout(neg_row)
 
         # Primary Generate Button (dynamically updated text)
-        self.btn_generate = QPushButton("✨ Generate English Lyrics")
+        self.btn_generate = QPushButton("Generate English lyrics")
         self.btn_generate.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_generate.setFixedHeight(34)
-        self.btn_generate.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:1 #3b82f6);
-                color: #ffffff;
-                font-weight: 700;
-                font-size: 11px;
-                padding: 6px;
-                border: none;
-                border-radius: 6px;
-            }
-            QPushButton:hover {
-                background: #1d4ed8;
-            }
-        """)
+        set_kind(self.btn_generate, "primary")
         self.btn_generate.clicked.connect(self._emit_generate)
         outer_layout.addWidget(self.btn_generate)
 
@@ -1093,28 +876,28 @@ class VisualStudioView(QWidget):
         action_row = QHBoxLayout()
         action_row.setSpacing(4)
 
-        self.btn_demo = QPushButton("🎵 Demo Song")
-        self.btn_demo.setStyleSheet("background-color: #f1f5f9; color: #2563eb; border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px; font-size: 10.5px; font-weight: 600;")
+        self.btn_demo = QPushButton("Demo song")
+        set_kind(self.btn_demo, "small")
         self.btn_demo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_demo.clicked.connect(self._emit_demo)
         action_row.addWidget(self.btn_demo)
 
-        self.btn_editor = QPushButton("📝 Editor")
-        self.btn_editor.setStyleSheet("background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px; font-size: 10.5px; font-weight: 600;")
+        self.btn_editor = QPushButton("Editor")
+        set_kind(self.btn_editor, "small")
         self.btn_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_editor.clicked.connect(self._emit_open_editor)
         action_row.addWidget(self.btn_editor)
 
-        self.btn_batch = QPushButton("⚡ Batch Pro")
+        self.btn_batch = QPushButton("Batch")
         self.btn_batch.setToolTip("Produce 20 takes from this formula in Batch Studio Pro")
-        self.btn_batch.setStyleSheet("background-color: #faf5ff; color: #7c3aed; border: 1px solid #d8b4fe; border-radius: 5px; padding: 5px; font-size: 10.5px; font-weight: 700;")
+        set_kind(self.btn_batch, "small")
         self.btn_batch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_batch.clicked.connect(self._emit_open_batch)
         action_row.addWidget(self.btn_batch)
 
-        self.btn_pack = QPushButton("📦 Export DAW")
+        self.btn_pack = QPushButton("Export")
         self.btn_pack.setToolTip("Export Complete DAW Arrangement Project (.zip)")
-        self.btn_pack.setStyleSheet("background-color: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; border-radius: 5px; padding: 5px; font-size: 10.5px; font-weight: 700;")
+        set_kind(self.btn_pack, "small")
         self.btn_pack.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pack.clicked.connect(lambda: self.export_bundle_requested.emit())
         action_row.addWidget(self.btn_pack)
@@ -1122,19 +905,19 @@ class VisualStudioView(QWidget):
         outer_layout.addLayout(action_row)
         return self.formula_card
 
-    def _create_gmiv_row(self, parent_layout, letter: str, default_val: str, color: str) -> QLabel:
+    def _create_gmiv_row(self, parent_layout, name: str, default_val: str) -> QLabel:
         row = QHBoxLayout()
         row.setSpacing(4)
         row.setContentsMargins(0, 0, 0, 0)
 
-        badge = QLabel(f" {letter} ")
-        badge.setStyleSheet(f"background-color: {color}; color: #ffffff; font-weight: 700; font-size: 11px; border-radius: 3px; padding: 1px 3px;")
-        badge.setFixedWidth(18)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge = QLabel(name)
+        set_role(badge, "hint")
+        badge.setFixedWidth(76)
+        badge.setAlignment(Qt.AlignmentFlag.AlignTop)
         row.addWidget(badge)
 
         val_label = QLabel(default_val)
-        val_label.setStyleSheet("color: #334155; font-size: 10px;")
+        set_role(val_label, "value")
         val_label.setWordWrap(True)
         row.addWidget(val_label, stretch=1)
 
@@ -1174,7 +957,7 @@ class VisualStudioView(QWidget):
             self._on_prompt_text_changed()
 
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText(f"⭐ Loaded: {p_item['label']} ({self.current_bpm})!")
+            self.lbl_macro_status.setText(f"Loaded: {strip_emoji(p_item['label'])} ({self.current_bpm})!")
 
     # --- Callbacks when Pills are Clicked ---
     def _on_genre_pill_clicked(self, item: dict):
@@ -1250,7 +1033,7 @@ class VisualStudioView(QWidget):
         self.current_language = "Khmer (ភាសាខ្មែរ)"
         self._update_formula_card()
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText("🎲 Auto-picked authentic Khmer story & instrumentation!")
+            self.lbl_macro_status.setText("Auto-picked authentic Khmer story & instrumentation!")
 
     def _on_english_style_clicked(self, item: dict):
         self.current_genre = item.get("genre", "Pop & Synthpop")
@@ -1297,7 +1080,7 @@ class VisualStudioView(QWidget):
         self.current_language = "English"
         self._update_formula_card()
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText("🎲 Auto-picked Billboard Pop sound design & story!")
+            self.lbl_macro_status.setText("Auto-picked Billboard Pop sound design & story!")
 
     def _adjust_bpm(self, delta: int):
         import re
@@ -1316,7 +1099,7 @@ class VisualStudioView(QWidget):
         self._update_formula_card()
         if hasattr(self, "lbl_macro_status"):
             sign = f"+{semitones}" if semitones > 0 else f"{semitones}"
-            self.lbl_macro_status.setText(f"🎹 Transposed {sign} semitone(s) → Key of {self.current_key}")
+            self.lbl_macro_status.setText(f"Transposed {sign} semitone(s) → Key of {self.current_key}")
 
     def _on_key_selected(self, new_key: str):
         if not new_key or new_key == self.current_key:
@@ -1377,7 +1160,7 @@ class VisualStudioView(QWidget):
         self.txt_suno_prompt.setText(optimized)
         self._on_prompt_text_changed()
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText(f"✨ Deduplicated & Fit to {limit}c ({len(optimized)} chars)!")
+            self.lbl_macro_status.setText(f"Deduplicated & Fit to {limit}c ({len(optimized)} chars)!")
 
     def _inject_studio_cues(self):
         """Inject Suno v6 / Udio production bracket cues into the prompt."""
@@ -1393,7 +1176,7 @@ class VisualStudioView(QWidget):
             self.txt_suno_prompt.setPlainText(new_text)
         self._on_prompt_text_changed()
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText("⚡ Injected Suno v6 Studio Production Cues!")
+            self.lbl_macro_status.setText("Injected Suno v6 Studio Production Cues!")
 
     def _convert_syntax(self):
         """Toggle between Suno comma-delimited keyword tags and Udio flowing narrative prose."""
@@ -1403,7 +1186,7 @@ class VisualStudioView(QWidget):
             self.vs_engine_combo.setCurrentIndex(2)  # Suno v4/v3.5
             self._optimize_prompt()
             if hasattr(self, "lbl_macro_status"):
-                self.lbl_macro_status.setText("🔄 Converted to Suno Comma-Delimited Syntax!")
+                self.lbl_macro_status.setText("Converted to Suno Comma-Delimited Syntax!")
         else:
             self.vs_engine_combo.setCurrentIndex(4)  # Udio AI v1.5 / v2
             inst_items = [i.strip() for i in self.current_instruments.split(",") if i.strip()]
@@ -1418,12 +1201,12 @@ class VisualStudioView(QWidget):
             self.txt_suno_prompt.setText(prose)
             self._on_prompt_text_changed()
             if hasattr(self, "lbl_macro_status"):
-                self.lbl_macro_status.setText("🔄 Converted to Udio v1.5/v2 Narrative Prose Syntax!")
+                self.lbl_macro_status.setText("Converted to Udio v1.5/v2 Narrative Prose Syntax!")
 
     def _copy_macro_tag(self, tag: str):
         QApplication.clipboard().setText(tag)
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText(f"✅ Copied {tag} to Clipboard!")
+            self.lbl_macro_status.setText(f"Copied {tag} to Clipboard!")
 
     def _copy_english_chorus_hook(self):
         import random
@@ -1437,7 +1220,7 @@ class VisualStudioView(QWidget):
         picked = random.choice(hooks)
         QApplication.clipboard().setText(picked)
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText("🎤 Copied English Chorus Hook!")
+            self.lbl_macro_status.setText("Copied English Chorus Hook!")
 
     def _copy_suno_lyric_template(self):
         """Generate and copy an authentic Suno lyrics skeleton with section metatags (Khmer or English)."""
@@ -1557,7 +1340,7 @@ We only stop when the race is won!
         QApplication.clipboard().setText(template)
         lang_label = "Khmer" if is_khmer else "English Billboard"
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText(f"✅ Copied Full {lang_label} Lyric Template to Clipboard!")
+            self.lbl_macro_status.setText(f"Copied Full {lang_label} Lyric Template to Clipboard!")
 
     def _play_vs_chords(self):
         try:
@@ -1598,11 +1381,11 @@ We only stop when the race is won!
         # Update dynamic generate button text
         if hasattr(self, "btn_generate"):
             if "English" in self.current_language:
-                self.btn_generate.setText("✨ Generate English Lyrics")
+                self.btn_generate.setText("Generate English lyrics")
             elif "Khmer" in self.current_language:
-                self.btn_generate.setText("✨ Generate Khmer Lyrics")
+                self.btn_generate.setText("Generate Khmer lyrics")
             else:
-                self.btn_generate.setText(f"✨ Generate Lyrics ({self.current_language[:12]})")
+                self.btn_generate.setText(f"Generate Lyrics ({self.current_language[:12]})")
 
     def _on_prompt_text_changed(self):
         char_count = len(self.txt_suno_prompt.toPlainText().strip())
@@ -1610,20 +1393,15 @@ We only stop when the race is won!
 
         self.lbl_char_count.setText(f"{char_count} / {limit} chars")
         if char_count > limit:
-            self.lbl_char_count.setStyleSheet("font-size: 10px; font-weight: 800; color: #dc2626; background: #fee2e2; padding: 2px 6px; border-radius: 4px;")
-            if hasattr(self, "lbl_pro_status"):
-                self.lbl_pro_status.setText(f"⚠️ Truncation Risk: Exceeds {limit} chars! Click 'Optimize'")
-                self.lbl_pro_status.setStyleSheet("background: #fef2f2; color: #b91c1c; font-weight: 700; font-size: 10px; padding: 3px 6px; border-radius: 5px; border: 1px solid #fecaca;")
+            tone, status = "bad", f"Over {limit} characters: use Optimize"
         elif char_count >= int(limit * 0.75):
-            self.lbl_char_count.setStyleSheet("font-size: 10px; font-weight: 800; color: #047857; background: #ecfdf5; padding: 2px 6px; border-radius: 4px;")
-            if hasattr(self, "lbl_pro_status"):
-                self.lbl_pro_status.setText(f"⭐ Pro Ready: Optimal Keyword Density ({char_count}/{limit})")
-                self.lbl_pro_status.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 700; font-size: 10px; padding: 3px 6px; border-radius: 5px; border: 1px solid #a7f3d0;")
+            tone, status = "ok", "Prompt fits the limit"
         else:
-            self.lbl_char_count.setStyleSheet("font-size: 10px; font-weight: 800; color: #059669; background: #ecfdf5; padding: 2px 6px; border-radius: 4px;")
-            if hasattr(self, "lbl_pro_status"):
-                self.lbl_pro_status.setText(f"⭐ Safe Token Window ({char_count}/{limit} chars)")
-                self.lbl_pro_status.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 700; font-size: 10px; padding: 3px 6px; border-radius: 5px; border: 1px solid #a7f3d0;")
+            tone, status = "ok", "Prompt fits the limit"
+        set_role(self.lbl_char_count, "badge-bad" if tone == "bad" else "badge")
+        if hasattr(self, "lbl_pro_status"):
+            self.lbl_pro_status.setText(status)
+            set_role(self.lbl_pro_status, tone)
 
     def _humanize_current_style(self):
         from app.humanizer_engine import HumanizerEngine
@@ -1632,14 +1410,14 @@ We only stop when the race is won!
         self.txt_suno_prompt.setPlainText(h_style)
         self._on_prompt_text_changed()
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText("👤 Injected Human Live Pocket & Tape Warmth!")
+            self.lbl_macro_status.setText("Injected Human Live Pocket & Tape Warmth!")
 
     def _copy_prompt(self):
         text = self.txt_suno_prompt.toPlainText().strip()
         if text:
             QApplication.clipboard().setText(text)
             if hasattr(self, "lbl_macro_status"):
-                self.lbl_macro_status.setText("📋 Copied Style Prompt to Clipboard!")
+                self.lbl_macro_status.setText("Copied Style Prompt to Clipboard!")
 
     def _dedupe_and_trim_tags(self, prompt_text: str, limit: int) -> str:
         """Deduplicate comma-separated tags and cleanly fit within engine limit without '...' truncation."""
@@ -1722,7 +1500,7 @@ We only stop when the race is won!
             self.combo_user_presets.setCurrentIndex(idx)
             self.combo_user_presets.blockSignals(False)
         if hasattr(self, "lbl_macro_status"):
-            self.lbl_macro_status.setText(f"⭐ Saved preset '{clean_name}'!")
+            self.lbl_macro_status.setText(f"Saved preset '{clean_name}'!")
 
     def _on_user_preset_selected(self, idx: int):
         name = self.combo_user_presets.itemData(idx)
@@ -1764,7 +1542,7 @@ We only stop when the race is won!
             self._write_user_presets(presets)
             self._load_user_presets_list()
             if hasattr(self, "lbl_macro_status"):
-                self.lbl_macro_status.setText(f"🗑 Deleted preset '{name}'")
+                self.lbl_macro_status.setText(f"Deleted preset '{name}'")
 
     def _cycle_section_energy(self, section: str):
         cur = self.section_energy.get(section, "Build")
@@ -1773,22 +1551,10 @@ We only stop when the race is won!
         self._refresh_energy_buttons()
 
     def _refresh_energy_buttons(self):
-        if not hasattr(self, "energy_btns"):
-            return
-        palette = {
-            "Soft": ("#0f172a", "#38bdf8", "#0284c7") if getattr(self, "is_dark", False) else ("#eff6ff", "#0369a1", "#7dd3fc"),
-            "Build": ("#1e1b4b", "#c084fc", "#7c3aed") if getattr(self, "is_dark", False) else ("#faf5ff", "#7c3aed", "#d8b4fe"),
-            "Peak": ("#450a0a", "#fca5a5", "#ef4444") if getattr(self, "is_dark", False) else ("#fef2f2", "#dc2626", "#fca5a5"),
-            "Drop": ("#064e3b", "#34d399", "#10b981") if getattr(self, "is_dark", False) else ("#ecfdf5", "#047857", "#6ee7b7"),
-        }
-        for sec, btn in self.energy_btns.items():
+        for sec, btn in getattr(self, "energy_btns", {}).items():
             lvl = self.section_energy.get(sec, "Build")
-            bg, fg, bd = palette.get(lvl, palette["Build"])
             btn.setText(f"{sec}\n{lvl}")
-            btn.setStyleSheet(
-                f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
-                f"border-radius: 4px; font-size: 11px; font-weight: 800; padding: 1px;"
-            )
+            set_kind(btn, "badge-accent" if lvl in ("Peak", "Drop") else "badge")
 
     def get_generation_parameters(self) -> dict:
         style_text = self.txt_suno_prompt.toPlainText().strip()
@@ -1828,545 +1594,7 @@ We only stop when the race is won!
     def apply_theme(self, theme_or_dark):
         t = get_theme(theme_or_dark)
         self.theme = t
-        self.theme_key = t.get("id", "obsidian")
-        is_dark = t.get("is_dark", True)
-        self.is_dark = is_dark
-
-        if is_dark:
-            # Modern Studio Adaptive Dark Palette
-            if hasattr(self, "tab_bar"):
-                self.tab_bar.setStyleSheet(f"background-color: {t['bg_window']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 4px;")
-            tab_qss = f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: {t['text_secondary']};
-                    font-weight: 600;
-                    padding: 7px 16px;
-                    border: none;
-                    border-radius: 7px;
-                    font-size: 11.5px;
-                }}
-                QPushButton:hover {{
-                    color: #ffffff;
-                    background-color: {t['bg_card_alt']};
-                }}
-                QPushButton:checked {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    font-weight: 800;
-                    border: 1px solid {t['border_accent']};
-                }}
-            """
-            for btn in [getattr(self, "btn_tab_explore", None), getattr(self, "btn_tab_khmer", None), getattr(self, "btn_tab_english", None)]:
-                if btn:
-                    btn.setStyleSheet(tab_qss)
-
-            if hasattr(self, "title_lbl"):
-                self.title_lbl.setStyleSheet(f"font-size: 18px; font-weight: 800; color: {t['text_primary']};")
-
-            if hasattr(self, "info_cards"):
-                for card, tc, sc in self.info_cards:
-                    card.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 8px; padding: 8px;")
-                    tc.setStyleSheet(f"font-weight: 700; color: {t['text_primary']}; font-size: 12px;")
-                    sc.setStyleSheet(f"color: {t['text_secondary']}; font-size: 10.5px;")
-
-            if hasattr(self, "lbl_g_head"):
-                self.lbl_g_head.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {t['text_primary']};")
-            if hasattr(self, "sub_g"):
-                self.sub_g.setStyleSheet(f"color: {t['text_secondary']}; font-size: 11.5px;")
-            if hasattr(self, "grid_frame"):
-                self.grid_frame.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "bottom_box"):
-                self.bottom_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "lang_picker"):
-                self.lang_picker.setStyleSheet(f"padding: 5px; background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 6px; font-size: 11.5px;")
-            if hasattr(self, "explore_idea_input"):
-                self.explore_idea_input.setStyleSheet(f"background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 5px; font-size: 11px;")
-
-            if hasattr(self, "khmer_title"):
-                self.khmer_title.setStyleSheet(f"font-size: 15px; font-weight: 800; color: {t['text_primary']};")
-            if hasattr(self, "btn_random_khmer"):
-                self.btn_random_khmer.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; border: 1px solid {t['border_accent']}; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
-            if hasattr(self, "sub_text_khmer"):
-                self.sub_text_khmer.setStyleSheet(f"color: {t['text_secondary']}; font-size: 11.5px;")
-            if hasattr(self, "khmer_story_box"):
-                self.khmer_story_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "khmer_inst_box"):
-                self.khmer_inst_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "khmer_pill_btns"):
-                for b in self.khmer_pill_btns:
-                    b.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_card_alt']};
-                            color: {t['text_primary']};
-                            border: 1px solid {t['border']};
-                            border-radius: 6px;
-                            padding: 5px 8px;
-                            font-size: 10.5px;
-                            text-align: left;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['border']};
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                        QPushButton:pressed {{
-                            background-color: {t['accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-
-            if hasattr(self, "en_title"):
-                self.en_title.setStyleSheet(f"font-size: 15px; font-weight: 800; color: {t['text_primary']};")
-            if hasattr(self, "btn_random_en"):
-                self.btn_random_en.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; border: 1px solid {t['border_accent']}; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
-            if hasattr(self, "sub_text_en"):
-                self.sub_text_en.setStyleSheet(f"color: {t['text_secondary']}; font-size: 11.5px; line-height: 1.3;")
-            if hasattr(self, "st_title"):
-                self.st_title.setStyleSheet(f"font-weight: 800; color: {t['text_accent']}; font-size: 12.5px;")
-            if hasattr(self, "s_title"):
-                self.s_title.setStyleSheet(f"font-weight: 800; color: {t['text_accent']}; font-size: 12.5px;")
-            if hasattr(self, "m_title"):
-                self.m_title.setStyleSheet(f"font-weight: 800; color: {t['text_accent']}; font-size: 12.5px;")
-
-            if hasattr(self, "english_style_box"):
-                self.english_style_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_story_box"):
-                self.english_story_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_mod_box"):
-                self.english_mod_box.setStyleSheet(f"background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_style_btns"):
-                for b in self.english_style_btns:
-                    b.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_card_alt']};
-                            color: {t['text_primary']};
-                            border: 1px solid {t['border']};
-                            border-radius: 6px;
-                            padding: 6px 8px;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                            text-align: left;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['border']};
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                        QPushButton:pressed {{
-                            background-color: {t['accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-            if hasattr(self, "english_story_btns"):
-                for b in self.english_story_btns:
-                    b.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_card_alt']};
-                            color: {t['text_primary']};
-                            border: 1px solid {t['border']};
-                            border-radius: 6px;
-                            padding: 5px 8px;
-                            font-size: 10px;
-                            text-align: left;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['border']};
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                        QPushButton:pressed {{
-                            background-color: {t['accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-            if hasattr(self, "english_mod_btns"):
-                for b in self.english_mod_btns:
-                    b.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['subtle_pill_bg']};
-                            color: {t['text_accent']};
-                            border: 1px solid {t['border_accent']};
-                            border-radius: 5px;
-                            padding: 5px 8px;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-
-            if hasattr(self, "formula_card"):
-                self.formula_card.setStyleSheet(f"QFrame#formulaCard {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px; }} QFrame#formulaCard QLabel {{ border: none; background: transparent; }}")
-            if hasattr(self, "lbl_formula_title"):
-                self.lbl_formula_title.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {t['text_primary']};")
-
-            # Master Presets Box
-            if hasattr(self, "preset_frame"):
-                self.preset_frame.setStyleSheet(f"background-color: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 8px; padding: 4px;")
-            if hasattr(self, "lbl_presets_head"):
-                self.lbl_presets_head.setStyleSheet(f"font-size: 10px; font-weight: 800; color: {t['text_accent']};")
-            if hasattr(self, "preset_btns"):
-                for pb in self.preset_btns:
-                    pb.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_card']};
-                            color: {t['text_primary']};
-                            font-size: 11px;
-                            font-weight: 700;
-                            border: 1px solid {t['border']};
-                            border-radius: 4px;
-                            padding: 3px 3px;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['bg_card_alt']};
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-
-            for lbl in [getattr(self, "lbl_g", None), getattr(self, "lbl_m", None), getattr(self, "lbl_i", None), getattr(self, "lbl_v", None), getattr(self, "lbl_c", None)]:
-                if lbl:
-                    lbl.setStyleSheet(f"color: {t['text_primary']}; font-size: 10.5px;")
-
-            for lbl in [getattr(self, "lbl_k", None), getattr(self, "eng_lbl", None), getattr(self, "lbl_macro", None), getattr(self, "lbl_neg_head", None)]:
-                if lbl:
-                    lbl.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {t['text_secondary']};")
-
-            if hasattr(self, "key_combo"):
-                self.key_combo.setStyleSheet(f"padding: 2px 4px; font-size: 10px; font-weight: 700; background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 4px;")
-            for b in [getattr(self, "btn_trans_down", None), getattr(self, "btn_trans_up", None), getattr(self, "btn_bpm_minus", None), getattr(self, "btn_bpm_plus", None)]:
-                if b:
-                    b.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 0px;")
-            if hasattr(self, "lbl_bpm_display"):
-                self.lbl_bpm_display.setStyleSheet(f"font-size: 10.5px; font-weight: 800; color: {t['text_accent']};")
-            if hasattr(self, "btn_vs_play_chords"):
-                self.btn_vs_play_chords.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 10px; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 0px 8px;")
-            if hasattr(self, "btn_vs_stop_chords"):
-                self.btn_vs_stop_chords.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; font-weight: 700; font-size: 11px; border: 1px solid {t['border']}; border-radius: 4px; padding: 0px;")
-            if hasattr(self, "vs_engine_combo"):
-                self.vs_engine_combo.setStyleSheet(f"padding: 2px 4px; font-size: 10px; font-weight: 600; background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 4px;")
-            if hasattr(self, "prompt_box_frame"):
-                self.prompt_box_frame.setStyleSheet(f"background-color: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 4px;")
-            if hasattr(self, "txt_suno_prompt"):
-                self.txt_suno_prompt.setStyleSheet(f"background: transparent; border: none; font-size: 11px; color: {t['text_primary']};")
-            if hasattr(self, "btn_optimize"):
-                self.btn_optimize.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_studio_cues"):
-                self.btn_studio_cues.setStyleSheet("background-color: #422006; color: #fef08a; border: 1px solid #eab308; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_convert"):
-                self.btn_convert.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
-            if hasattr(self, "btn_humanize_style"):
-                self.btn_humanize_style.setStyleSheet("background-color: #042f2e; color: #5eead4; border: 1px solid #0f766e; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_copy"):
-                self.btn_copy.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
-            if hasattr(self, "macro_box"):
-                self.macro_box.setStyleSheet(f"background-color: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 4px;")
-            if hasattr(self, "energy_frame"):
-                self.energy_frame.setStyleSheet(f"background-color: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 3px;")
-            if hasattr(self, "lbl_energy_head"):
-                self.lbl_energy_head.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {t['text_secondary']}; border: none; background: transparent;")
-            if hasattr(self, "combo_user_presets"):
-                self.combo_user_presets.setStyleSheet(f"padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid {t['border']}; border-radius: 4px; background: {t['bg_input']}; color: {t['text_primary']};")
-            if hasattr(self, "btn_save_user_preset"):
-                self.btn_save_user_preset.setStyleSheet("background-color: #422006; color: #fde047; border: 1px solid #a16207; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_del_user_preset"):
-                self.btn_del_user_preset.setStyleSheet("background-color: #450a0a; color: #fca5a5; border: 1px solid #b91c1c; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
-            if hasattr(self, "macro_btns"):
-                for b in self.macro_btns:
-                    b.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_card_alt']};
-                            color: {t['text_secondary']};
-                            border: 1px solid {t['border']};
-                            border-radius: 3px;
-                            padding: 2px 2px;
-                            font-size: 11px;
-                            font-weight: 600;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {t['border']};
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-            if hasattr(self, "btn_copy_template"):
-                self.btn_copy_template.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 4px 6px; font-size: 10px; font-weight: 700;")
-            if hasattr(self, "txt_negative"):
-                self.txt_negative.setStyleSheet(f"background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 4px; font-size: 10px; color: {t['text_secondary']}; padding: 2px 6px;")
-            if hasattr(self, "btn_demo"):
-                self.btn_demo.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_accent']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 600;")
-            if hasattr(self, "btn_editor"):
-                self.btn_editor.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 600;")
-            if hasattr(self, "btn_batch"):
-                self.btn_batch.setStyleSheet(f"background: {t['accent_gradient']}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 700;")
-            if hasattr(self, "btn_pack"):
-                self.btn_pack.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 700;")
-        else:
-            # Modern Studio High-Contrast Light Palette
-            if hasattr(self, "tab_bar"):
-                self.tab_bar.setStyleSheet("background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 10px; padding: 4px;")
-            tab_qss_light = f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: #475569;
-                    font-weight: 600;
-                    padding: 7px 16px;
-                    border: none;
-                    border-radius: 7px;
-                    font-size: 11.5px;
-                }}
-                QPushButton:hover {{
-                    color: #0f172a;
-                    background-color: #e2e8f0;
-                }}
-                QPushButton:checked {{
-                    background-color: {t['accent']};
-                    color: #ffffff;
-                    font-weight: 800;
-                    border: 1px solid {t['border_accent']};
-                }}
-            """
-            for btn in [getattr(self, "btn_tab_explore", None), getattr(self, "btn_tab_khmer", None), getattr(self, "btn_tab_english", None)]:
-                if btn:
-                    btn.setStyleSheet(tab_qss_light)
-
-            if hasattr(self, "title_lbl"):
-                self.title_lbl.setStyleSheet("font-size: 18px; font-weight: 800; color: #0f172a;")
-
-            if hasattr(self, "info_cards"):
-                for card, tc, sc in self.info_cards:
-                    card.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px;")
-                    tc.setStyleSheet("font-weight: 700; color: #0f172a; font-size: 12px;")
-                    sc.setStyleSheet("color: #475569; font-size: 10.5px;")
-
-            if hasattr(self, "lbl_g_head"):
-                self.lbl_g_head.setStyleSheet("font-size: 14px; font-weight: 700; color: #0f172a;")
-            if hasattr(self, "sub_g"):
-                self.sub_g.setStyleSheet("color: #475569; font-size: 11.5px;")
-            if hasattr(self, "grid_frame"):
-                self.grid_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "bottom_box"):
-                self.bottom_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "lang_picker"):
-                self.lang_picker.setStyleSheet("padding: 5px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11.5px; color: #0f172a; background: #ffffff;")
-            if hasattr(self, "explore_idea_input"):
-                self.explore_idea_input.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px; font-size: 11px; color: #0f172a;")
-
-            if hasattr(self, "khmer_title"):
-                self.khmer_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #0f172a;")
-            if hasattr(self, "btn_random_khmer"):
-                self.btn_random_khmer.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; border: 1px solid #bfdbfe; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
-            if hasattr(self, "sub_text_khmer"):
-                self.sub_text_khmer.setStyleSheet("color: #475569; font-size: 11.5px;")
-            if hasattr(self, "khmer_story_box"):
-                self.khmer_story_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "khmer_inst_box"):
-                self.khmer_inst_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "khmer_pill_btns"):
-                for b in self.khmer_pill_btns:
-                    b.setStyleSheet("""
-                        QPushButton {
-                            background-color: #ffffff;
-                            color: #1e293b;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 6px;
-                            padding: 5px 8px;
-                            font-size: 10.5px;
-                            text-align: left;
-                        }
-                        QPushButton:hover {
-                            background-color: #eff6ff;
-                            border-color: #3b82f6;
-                            color: #1d4ed8;
-                        }
-                    """)
-
-            if hasattr(self, "en_title"):
-                self.en_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #0f172a;")
-            if hasattr(self, "btn_random_en"):
-                self.btn_random_en.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; border: 1px solid #bfdbfe; border-radius: 6px; padding: 5px 12px; font-size: 11px;")
-            if hasattr(self, "sub_text_en"):
-                self.sub_text_en.setStyleSheet("color: #475569; font-size: 11.5px; line-height: 1.3;")
-            if hasattr(self, "st_title"):
-                self.st_title.setStyleSheet("font-weight: 800; color: #0f172a; font-size: 12.5px;")
-            if hasattr(self, "s_title"):
-                self.s_title.setStyleSheet("font-weight: 800; color: #0f172a; font-size: 12.5px;")
-            if hasattr(self, "m_title"):
-                self.m_title.setStyleSheet("font-weight: 800; color: #0f172a; font-size: 12.5px;")
-
-            if hasattr(self, "english_style_box"):
-                self.english_style_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_story_box"):
-                self.english_story_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_mod_box"):
-                self.english_mod_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px;")
-            if hasattr(self, "english_style_btns"):
-                for b in self.english_style_btns:
-                    b.setStyleSheet("""
-                        QPushButton {
-                            background-color: #ffffff;
-                            color: #0f172a;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 6px;
-                            padding: 6px 8px;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                            text-align: left;
-                        }
-                        QPushButton:hover {
-                            background-color: #eff6ff;
-                            border-color: #3b82f6;
-                            color: #1d4ed8;
-                        }
-                        QPushButton:pressed {
-                            background-color: #1d4ed8;
-                            color: #ffffff;
-                        }
-                    """)
-            if hasattr(self, "english_story_btns"):
-                for b in self.english_story_btns:
-                    b.setStyleSheet("""
-                        QPushButton {
-                            background-color: #ffffff;
-                            color: #1e293b;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 6px;
-                            padding: 5px 8px;
-                            font-size: 10px;
-                            text-align: left;
-                        }
-                        QPushButton:hover {
-                            background-color: #eff6ff;
-                            border-color: #3b82f6;
-                            color: #1d4ed8;
-                        }
-                    """)
-            if hasattr(self, "english_mod_btns"):
-                for b in self.english_mod_btns:
-                    b.setStyleSheet("""
-                        QPushButton {
-                            background-color: #eff6ff;
-                            color: #1d4ed8;
-                            border: 1px solid #bfdbfe;
-                            border-radius: 5px;
-                            padding: 5px 8px;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                        }
-                        QPushButton:hover {
-                            background-color: #dbeafe;
-                            border-color: #3b82f6;
-                            color: #1e40af;
-                        }
-                    """)
-
-            if hasattr(self, "formula_card"):
-                self.formula_card.setStyleSheet("QFrame#formulaCard { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; } QFrame#formulaCard QLabel { border: none; background: transparent; }")
-            if hasattr(self, "lbl_formula_title"):
-                self.lbl_formula_title.setStyleSheet("font-size: 14px; font-weight: 800; color: #0f172a;")
-
-            # Master Presets Box
-            if hasattr(self, "preset_frame"):
-                self.preset_frame.setStyleSheet("background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px;")
-            if hasattr(self, "lbl_presets_head"):
-                self.lbl_presets_head.setStyleSheet("font-size: 10px; font-weight: 800; color: #334155;")
-            if hasattr(self, "preset_btns"):
-                for pb in self.preset_btns:
-                    pb.setStyleSheet("""
-                        QPushButton {
-                            background-color: #ffffff;
-                            color: #0f172a;
-                            font-size: 11px;
-                            font-weight: 700;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 4px;
-                            padding: 3px 3px;
-                        }
-                        QPushButton:hover {
-                            background-color: #eff6ff;
-                            border-color: #3b82f6;
-                            color: #1d4ed8;
-                        }
-                    """)
-
-            for lbl in [getattr(self, "lbl_g", None), getattr(self, "lbl_m", None), getattr(self, "lbl_i", None), getattr(self, "lbl_v", None), getattr(self, "lbl_c", None)]:
-                if lbl:
-                    lbl.setStyleSheet("color: #1e293b; font-size: 10.5px;")
-
-            for lbl in [getattr(self, "lbl_k", None), getattr(self, "eng_lbl", None), getattr(self, "lbl_macro", None), getattr(self, "lbl_neg_head", None)]:
-                if lbl:
-                    lbl.setStyleSheet("font-size: 10px; font-weight: 700; color: #334155;")
-
-            if hasattr(self, "key_combo"):
-                self.key_combo.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; color: #0f172a;")
-            for b in [getattr(self, "btn_trans_down", None), getattr(self, "btn_trans_up", None), getattr(self, "btn_bpm_minus", None), getattr(self, "btn_bpm_plus", None)]:
-                if b:
-                    b.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 0px;")
-            if hasattr(self, "lbl_bpm_display"):
-                self.lbl_bpm_display.setStyleSheet(f"font-size: 10.5px; font-weight: 800; color: {t['accent']};")
-            if hasattr(self, "btn_vs_play_chords"):
-                self.btn_vs_play_chords.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 10px; border: 1px solid #bfdbfe; border-radius: 4px; padding: 0px 8px;")
-            if hasattr(self, "btn_vs_stop_chords"):
-                self.btn_vs_stop_chords.setStyleSheet("background-color: #ffffff; color: #334155; font-weight: 700; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0px;")
-            if hasattr(self, "vs_engine_combo"):
-                self.vs_engine_combo.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; color: #0f172a;")
-            if hasattr(self, "prompt_box_frame"):
-                self.prompt_box_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px;")
-            if hasattr(self, "txt_suno_prompt"):
-                self.txt_suno_prompt.setStyleSheet("background: transparent; border: none; font-size: 11px; color: #0f172a;")
-            if hasattr(self, "btn_optimize"):
-                self.btn_optimize.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_studio_cues"):
-                self.btn_studio_cues.setStyleSheet("background-color: #fefce8; color: #a16207; border: 1px solid #fde047; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_convert"):
-                self.btn_convert.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
-            if hasattr(self, "btn_humanize_style"):
-                self.btn_humanize_style.setStyleSheet("background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_copy"):
-                self.btn_copy.setStyleSheet("background-color: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 5px; font-size: 11px; font-weight: 600;")
-            if hasattr(self, "macro_box"):
-                self.macro_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px;")
-            if hasattr(self, "energy_frame"):
-                self.energy_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px;")
-            if hasattr(self, "lbl_energy_head"):
-                self.lbl_energy_head.setStyleSheet("font-weight: 700; font-size: 11px; color: #475569; border: none; background: transparent;")
-            if hasattr(self, "combo_user_presets"):
-                self.combo_user_presets.setStyleSheet("padding: 1px 4px; font-size: 11px; font-weight: 600; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; color: #0f172a;")
-            if hasattr(self, "btn_save_user_preset"):
-                self.btn_save_user_preset.setStyleSheet("background-color: #fefce8; color: #854d0e; border: 1px solid #fde047; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700;")
-            if hasattr(self, "btn_del_user_preset"):
-                self.btn_del_user_preset.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0px;")
-            if hasattr(self, "macro_btns"):
-                for b in self.macro_btns:
-                    b.setStyleSheet("""
-                        QPushButton {
-                            background-color: #f8fafc;
-                            color: #475569;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 3px;
-                            padding: 2px 2px;
-                            font-size: 11px;
-                            font-weight: 600;
-                        }
-                        QPushButton:hover {
-                            background-color: #eff6ff;
-                            border-color: #3b82f6;
-                            color: #1d4ed8;
-                        }
-                    """)
-            if hasattr(self, "btn_copy_template"):
-                self.btn_copy_template.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 4px; padding: 4px 6px; font-size: 10px; font-weight: 700;")
-            if hasattr(self, "txt_negative"):
-                self.txt_negative.setStyleSheet("background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 10px; color: #475569; padding: 2px 6px;")
-            if hasattr(self, "btn_demo"):
-                self.btn_demo.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 600;")
-            if hasattr(self, "btn_editor"):
-                self.btn_editor.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 600;")
-            if hasattr(self, "btn_batch"):
-                self.btn_batch.setStyleSheet(f"background: {t['accent_gradient']}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 700;")
-            if hasattr(self, "btn_pack"):
-                self.btn_pack.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 5px; padding: 6px; font-size: 10.5px; font-weight: 700;")
-        self._refresh_energy_buttons()
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)

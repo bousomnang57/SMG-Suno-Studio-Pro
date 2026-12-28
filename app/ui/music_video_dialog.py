@@ -33,6 +33,7 @@ from app.video_visualizer_engine import (
     VISUALIZER_THEMES,
     MusicVideoVisualizerEngine,
 )
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 class _MusicVideoRenderWorker(QThread):
@@ -71,6 +72,10 @@ class _MusicVideoRenderWorker(QThread):
 class MusicVideoDialog(QDialog):
     """Modal Studio Dialog to render YouTube 16:9 & TikTok/Reels 9:16 Visualizer Videos."""
 
+    BUTTON_ICONS = {
+        "btn_open_folder": "folder",
+    }
+
     def __init__(
         self,
         parent=None,
@@ -85,7 +90,7 @@ class MusicVideoDialog(QDialog):
         self.theme_key = theme_key
         self._worker: Optional[_MusicVideoRenderWorker] = None
         self._last_output_path: str = ""
-        self.setWindowTitle("🎬 1-Click Music Video & 30s TikTok/Reels Maker")
+        self.setWindowTitle("1-Click Music Video & 30s TikTok/Reels Maker")
         self.resize(680, 580)
         self.setMinimumSize(620, 520)
 
@@ -97,8 +102,8 @@ class MusicVideoDialog(QDialog):
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(8)
 
-        hdr = QLabel("🎬 1-Click Music Video & 30s TikTok / Reels Visualizer Studio")
-        hdr.setStyleSheet("font-size: 14px; font-weight: 800;")
+        hdr = QLabel("1-Click Music Video & 30s TikTok / Reels Visualizer Studio")
+        set_role(hdr, "title")
         root.addWidget(hdr)
 
         sub = QLabel(
@@ -106,7 +111,7 @@ class MusicVideoDialog(QDialog):
             "(16:9 YouTube HD or 9:16 TikTok/Reels auto-detected 30s Chorus Hook)."
         )
         sub.setWordWrap(True)
-        sub.setStyleSheet("font-size: 10.5px;")
+        set_role(sub, "hint")
         root.addWidget(sub)
 
         grid = QGridLayout()
@@ -116,6 +121,7 @@ class MusicVideoDialog(QDialog):
         self.txt_audio = QLineEdit(str(audio_path or ""))
         self.txt_audio.setPlaceholderText("Select mastered .wav / .mp3 / .flac track...")
         btn_aud = QPushButton("Browse...")
+        set_kind(btn_aud, "small")
         btn_aud.setFixedWidth(88)
         btn_aud.clicked.connect(self._browse_audio)
         grid.addWidget(self.txt_audio, 0, 1)
@@ -125,6 +131,7 @@ class MusicVideoDialog(QDialog):
         self.txt_cover = QLineEdit(str(cover_path or ""))
         self.txt_cover.setPlaceholderText("Optional: 3000x3000 .jpg/.png (auto-generated if empty)")
         btn_cov = QPushButton("Browse...")
+        set_kind(btn_cov, "small")
         btn_cov.setFixedWidth(88)
         btn_cov.clicked.connect(self._browse_cover)
         grid.addWidget(self.txt_cover, 1, 1)
@@ -142,17 +149,17 @@ class MusicVideoDialog(QDialog):
         grid.addLayout(ta_row, 2, 1, 1, 2)
 
         grid.addWidget(QLabel("Video Format:"), 3, 0)
-        self.combo_format = QComboBox()
+        self.combo_format = PlainCombo()
         self.combo_format.addItems(list(VIDEO_FORMAT_PRESETS.keys()))
         grid.addWidget(self.combo_format, 3, 1, 1, 2)
 
         grid.addWidget(QLabel("Visual Glow:"), 4, 0)
         th_row = QHBoxLayout()
         th_row.setSpacing(8)
-        self.combo_theme = QComboBox()
+        self.combo_theme = PlainCombo()
         self.combo_theme.addItems(list(VISUALIZER_THEMES.keys()))
         th_row.addWidget(self.combo_theme, stretch=1)
-        self.chk_captions = QCheckBox("📝 Synced Captions (KH/EN)")
+        self.chk_captions = QCheckBox("Synced Captions (KH/EN)")
         self.chk_captions.setChecked(True)
         th_row.addWidget(self.chk_captions)
         grid.addLayout(th_row, 4, 1, 1, 2)
@@ -161,6 +168,7 @@ class MusicVideoDialog(QDialog):
         grid.addWidget(QLabel("Output Folder:"), 5, 0)
         self.txt_out_dir = QLineEdit(default_out)
         btn_out = QPushButton("Folder...")
+        set_kind(btn_out, "small")
         btn_out.setFixedWidth(88)
         btn_out.clicked.connect(self._browse_out_dir)
         grid.addWidget(self.txt_out_dir, 5, 1)
@@ -180,13 +188,13 @@ class MusicVideoDialog(QDialog):
         self.progress_bar.setFixedHeight(18)
         root.addWidget(self.progress_bar)
 
-        self.lbl_status = QLabel("⚪ Ready — choose audio and format, then click Render MP4 Video.")
-        self.lbl_status.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        self.lbl_status = QLabel("Ready — choose audio and format, then click Render MP4 Video.")
+        set_role(self.lbl_status, "hint")
         root.addWidget(self.lbl_status)
 
         btns = QHBoxLayout()
         btns.setSpacing(8)
-        self.btn_open_folder = QPushButton("📂 Open Output Folder")
+        self.btn_open_folder = QPushButton("Open Output Folder")
         self.btn_open_folder.setFixedHeight(32)
         self.btn_open_folder.setEnabled(False)
         self.btn_open_folder.clicked.connect(self._open_output_folder)
@@ -198,7 +206,8 @@ class MusicVideoDialog(QDialog):
         self.btn_cancel.clicked.connect(self._on_cancel_clicked)
         btns.addWidget(self.btn_cancel)
 
-        self.btn_render = QPushButton("🎬 Render MP4 Video")
+        self.btn_render = QPushButton("Render MP4 Video")
+        set_kind(self.btn_render, "primary")
         self.btn_render.setFixedHeight(34)
         self.btn_render.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_render.clicked.connect(self._start_render)
@@ -207,31 +216,11 @@ class MusicVideoDialog(QDialog):
 
     def _apply_theme(self, theme_key: str):
         t = get_theme(theme_key)
-        self.setStyleSheet(f"""
-            QDialog {{ background-color: {t['bg_window']}; color: {t['text_primary']}; }}
-            QLabel {{ color: {t['text_primary']}; background: transparent; }}
-            QLineEdit, QPlainTextEdit, QComboBox {{
-                background-color: {t['bg_input']};
-                color: {t['text_primary']};
-                border: 1px solid {t['border']};
-                border-radius: 6px;
-                padding: 4px 8px;
-                font-size: 11px;
-            }}
-            QPushButton {{
-                background-color: {t['bg_btn']};
-                color: {t['text_primary']};
-                border: 1px solid {t['border']};
-                border-radius: 6px;
-                font-weight: 700;
-                padding: 4px 12px;
-            }}
-            QPushButton:hover {{ border-color: {t['accent']}; }}
-        """)
-        self.btn_render.setStyleSheet(
-            f"QPushButton {{ background: {t['accent_gradient']}; color: #ffffff; border: 1px solid {t['border_accent']}; "
-            f"border-radius: 6px; font-weight: 800; padding: 5px 16px; }}"
-        )
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _browse_audio(self):
         fp, _ = QFileDialog.getOpenFileName(self, "Select Master Audio", "", "Audio Files (*.wav *.mp3 *.flac *.m4a)")
@@ -281,7 +270,7 @@ class MusicVideoDialog(QDialog):
         self.btn_render.setEnabled(False)
         self.btn_cancel.setText("Stop Render")
         self.progress_bar.setValue(3)
-        self.lbl_status.setText("⏳ Starting FFmpeg visualizer render...")
+        self.lbl_status.setText("Starting FFmpeg visualizer render...")
 
         self._worker = _MusicVideoRenderWorker(cfg, parent=self)
         self._worker.progress_updated.connect(self._on_progress)
@@ -300,14 +289,14 @@ class MusicVideoDialog(QDialog):
         self.btn_open_folder.setEnabled(bool(self._last_output_path))
         self.progress_bar.setValue(100)
         self.lbl_status.setText(
-            f"✅ Rendered {res.get('width')}x{res.get('height')} ({res.get('duration_sec')}s • {res.get('size_mb')} MB): "
+            f"Rendered {res.get('width')}x{res.get('height')} ({res.get('duration_sec')}s • {res.get('size_mb')} MB): "
             f"{Path(self._last_output_path).name}"
         )
 
     def _on_failed(self, err: str):
         self.btn_render.setEnabled(True)
         self.btn_cancel.setText("Close")
-        self.lbl_status.setText(f"⚠️ {err}")
+        self.lbl_status.setText(f"{err}")
         if "cancelled" not in err.lower():
             QMessageBox.critical(self, "Video Render Error", err)
 
@@ -322,7 +311,7 @@ class MusicVideoDialog(QDialog):
     def _on_cancel_clicked(self):
         if self._worker and self._worker.isRunning():
             self._worker.request_cancel()
-            self.lbl_status.setText("⏹ Stopping video render...")
+            self.lbl_status.setText("Stopping video render...")
             return
         self.close()
 

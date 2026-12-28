@@ -15,12 +15,17 @@ from PyQt6.QtGui import QIcon
 from app.config import APP_VERSION, APP_NAME, get_asset_path
 from app.ui.styles import get_theme
 from app.updater import UpdateDownloadWorker, restart_and_install, open_download_url
+from app.ui.ui_kit import set_icon, set_kind, set_label_icon, set_role
 
 class StudioUpdateDialog(QDialog):
     """
     Modern modal dialog notifying the user of an available application update.
     Provides direct in-app download with live progress and automatic detached restart installer.
     """
+    BUTTON_ICONS = {
+        "btn_action": "download",
+    }
+
     def __init__(self, parent=None, manifest: dict = None, theme_key: str = "obsidian"):
         super().__init__(parent)
         self.manifest = manifest or {}
@@ -29,7 +34,7 @@ class StudioUpdateDialog(QDialog):
         self.download_worker = None
         self.downloaded_installer_path = ""
 
-        self.setWindowTitle(f"🚀 {APP_NAME} — Update Available")
+        self.setWindowTitle(f"{APP_NAME} — Update Available")
         self.setFixedSize(620, 560)
         self.setModal(True)
 
@@ -49,19 +54,18 @@ class StudioUpdateDialog(QDialog):
         header_box = QHBoxLayout()
         header_box.setSpacing(12)
 
-        icon_lbl = QLabel("🚀")
-        icon_lbl.setStyleSheet("font-size: 32px;")
-        header_box.addWidget(icon_lbl)
+        self.icon_lbl = QLabel()
+        header_box.addWidget(self.icon_lbl)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
 
         self.lbl_title = QLabel(f"កំណែថ្មីបានត្រៀមរួចរាល់ • New Update Available")
-        self.lbl_title.setStyleSheet("font-size: 16px; font-weight: 800;")
+        set_role(self.lbl_title, "title")
         title_col.addWidget(self.lbl_title)
 
         self.lbl_subtitle = QLabel("របៀប update៖ បើក app ហើយរង់ចាំប៊ូតុង \"Update ready\" រួចចុច Restart ឬទាញយក installer ថ្មី")
-        self.lbl_subtitle.setStyleSheet("font-size: 11px;")
+        set_role(self.lbl_subtitle, "hint")
         self.lbl_subtitle.setWordWrap(True)
         title_col.addWidget(self.lbl_subtitle)
         header_box.addLayout(title_col, stretch=1)
@@ -69,7 +73,7 @@ class StudioUpdateDialog(QDialog):
 
         # ── Zone 2: Version Diff & Release Specs Card ──
         self.version_card = QFrame()
-        self.version_card.setObjectName("updateVersionCard")
+        set_role(self.version_card, "panel")
         vc_layout = QVBoxLayout(self.version_card)
         vc_layout.setContentsMargins(14, 10, 14, 10)
         vc_layout.setSpacing(6)
@@ -81,17 +85,17 @@ class StudioUpdateDialog(QDialog):
         new_ver = self.manifest.get("version", "Latest")
 
         self.pill_current = QLabel(f"Current: v{cur_ver}")
-        self.pill_current.setObjectName("pillCurrentVer")
+        set_role(self.pill_current, "badge")
         self.pill_current.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pill_current.setFixedHeight(26)
         pill_row.addWidget(self.pill_current)
 
-        arrow_lbl = QLabel("➔")
-        arrow_lbl.setStyleSheet("font-size: 14px; font-weight: 900;")
+        arrow_lbl = QLabel("→")
+        set_role(arrow_lbl, "hint")
         pill_row.addWidget(arrow_lbl)
 
-        self.pill_new = QLabel(f"New Version: v{new_ver} ✨")
-        self.pill_new.setObjectName("pillNewVer")
+        self.pill_new = QLabel(f"New Version: v{new_ver}")
+        set_role(self.pill_new, "badge-accent")
         self.pill_new.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pill_new.setFixedHeight(26)
         pill_row.addWidget(self.pill_new)
@@ -103,15 +107,14 @@ class StudioUpdateDialog(QDialog):
         rel_date = self.manifest.get("release_date", "2026")
         file_size = self.manifest.get("file_size_mb", 68.8)
         min_os = self.manifest.get("min_os_version", "Windows 10 / 11")
-        self.lbl_specs = QLabel(f"📅 កាលបរិច្ឆេទ: {rel_date}  •  📦 ទំហំ: ~{file_size} MB  •  💻 ប្រព័ន្ធ: {min_os}")
-        self.lbl_specs.setStyleSheet("font-size: 11px;")
+        self.lbl_specs = QLabel(f"កាលបរិច្ឆេទ: {rel_date}  •  ទំហំ: ~{file_size} MB  •  ប្រព័ន្ធ: {min_os}")
+        set_role(self.lbl_specs, "hint")
         vc_layout.addWidget(self.lbl_specs)
 
         layout.addWidget(self.version_card)
 
         # ── Zone 3: Bilingual Release Highlights (Khmer & English Tabs) ──
         self.tabs_changelog = QTabWidget()
-        self.tabs_changelog.setObjectName("updateTabs")
 
         # Khmer Tab
         kh_text = QTextEdit()
@@ -124,7 +127,7 @@ class StudioUpdateDialog(QDialog):
             kh_html += f"<p style='margin: 4px 0;'><b>{item}</b></p>"
         kh_html += "</div>"
         kh_text.setHtml(kh_html)
-        self.tabs_changelog.addTab(kh_text, "🇰🇭 មុខងារថ្មីៗ (Changelog)")
+        self.tabs_changelog.addTab(kh_text, "មុខងារថ្មីៗ (Changelog)")
 
         # English Tab
         en_text = QTextEdit()
@@ -137,25 +140,25 @@ class StudioUpdateDialog(QDialog):
             en_html += f"<p style='margin: 4px 0;'><b>{item}</b></p>"
         en_html += "</div>"
         en_text.setHtml(en_html)
-        self.tabs_changelog.addTab(en_text, "🇬🇧 What's New (English)")
+        self.tabs_changelog.addTab(en_text, "What's New (English)")
 
         layout.addWidget(self.tabs_changelog, stretch=1)
 
         # ── Zone 4: Live Download Progress Bar Container (Hidden by default) ──
         self.progress_container = QFrame()
-        self.progress_container.setObjectName("updateProgressContainer")
+        set_role(self.progress_container, "panel")
         p_layout = QVBoxLayout(self.progress_container)
         p_layout.setContentsMargins(10, 8, 10, 8)
         p_layout.setSpacing(6)
 
         p_info_row = QHBoxLayout()
-        self.lbl_progress_status = QLabel("⏳ កំពុងរៀបចំទាញយក... (Preparing download...)")
-        self.lbl_progress_status.setStyleSheet("font-weight: 700; font-size: 11px;")
+        self.lbl_progress_status = QLabel("កំពុងរៀបចំទាញយក... (Preparing download...)")
+        set_role(self.lbl_progress_status, "field")
         p_info_row.addWidget(self.lbl_progress_status)
         p_info_row.addStretch(1)
 
         self.lbl_progress_metric = QLabel("0% (0 MB / 0 MB)")
-        self.lbl_progress_metric.setStyleSheet("font-size: 11px;")
+        set_role(self.lbl_progress_metric, "hint")
         p_info_row.addWidget(self.lbl_progress_metric)
         p_layout.addLayout(p_info_row)
 
@@ -174,16 +177,16 @@ class StudioUpdateDialog(QDialog):
         btn_box.setSpacing(8)
 
         # Remind Later Button
-        self.btn_later = QPushButton("✖️ រំលឹកពេលក្រោយ")
+        self.btn_later = QPushButton("រំលឹកពេលក្រោយ")
         self.btn_later.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_later.setFixedHeight(34)
+        self.btn_later.setFixedHeight(38)
         self.btn_later.clicked.connect(self.reject)
         btn_box.addWidget(self.btn_later)
 
         # Manual Browser Download Button
-        self.btn_browser = QPushButton("🌐 ទាញយកតាម Browser")
+        self.btn_browser = QPushButton("ទាញយកតាម Browser")
         self.btn_browser.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_browser.setFixedHeight(34)
+        self.btn_browser.setFixedHeight(38)
         self.btn_browser.setToolTip("Open official download link in your default web browser")
         self.btn_browser.clicked.connect(self._open_browser_download)
         btn_box.addWidget(self.btn_browser)
@@ -191,10 +194,10 @@ class StudioUpdateDialog(QDialog):
         btn_box.addStretch(1)
 
         # One-Click Auto Download / Restart Button
-        self.btn_action = QPushButton("⚡ ទាញយក && ដំឡើងភ្លាមៗ")
-        self.btn_action.setObjectName("btnPrimaryUpdate")
+        self.btn_action = QPushButton("ទាញយក && ដំឡើងភ្លាមៗ")
+        set_kind(self.btn_action, "primary")
         self.btn_action.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_action.setFixedHeight(34)
+        self.btn_action.setFixedHeight(38)
         self.btn_action.clicked.connect(self._on_action_clicked)
         btn_box.addWidget(self.btn_action)
 
@@ -203,109 +206,11 @@ class StudioUpdateDialog(QDialog):
     def apply_theme(self, theme_key: str):
         t = get_theme(theme_key)
         self.theme = t
-        self.theme_key = theme_key
-        is_dark = t.get("is_dark", True)
-
-        self.setStyleSheet(f"""
-            QDialog {{
-                background-color: {t['bg_window']};
-                color: {t['text_primary']};
-            }}
-            QLabel {{
-                color: {t['text_primary']};
-                background: transparent;
-            }}
-            QTabWidget::pane {{
-                border: 1px solid {t['border']};
-                border-radius: 8px;
-                background-color: {t['bg_card']};
-                top: -1px;
-            }}
-            QTabBar::tab {{
-                background-color: {t['bg_window']};
-                color: {t['text_secondary']};
-                padding: 6px 14px;
-                border: 1px solid {t['border']};
-                border-bottom: none;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-                margin-right: 3px;
-                font-weight: 700;
-                font-size: 11px;
-            }}
-            QTabBar::tab:selected {{
-                background-color: {t['bg_card']};
-                color: {t['accent']};
-                border-color: {t['border_accent']};
-            }}
-            QTextEdit {{
-                background-color: {t['bg_card']};
-                color: {t['text_primary']};
-                border: none;
-                border-radius: 8px;
-                padding: 8px;
-            }}
-            #updateVersionCard {{
-                background-color: {t['bg_card']};
-                border: 1px solid {t['border']};
-                border-radius: 10px;
-            }}
-            #updateProgressContainer {{
-                background-color: {t['bg_card']};
-                border: 1px solid {t['border_accent']};
-                border-radius: 10px;
-            }}
-            #pillCurrentVer {{
-                background-color: {t['subtle_pill_bg']};
-                color: {t['text_secondary']};
-                border: 1px solid {t['border']};
-                border-radius: 13px;
-                padding: 2px 10px;
-                font-weight: 700;
-                font-size: 11px;
-            }}
-            #pillNewVer {{
-                background: {t['accent_gradient']};
-                color: #ffffff;
-                border-radius: 13px;
-                padding: 2px 12px;
-                font-weight: 800;
-                font-size: 11px;
-            }}
-            QProgressBar {{
-                background-color: {t['bg_input']};
-                border: 1px solid {t['border']};
-                border-radius: 7px;
-            }}
-            QProgressBar::chunk {{
-                background: {t['accent_gradient']};
-                border-radius: 6px;
-            }}
-            QPushButton {{
-                background-color: {t['bg_card']};
-                color: {t['text_primary']};
-                border: 1px solid {t['border']};
-                border-radius: 8px;
-                padding: 6px 14px;
-                font-size: 11px;
-                font-weight: 700;
-            }}
-            QPushButton:hover {{
-                border-color: {t['accent']};
-                color: {t['text_primary']};
-            }}
-            #btnPrimaryUpdate {{
-                background: {t['accent_gradient']};
-                color: #ffffff;
-                border: 1px solid {t['border_accent']};
-                border-radius: 8px;
-                font-weight: 800;
-                padding: 6px 16px;
-            }}
-            #btnPrimaryUpdate:hover {{
-                opacity: 0.92;
-            }}
-        """)
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
+        set_label_icon(self.icon_lbl, "download", t)
 
     def _open_browser_download(self):
         download_url = self.manifest.get("download_url", "")
@@ -325,8 +230,8 @@ class StudioUpdateDialog(QDialog):
             installer_name = self.manifest.get("installer_name", "SMG_Suno_Studio_Pro_Update.exe")
             self.progress_container.show()
             self.btn_action.setEnabled(False)
-            self.btn_action.setText("⏳ កំពុងទាញយក... (Downloading...)")
-            self.lbl_progress_status.setText("⏳ កំពុងទាញយក Installer ថ្មី...")
+            self.btn_action.setText("កំពុងទាញយក... (Downloading...)")
+            self.lbl_progress_status.setText("កំពុងទាញយក Installer ថ្មី...")
 
             self.download_worker = UpdateDownloadWorker(download_url, target_filename=installer_name, parent=self)
             self.download_worker.progress.connect(self._on_download_progress)
@@ -347,26 +252,18 @@ class StudioUpdateDialog(QDialog):
     def _on_download_finished(self, installer_path: str):
         self.downloaded_installer_path = installer_path
         self.progress_bar.setValue(100)
-        self.lbl_progress_status.setText("✅ ទាញយកជោគជ័យ! ចុច Restart ដើម្បីដំឡើងភ្លាមៗ")
+        self.lbl_progress_status.setText("ទាញយកជោគជ័យ! ចុច Restart ដើម្បីដំឡើងភ្លាមៗ")
         self.lbl_progress_metric.setText("100% Complete")
 
         # Transform action button into prominent restart button
         self.btn_action.setEnabled(True)
-        self.btn_action.setText("🔄 Restart && Install Now (ចុចដើម្បី Restart)")
-        self.btn_action.setStyleSheet(f"""
-            background: {self.theme['accent_gradient']};
-            color: #ffffff;
-            font-size: 12px;
-            font-weight: 900;
-            border: 2px solid #ffffff;
-            border-radius: 8px;
-            padding: 6px 18px;
-        """)
+        self.btn_action.setText("Restart && Install Now (ចុចដើម្បី Restart)")
+        set_kind(self.btn_action, "primary")
 
     def _on_download_failed(self, error_msg: str):
         self.progress_container.hide()
         self.btn_action.setEnabled(True)
-        self.btn_action.setText("⚡ ព្យាយាមទាញយកម្តងទៀត")
+        self.btn_action.setText("ព្យាយាមទាញយកម្តងទៀត")
         QMessageBox.warning(
             self,
             "Download Error",

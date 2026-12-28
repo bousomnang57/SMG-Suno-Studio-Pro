@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 
 from app.release_marketing_kit import ReleaseMarketingKit
 from app.ui.styles import get_theme
+from app.ui.ui_kit import set_icon, set_kind, set_role
 
 
 class _PromoAIWorker(QThread):
@@ -44,6 +45,10 @@ class _PromoAIWorker(QThread):
 class PromoKitDialog(QDialog):
     """4-Tab Release Promo Pack Viewer/Editor (Spotify Pitch, YouTube SEO, Social Captions, Split Sheet)."""
 
+    BUTTON_ICONS = {
+        "btn_ai_enhance": "refine", "btn_copy_tab": "copy", "btn_save": "download",
+    }
+
     def __init__(self, parent=None, theme_key: str = "obsidian", track_info: Optional[Dict[str, str]] = None):
         super().__init__(parent)
         self.theme_key = theme_key
@@ -51,7 +56,7 @@ class PromoKitDialog(QDialog):
         self._worker: Optional[_PromoAIWorker] = None
         self._pack: Dict[str, str] = {}
 
-        self.setWindowTitle("📣 1-Click Release Marketing & Spotify Pitch Pack")
+        self.setWindowTitle("1-Click Release Marketing & Spotify Pitch Pack")
         self.resize(700, 560)
         self.setMinimumSize(620, 480)
 
@@ -66,12 +71,12 @@ class PromoKitDialog(QDialog):
 
         title = str(self.track_info.get("title") or "Untitled Track")
         artist = str(self.track_info.get("artist") or "SMG Studio")
-        hdr = QLabel(f"📣 Release Marketing & Spotify Pitch Pack — {title} ({artist})")
-        hdr.setStyleSheet("font-size: 13.5px; font-weight: 800;")
+        hdr = QLabel(f"Release Marketing & Spotify Pitch Pack — {title} ({artist})")
+        set_role(hdr, "title")
         root.addWidget(hdr)
 
-        self.lbl_engine = QLabel("⚡ Ready — instant pack generated locally; click AI Enhance for Gemini/OpenAI polish.")
-        self.lbl_engine.setStyleSheet("font-size: 10.5px; font-weight: 600;")
+        self.lbl_engine = QLabel("Ready — instant pack generated locally; click AI Enhance for Gemini/OpenAI polish.")
+        set_role(self.lbl_engine, "hint")
         root.addWidget(self.lbl_engine)
 
         self.tabs = QTabWidget()
@@ -90,19 +95,20 @@ class PromoKitDialog(QDialog):
         btns = QHBoxLayout()
         btns.setSpacing(8)
 
-        self.btn_ai_enhance = QPushButton("✨ Enhance with AI")
+        self.btn_ai_enhance = QPushButton("Enhance with AI")
+        set_kind(self.btn_ai_enhance, "primary")
         self.btn_ai_enhance.setFixedHeight(32)
         self.btn_ai_enhance.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ai_enhance.clicked.connect(lambda: self._populate(use_ai=True))
         btns.addWidget(self.btn_ai_enhance)
 
-        self.btn_copy_tab = QPushButton("📋 Copy Tab")
+        self.btn_copy_tab = QPushButton("Copy Tab")
         self.btn_copy_tab.setFixedHeight(32)
         self.btn_copy_tab.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_tab.clicked.connect(self._copy_active_tab)
         btns.addWidget(self.btn_copy_tab)
 
-        self.btn_save = QPushButton("💾 Save Promo Pack")
+        self.btn_save = QPushButton("Save Promo Pack")
         self.btn_save.setFixedHeight(32)
         self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save.clicked.connect(self._save_pack)
@@ -117,32 +123,11 @@ class PromoKitDialog(QDialog):
 
     def _apply_theme(self, theme_key: str):
         t = get_theme(theme_key)
-        self.setStyleSheet(f"""
-            QDialog {{ background-color: {t['bg_window']}; color: {t['text_primary']}; }}
-            QLabel {{ color: {t['text_primary']}; background: transparent; }}
-            QPlainTextEdit {{
-                background-color: {t['bg_input']};
-                color: {t['text_primary']};
-                border: 1px solid {t['border']};
-                border-radius: 6px;
-                padding: 8px;
-                font-family: Consolas, 'Segoe UI', monospace;
-                font-size: 11px;
-            }}
-            QPushButton {{
-                background-color: {t['bg_btn']};
-                color: {t['text_primary']};
-                border: 1px solid {t['border']};
-                border-radius: 6px;
-                font-weight: 700;
-                padding: 4px 12px;
-            }}
-            QPushButton:hover {{ border-color: {t['accent']}; }}
-        """)
-        self.btn_ai_enhance.setStyleSheet(
-            f"QPushButton {{ background: {t['accent_gradient']}; color: #ffffff; border: 1px solid {t['border_accent']}; "
-            f"border-radius: 6px; font-weight: 800; padding: 4px 14px; }}"
-        )
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _build_kwargs(self, use_ai: bool) -> dict:
         return {
@@ -170,7 +155,7 @@ class PromoKitDialog(QDialog):
         if self._worker and self._worker.isRunning():
             return
         self.btn_ai_enhance.setEnabled(False)
-        self.lbl_engine.setText("⏳ Polishing Promo Pack with active AI engine (Gemini / OpenAI)...")
+        self.lbl_engine.setText("Polishing Promo Pack with active AI engine (Gemini / OpenAI)...")
         self._worker = _PromoAIWorker(self._build_kwargs(True), parent=self)
         self._worker.completed.connect(self._on_ai_done)
         self._worker.failed.connect(self._on_ai_failed)
@@ -183,7 +168,7 @@ class PromoKitDialog(QDialog):
         self.txt_social.setPlainText(pack.get("social_captions", ""))
         self.txt_split.setPlainText(pack.get("split_sheet", ""))
         p_len = len(pack.get("spotify_pitch", ""))
-        self.lbl_engine.setText(f"✅ Generated via {pack.get('engine', 'Local')} | Spotify Pitch: {p_len}/500 chars")
+        self.lbl_engine.setText(f"Generated via {pack.get('engine', 'Local')} | Spotify Pitch: {p_len}/500 chars")
 
     def _on_ai_done(self, pack: Dict[str, str]):
         self.btn_ai_enhance.setEnabled(True)
@@ -191,14 +176,14 @@ class PromoKitDialog(QDialog):
 
     def _on_ai_failed(self, err: str):
         self.btn_ai_enhance.setEnabled(True)
-        self.lbl_engine.setText(f"⚠️ AI fallback used: {err}")
+        self.lbl_engine.setText(f"AI fallback used: {err}")
 
     def _copy_active_tab(self):
         editors = [self.txt_spotify, self.txt_youtube, self.txt_social, self.txt_split]
         idx = self.tabs.currentIndex()
         if 0 <= idx < len(editors):
             QApplication.clipboard().setText(editors[idx].toPlainText())
-            self.lbl_engine.setText(f"📋 Copied '{self.tabs.tabText(idx)}' to clipboard!")
+            self.lbl_engine.setText(f"Copied '{self.tabs.tabText(idx)}' to clipboard!")
 
     def _save_pack(self):
         out_dir = QFileDialog.getExistingDirectory(
@@ -218,7 +203,7 @@ class PromoKitDialog(QDialog):
             f"{pack['split_sheet']}\n"
         )
         saved = ReleaseMarketingKit.save_promo_pack(pack, out_dir)
-        self.lbl_engine.setText(f"💾 Saved: {Path(saved).name}")
+        self.lbl_engine.setText(f"Saved: {Path(saved).name}")
         try:
             os.startfile(str(Path(saved).parent))
         except Exception:

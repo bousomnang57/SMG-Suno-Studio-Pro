@@ -15,9 +15,16 @@ from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 from app.vocal_melody_generator import (
     VocalToplineGenerator, SCALES, ROOT_TO_MIDI, MIDI_TO_NOTE_NAME
 )
+from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 class MelodyGuideDialog(QDialog):
+    BUTTON_ICONS = {
+        "btn_play_audio": "play", "btn_stop_audio": "stop", "btn_export_midi": "download", "btn_export_xml":
+        "download",
+    }
+
     def __init__(self, parent=None, is_dark: bool = True, lyrics: str = "", title: str = "Untitled Track", bpm: int = 120):
         super().__init__(parent)
         self.is_dark = is_dark
@@ -27,7 +34,7 @@ class MelodyGuideDialog(QDialog):
         self.events = []
         self.temp_wav_path = None
 
-        self.setWindowTitle(f"🎼 AI Vocal Melody & Topline Pitch Guide — {self.title}")
+        self.setWindowTitle(f"AI Vocal Melody & Topline Pitch Guide — {self.title}")
         self.resize(860, 680)
         self.setMinimumSize(800, 600)
 
@@ -49,10 +56,10 @@ class MelodyGuideDialog(QDialog):
         # Header Title
         header_row = QHBoxLayout()
         title_box = QVBoxLayout()
-        self.lbl_title = QLabel("🎼 AI Vocal Melody & Topline Pitch Guide")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 800;")
+        self.lbl_title = QLabel("AI Vocal Melody & Topline Pitch Guide")
+        set_role(self.lbl_title, "title")
         self.lbl_subtitle = QLabel(f"Generate vocal melodic contours matching syllable cadence for '{self.title}'. Export MIDI & MusicXML.")
-        self.lbl_subtitle.setStyleSheet("font-size: 12px; color: #64748b;")
+        set_role(self.lbl_subtitle, "hint")
         title_box.addWidget(self.lbl_title)
         title_box.addWidget(self.lbl_subtitle)
         header_row.addLayout(title_box)
@@ -60,7 +67,7 @@ class MelodyGuideDialog(QDialog):
         main_layout.addLayout(header_row)
 
         # Controls Bar: Key, Scale, Tempo
-        ctrl_group = QGroupBox("🎛️ Melody & Scale Settings")
+        ctrl_group = QGroupBox("Melody && Scale Settings")
         c_layout = QHBoxLayout(ctrl_group)
         c_layout.setContentsMargins(12, 12, 12, 12)
         c_layout.setSpacing(14)
@@ -68,8 +75,8 @@ class MelodyGuideDialog(QDialog):
         # Key
         key_box = QVBoxLayout()
         lbl_k = QLabel("Key:")
-        lbl_k.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_key = QComboBox()
+        set_role(lbl_k, "field")
+        self.combo_key = PlainCombo()
         self.combo_key.addItems(list(ROOT_TO_MIDI.keys()))
         self.combo_key.setCurrentText("C")
         self.combo_key.currentTextChanged.connect(self._generate_melody)
@@ -80,8 +87,8 @@ class MelodyGuideDialog(QDialog):
         # Scale
         scale_box = QVBoxLayout()
         lbl_s = QLabel("Musical Scale / Mode:")
-        lbl_s.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_scale = QComboBox()
+        set_role(lbl_s, "field")
+        self.combo_scale = PlainCombo()
         self.combo_scale.addItems(list(SCALES.keys()))
         self.combo_scale.setCurrentText("Major")
         self.combo_scale.currentTextChanged.connect(self._generate_melody)
@@ -92,7 +99,7 @@ class MelodyGuideDialog(QDialog):
         # BPM Slider
         bpm_box = QVBoxLayout()
         self.lbl_bpm = QLabel(f"Tempo: {self.bpm} BPM")
-        self.lbl_bpm.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
+        set_role(self.lbl_bpm, "field")
         self.slider_bpm = QSlider(Qt.Orientation.Horizontal)
         self.slider_bpm.setRange(60, 180)
         self.slider_bpm.setValue(self.bpm)
@@ -104,7 +111,7 @@ class MelodyGuideDialog(QDialog):
         main_layout.addWidget(ctrl_group)
 
         # Note Events Table / Visual Score
-        table_group = QGroupBox("🎵 Syllable-to-Pitch Topline Score")
+        table_group = QGroupBox("Syllable-to-Pitch Topline Score")
         t_layout = QVBoxLayout(table_group)
         t_layout.setContentsMargins(10, 10, 10, 10)
 
@@ -117,24 +124,24 @@ class MelodyGuideDialog(QDialog):
         main_layout.addWidget(table_group, stretch=1)
 
         # Audio Player Bar
-        audio_group = QGroupBox("🎧 Topline Melodic Audio Audition")
+        audio_group = QGroupBox("Topline Melodic Audio Audition")
         a_layout = QHBoxLayout(audio_group)
         a_layout.setContentsMargins(12, 10, 12, 10)
         a_layout.setSpacing(12)
 
-        self.btn_play_audio = QPushButton("▶ Audition Melody")
+        self.btn_play_audio = QPushButton("Audition Melody")
+        set_kind(self.btn_play_audio, "soft")
         self.btn_play_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play_audio.setFixedHeight(36)
-        self.btn_play_audio.setStyleSheet("background-color: #3b82f6; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
         self.btn_play_audio.clicked.connect(self._toggle_audio)
 
-        self.btn_stop_audio = QPushButton("⏹ Stop")
+        self.btn_stop_audio = QPushButton("Stop")
         self.btn_stop_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_stop_audio.setFixedHeight(36)
         self.btn_stop_audio.clicked.connect(self._stop_audio)
 
         self.lbl_audio_status = QLabel("Ready to audition")
-        self.lbl_audio_status.setStyleSheet("color: #64748b; font-size: 11px;")
+        set_role(self.lbl_audio_status, "hint")
 
         a_layout.addWidget(self.btn_play_audio)
         a_layout.addWidget(self.btn_stop_audio)
@@ -146,16 +153,15 @@ class MelodyGuideDialog(QDialog):
         export_row = QHBoxLayout()
         export_row.setSpacing(10)
 
-        self.btn_export_midi = QPushButton("🎹 Export MIDI (.mid)")
+        self.btn_export_midi = QPushButton("Export MIDI (.mid)")
+        set_kind(self.btn_export_midi, "primary")
         self.btn_export_midi.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_midi.setFixedHeight(38)
-        self.btn_export_midi.setStyleSheet("background-color: #8b5cf6; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
         self.btn_export_midi.clicked.connect(self._export_midi_file)
 
-        self.btn_export_xml = QPushButton("🎼 Export MusicXML Sheet (.musicxml)")
+        self.btn_export_xml = QPushButton("Export MusicXML Sheet (.musicxml)")
         self.btn_export_xml.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_xml.setFixedHeight(38)
-        self.btn_export_xml.setStyleSheet("background-color: #10b981; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
         self.btn_export_xml.clicked.connect(self._export_musicxml_file)
 
         self.btn_close = QPushButton("Close")
@@ -171,65 +177,12 @@ class MelodyGuideDialog(QDialog):
         main_layout.addLayout(export_row)
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        bg_col = "#0f172a" if is_dark else "#f8fafc"
-        card_bg = "#1e293b" if is_dark else "#ffffff"
-        text_col = "#f8fafc" if is_dark else "#0f172a"
-        border_col = "#334155" if is_dark else "#e2e8f0"
-
-        self.setStyleSheet(f"""
-            QDialog {{
-                background-color: {bg_col};
-                color: {text_col};
-            }}
-            QGroupBox {{
-                font-weight: 700;
-                font-size: 12px;
-                border: 1px solid {border_col};
-                border-radius: 8px;
-                margin-top: 10px;
-                padding-top: 12px;
-                background-color: {card_bg};
-                color: {text_col};
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 6px;
-                color: {text_col};
-            }}
-            QTableWidget {{
-                background-color: {bg_col};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                gridline-color: {border_col};
-            }}
-            QHeaderView::section {{
-                background-color: {card_bg};
-                color: {text_col};
-                border: 1px solid {border_col};
-                font-weight: 700;
-                padding: 4px;
-            }}
-            QComboBox {{
-                background-color: {bg_col};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 5px 10px;
-            }}
-            QPushButton {{
-                background-color: {card_bg};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 6px 12px;
-            }}
-            QPushButton:hover {{
-                border-color: #3b82f6;
-            }}
-        """)
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _on_bpm_changed(self, v: int):
         self.bpm = v
@@ -258,7 +211,8 @@ class MelodyGuideDialog(QDialog):
     def _toggle_audio(self):
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
-            self.btn_play_audio.setText("▶ Audition Melody")
+            self.btn_play_audio.setText("Audition Melody")
+            set_icon(self.btn_play_audio, "play", self.theme)
             return
 
         # Synthesize preview WAV
@@ -270,13 +224,15 @@ class MelodyGuideDialog(QDialog):
         VocalToplineGenerator.synthesize_preview_audio(self.events, self.temp_wav_path, bpm=self.bpm)
         self.player.setSource(QUrl.fromLocalFile(self.temp_wav_path))
         self.player.play()
-        self.btn_play_audio.setText("⏸ Pause")
-        self.lbl_audio_status.setText("🎶 Playing vocal topline guide...")
+        self.btn_play_audio.setText("Pause")
+        set_icon(self.btn_play_audio, "pause", self.theme)
+        self.lbl_audio_status.setText("Playing vocal topline guide...")
 
     def _stop_audio(self):
         self.player.stop()
-        self.btn_play_audio.setText("▶ Audition Melody")
-        self.lbl_audio_status.setText("⏹ Stopped")
+        self.btn_play_audio.setText("Audition Melody")
+        set_icon(self.btn_play_audio, "play", self.theme)
+        self.lbl_audio_status.setText("Stopped")
 
     def _export_midi_file(self):
         if not self.events:

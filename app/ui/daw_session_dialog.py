@@ -32,6 +32,8 @@ from PyQt6.QtWidgets import (
 )
 
 from app.daw_session_pack import DAW_TARGETS, DAWSessionPackExporter
+from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 class _DAWSessionExportWorker(QThread):
@@ -59,6 +61,10 @@ class DAWSessionPackDialog(QDialog):
 
     session_exported = pyqtSignal(dict)
 
+    BUTTON_ICONS = {
+        "btn_export": "download", "btn_browse_audio": "folder", "btn_open_folder": "folder",
+    }
+
     def __init__(
         self,
         parent=None,
@@ -75,7 +81,7 @@ class DAWSessionPackDialog(QDialog):
         self._worker: Optional[_DAWSessionExportWorker] = None
         self._meta: Dict = {}
 
-        self.setWindowTitle("🎤 Human Vocal Recording & DAW Session Pack Exporter")
+        self.setWindowTitle("Human Vocal Recording & DAW Session Pack Exporter")
         self.resize(1040, 670)
         self.setMinimumSize(900, 590)
 
@@ -91,14 +97,14 @@ class DAWSessionPackDialog(QDialog):
         root.setSpacing(10)
 
         # Header
-        lbl_hdr = QLabel("🎤 Human Vocal Recording & DAW Session Pack")
-        lbl_hdr.setStyleSheet("font-size: 16px; font-weight: 800;")
+        lbl_hdr = QLabel("Human Vocal Recording & DAW Session Pack")
+        set_role(lbl_hdr, "title")
         lbl_sub = QLabel(
             "Turn any demo track into a real human-recorded studio session: exports 24-bit time-aligned "
             "Instrumental Backing, Guide Vocal, optional 4-Stems, BPM Click Track, and a Singer Guide Sheet."
         )
         lbl_sub.setWordWrap(True)
-        lbl_sub.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        set_role(lbl_sub, "hint")
         root.addWidget(lbl_hdr)
         root.addWidget(lbl_sub)
 
@@ -113,19 +119,17 @@ class DAWSessionPackDialog(QDialog):
         src_row = QHBoxLayout()
         self.txt_audio = QLineEdit(self._audio_path)
         self.txt_audio.setPlaceholderText("Select demo audio (.wav / .mp3 / .flac)...")
-        self.btn_browse_audio = QPushButton("📂 Audio...")
+        self.btn_browse_audio = QPushButton("Audio...")
+        set_kind(self.btn_browse_audio, "small")
         self.btn_browse_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_browse_audio.clicked.connect(self._browse_audio)
         src_row.addWidget(self.txt_audio, stretch=1)
         src_row.addWidget(self.btn_browse_audio)
         left.addLayout(src_row)
 
-        self.lbl_detected_meta = QLabel("🎧 Load an audio file to auto-detect BPM, Key, Sample Rate & Vocal Register.")
+        self.lbl_detected_meta = QLabel("Load an audio file to auto-detect BPM, Key, Sample Rate & Vocal Register.")
         self.lbl_detected_meta.setWordWrap(True)
-        self.lbl_detected_meta.setStyleSheet(
-            "font-size: 10.5px; font-weight: 700; color: #38bdf8; "
-            "background: rgba(14, 116, 144, 0.22); border: 1px solid #0284c7; border-radius: 6px; padding: 6px 8px;"
-        )
+        set_role(self.lbl_detected_meta, "hint")
         left.addWidget(self.lbl_detected_meta)
 
         grid = QGridLayout()
@@ -139,7 +143,7 @@ class DAWSessionPackDialog(QDialog):
         grid.addWidget(self.txt_artist, 1, 1, 1, 3)
 
         grid.addWidget(QLabel("Target DAW:"), 2, 0)
-        self.combo_daw = QComboBox()
+        self.combo_daw = PlainCombo()
         self.combo_daw.addItems(DAW_TARGETS)
         grid.addWidget(self.combo_daw, 2, 1, 1, 3)
 
@@ -154,7 +158,7 @@ class DAWSessionPackDialog(QDialog):
         grid.addWidget(self.txt_key, 3, 3)
 
         grid.addWidget(QLabel("Count-In:"), 4, 0)
-        self.combo_count_in = QComboBox()
+        self.combo_count_in = PlainCombo()
         self.combo_count_in.addItem("2-Bar Count-In (8 Beats — Aligned)", 2)
         self.combo_count_in.addItem("1-Bar Count-In (4 Beats — Aligned)", 1)
         self.combo_count_in.addItem("No Count-In (Start at Bar 1)", 0)
@@ -171,15 +175,15 @@ class DAWSessionPackDialog(QDialog):
         left.addLayout(grid)
 
         opt_row = QHBoxLayout()
-        self.chk_click_track = QCheckBox("🥁 Export BPM Click Track")
+        self.chk_click_track = QCheckBox("Export BPM Click Track")
         self.chk_click_track.setChecked(True)
-        self.chk_4stems = QCheckBox("🎛️ Include 4-Stem Pack (Drums/Bass/Other/Vox)")
+        self.chk_4stems = QCheckBox("Include 4-Stem Pack (Drums/Bass/Other/Vox)")
         self.chk_4stems.setChecked(True)
         opt_row.addWidget(self.chk_click_track)
         opt_row.addWidget(self.chk_4stems)
         left.addLayout(opt_row)
 
-        left.addWidget(QLabel("📝 Singer Lyric & Cue Sheet (included in exported session guide):"))
+        left.addWidget(QLabel("Singer Lyric & Cue Sheet (included in exported session guide):"))
         self.txt_lyrics = QPlainTextEdit()
         self.txt_lyrics.setPlaceholderText("[Verse 1]\nPaste your lyrics with [Verse] / [Chorus] markers here...")
         if lyrics:
@@ -189,13 +193,13 @@ class DAWSessionPackDialog(QDialog):
 
         # ── Right Column: Interactive Human Vocal Recording & DAW Checklist ──
         right_card = QFrame()
-        right_card.setObjectName("checklistCard")
+        set_role(right_card, "panel")
         right = QVBoxLayout(right_card)
         right.setContentsMargins(12, 10, 12, 10)
         right.setSpacing(6)
 
-        lbl_ck_hdr = QLabel("✅ Interactive Studio Recording & Authorship Checklist")
-        lbl_ck_hdr.setStyleSheet("font-size: 12.5px; font-weight: 800;")
+        lbl_ck_hdr = QLabel("Interactive Studio Recording & Authorship Checklist")
+        set_role(lbl_ck_hdr, "field")
         right.addWidget(lbl_ck_hdr)
 
         checklist_items = [
@@ -211,13 +215,13 @@ class DAWSessionPackDialog(QDialog):
         ]
         self.checklist_boxes: List[QCheckBox] = []
         for item_txt in checklist_items:
-            cb = QCheckBox(item_txt)
+            cb = QCheckBox(item_txt.replace("&", "&&"))
             cb.stateChanged.connect(self._update_checklist_progress)
             right.addWidget(cb)
             self.checklist_boxes.append(cb)
 
         self.lbl_checklist_pct = QLabel("Session Readiness: 0 / 9 completed")
-        self.lbl_checklist_pct.setStyleSheet("font-size: 11px; font-weight: 800; color: #34d399; padding-top: 4px;")
+        set_role(self.lbl_checklist_pct, "field")
         right.addWidget(self.lbl_checklist_pct)
         right.addStretch(1)
         body.addWidget(right_card, stretch=5)
@@ -231,17 +235,18 @@ class DAWSessionPackDialog(QDialog):
         root.addWidget(self.progress_bar)
 
         self.lbl_status = QLabel("Ready to export 24-bit Human Vocal & DAW Session Pack.")
-        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #94a3b8;")
+        set_role(self.lbl_status, "field")
         root.addWidget(self.lbl_status)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.btn_export = QPushButton("📦 Export 24-bit DAW & Human Vocal Session Pack")
+        self.btn_export = QPushButton("Export 24-bit DAW && Human Vocal Session Pack")
+        set_kind(self.btn_export, "primary")
         self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export.setFixedHeight(36)
         self.btn_export.clicked.connect(self._start_export)
 
-        self.btn_open_folder = QPushButton("📂 Open Session Folder")
+        self.btn_open_folder = QPushButton("Open Session Folder")
         self.btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_folder.setFixedHeight(36)
         self.btn_open_folder.setEnabled(False)
@@ -259,27 +264,12 @@ class DAWSessionPackDialog(QDialog):
         root.addLayout(btn_row)
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        bg = "#0f172a" if is_dark else "#f8fafc"
-        card = "#1e293b" if is_dark else "#ffffff"
-        txt = "#f8fafc" if is_dark else "#0f172a"
-        border = "#334155" if is_dark else "#cbd5e1"
-        self.setStyleSheet(f"""
-            QDialog {{ background-color: {bg}; color: {txt}; }}
-            QLabel, QCheckBox {{ color: {txt}; background: transparent; font-size: 11px; }}
-            QFrame#checklistCard {{ background-color: {card}; border: 1px solid {border}; border-radius: 8px; }}
-            QLineEdit, QPlainTextEdit, QComboBox, QSpinBox {{
-                background-color: {bg}; color: {txt}; border: 1px solid {border};
-                border-radius: 6px; padding: 4px 8px; font-size: 11px;
-            }}
-            QPushButton {{
-                background-color: {card}; color: {txt}; border: 1px solid {border};
-                border-radius: 6px; font-weight: 700; padding: 5px 12px; font-size: 11px;
-            }}
-            QPushButton:hover {{ border-color: #38bdf8; }}
-        """)
-        self.btn_export.setStyleSheet("background-color: #0284c7; color: #ffffff; border-radius: 6px; font-weight: 800; padding: 0 16px;")
-        self.btn_open_folder.setStyleSheet("background-color: #10b981; color: #ffffff; border-radius: 6px; font-weight: 800; padding: 0 12px;")
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _update_checklist_progress(self):
         done = sum(1 for cb in self.checklist_boxes if cb.isChecked())
@@ -303,12 +293,12 @@ class DAWSessionPackDialog(QDialog):
             self.spin_bpm.setValue(int(self._meta["bpm"]))
             self.txt_key.setText(str(self._meta["key"]))
             self.lbl_detected_meta.setText(
-                f"🎧 {self._meta['bpm']} BPM • {self._meta['key']} • {self._meta['duration_str']} • "
+                f"{self._meta['bpm']} BPM • {self._meta['key']} • {self._meta['duration_str']} • "
                 f"{self._meta['sample_rate']} Hz • Vocal: {self._meta['vocal_register']}"
             )
             return self._meta
         except Exception as exc:
-            self.lbl_detected_meta.setText(f"⚠️ Could not analyze audio: {exc}")
+            self.lbl_detected_meta.setText(f"Could not analyze audio: {exc}")
             return {}
 
     def _start_export(self):
@@ -324,7 +314,7 @@ class DAWSessionPackDialog(QDialog):
             return
 
         self.btn_export.setEnabled(False)
-        self.btn_export.setText("⏳ Exporting 24-bit DAW Session Pack...")
+        self.btn_export.setText("Exporting 24-bit DAW Session Pack...")
         self.progress_bar.setValue(5)
 
         kwargs = {
@@ -353,19 +343,19 @@ class DAWSessionPackDialog(QDialog):
 
     def _on_completed(self, res: dict):
         self.btn_export.setEnabled(True)
-        self.btn_export.setText("📦 Export 24-bit DAW & Human Vocal Session Pack")
+        self.btn_export.setText("Export 24-bit DAW && Human Vocal Session Pack")
         self.progress_bar.setValue(100)
         self._last_session_dir = str(res.get("session_dir", ""))
         self.btn_open_folder.setEnabled(bool(self._last_session_dir and Path(self._last_session_dir).exists()))
         total = int(res.get("total_files", 0))
-        self.lbl_status.setText(f"✅ Exported {total} files → {Path(self._last_session_dir).name}")
+        self.lbl_status.setText(f"Exported {total} files → {Path(self._last_session_dir).name}")
         self.session_exported.emit(res)
         self._open_session_folder()
 
     def _on_failed(self, err: str):
         self.btn_export.setEnabled(True)
-        self.btn_export.setText("📦 Export 24-bit DAW & Human Vocal Session Pack")
-        self.lbl_status.setText(f"❌ Export error: {err}")
+        self.btn_export.setText("Export 24-bit DAW && Human Vocal Session Pack")
+        self.lbl_status.setText(f"Export error: {err}")
         QMessageBox.critical(self, "DAW Session Export Error", err)
 
     def _open_session_folder(self):

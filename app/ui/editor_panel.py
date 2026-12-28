@@ -5,13 +5,13 @@ Khmer/English Dual Metatag Bar, Inline Chord Studio & Transposer.
 """
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QBoxLayout, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QPlainTextEdit, QFrame, QMenu,
     QSpinBox, QComboBox, QApplication, QMessageBox,
-    QInputDialog, QSlider, QFileDialog, QStackedWidget
+    QInputDialog, QSlider, QFileDialog, QSizePolicy
 )
 from PyQt6.QtCore import Qt, QRect, QSize, pyqtSignal, QTimer, QUrl
-from PyQt6.QtGui import QColor, QPainter, QTextFormat, QFont
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QTextFormat
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 from pathlib import Path
 from app.syllable_meter import count_line_syllables, LyricMeterAnalyzer
@@ -19,6 +19,9 @@ from app.metronome import StudioMetronome
 from app.version_manager import VersionManager
 from app.song_blueprints import SONG_BLUEPRINTS
 from app.ui.styles import get_theme
+from app.ui.ui_kit import (
+    ElidedLabel, badge_qss, button_qss, field_qss, panel_qss, set_icon, set_kind, set_role, strip_emoji, text_qss, tone_colors
+)
 from app.ui.lyric_highlighter import LyricSyntaxHighlighter
 from app.chord_engine import AudioChordSynthesizer, ChordEngine
 from app.rhythm_engine import RhythmEngine
@@ -73,12 +76,12 @@ class LyricCodeEditor(QPlainTextEdit):
         self.is_dark = t.get("is_dark", True)
         try:
             if hasattr(self, "highlighter") and self.highlighter:
-                self.highlighter.set_dark_mode(self.is_dark)
+                self.highlighter.set_theme(t)
             else:
-                self.highlighter = LyricSyntaxHighlighter(self, is_dark=self.is_dark)
+                self.highlighter = LyricSyntaxHighlighter(self, is_dark=t)
                 self.highlighter.setDocument(self.document())
         except (RuntimeError, AttributeError):
-            self.highlighter = LyricSyntaxHighlighter(self, is_dark=self.is_dark)
+            self.highlighter = LyricSyntaxHighlighter(self, is_dark=t)
             self.highlighter.setDocument(self.document())
         self.highlight_current_line()
         self.gutter.update()
@@ -126,7 +129,7 @@ class LyricCodeEditor(QPlainTextEdit):
         if not self.isReadOnly():
             from PyQt6.QtWidgets import QTextEdit
             selection = QTextEdit.ExtraSelection()
-            line_color = QColor("#181c2e") if self.is_dark else QColor("#f1f5f9")
+            line_color = QColor(getattr(self, "theme", get_theme(self.is_dark))["bg_btn" if self.is_dark else "bg_card_alt"])
             selection.format.setBackground(line_color)
             selection.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
             selection.cursor = self.textCursor()
@@ -137,13 +140,8 @@ class LyricCodeEditor(QPlainTextEdit):
     def gutter_paint_event(self, event):
         painter = QPainter(self.gutter)
         t = getattr(self, "theme", get_theme(self.is_dark))
-        bg_col = QColor(t.get("bg_window", "#090b14" if self.is_dark else "#f8fafc"))
+        bg_col = QColor(t["bg_card_alt"] if self.is_dark else t["bg_input"])
         painter.fillRect(event.rect(), bg_col)
-
-        # Separator line
-        sep_col = QColor(t.get("border", "#1c2035" if self.is_dark else "#e2e8f0"))
-        painter.setPen(sep_col)
-        painter.drawLine(self.gutter.width() - 1, event.rect().top(), self.gutter.width() - 1, event.rect().bottom())
 
         block = self.firstVisibleBlock()
         block_number = block.blockNumber()
@@ -151,10 +149,11 @@ class LyricCodeEditor(QPlainTextEdit):
         bottom = top + round(self.blockBoundingRect(block).height())
 
         small_font = QFont("Segoe UI", 9)
-        small_font.setBold(True)
         painter.setFont(small_font)
 
-        line_num_col = QColor("#64748b") if self.is_dark else QColor("#94a3b8")
+        line_num_col = QColor(t["border_subtle"] if self.is_dark else "#a5a5ae")
+        muted_col = QColor(t["text_muted"])
+        good_col, long_col = QColor(tone_colors(t, "ok")[0]), QColor(tone_colors(t, "warn")[0])
 
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
@@ -165,26 +164,19 @@ class LyricCodeEditor(QPlainTextEdit):
                 painter.setPen(line_num_col)
                 painter.drawText(4, top, 24, self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight, str(block_number + 1))
 
-                # Draw Syllable pill or section badge
-                if is_header:
-                    badge_col = QColor("#c084fc") if self.is_dark else QColor("#7c3aed")
-                    painter.setPen(badge_col)
-                    painter.drawText(34, top, self.gutter.width() - 38, self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight, "SEC")
-                elif line_text:
+                # Syllable count for sung lines
+                if line_text and not is_header:
                     syl_count = count_line_syllables(line_text)
                     if syl_count > 0:
-                        if syl_count in [7, 8]:
-                            painter.setPen(QColor("#10b981"))  # emerald green: perfect classical Khmer/ballad meter!
-                        elif syl_count in [4, 5]:
-                            painter.setPen(QColor("#06b6d4"))  # cyan: fast rhythm / Kantrum / Kkak Gatei!
+                        if syl_count in (7, 8):
+                            painter.setPen(good_col)  # classic Khmer / ballad meter
+                        elif syl_count in (4, 5):
+                            painter.setPen(QColor(t["text_accent"]))  # fast rhythm: Kantrum, Kakagati
                         elif syl_count > 13:
-                            painter.setPen(QColor("#fbbf24" if self.is_dark else "#d97706"))  # amber warning
-                        elif syl_count < 4:
-                            painter.setPen(QColor("#64748b"))  # slate
+                            painter.setPen(long_col)  # hard to sing in one breath
                         else:
-                            painter.setPen(QColor("#38bdf8" if self.is_dark else "#2563eb"))  # vibrant blue
-
-                        painter.drawText(34, top, self.gutter.width() - 38, self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight, f"{syl_count}s")
+                            painter.setPen(muted_col)
+                        painter.drawText(34, top, self.gutter.width() - 46, self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight, str(syl_count))
 
             block = block.next()
             top = bottom
@@ -206,12 +198,18 @@ class EditorPanel(QWidget):
     rhyme_search_requested = pyqtSignal(str)   # word
     clone_song_requested = pyqtSignal()
     download_suno_requested = pyqtSignal()
+    copy_style_requested = pyqtSignal()
+    copy_lyrics_requested = pyqtSignal()
+    focus_toggle_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.metronome = StudioMetronome(120)
         self.version_manager = VersionManager()
         self.current_take_name = "Take 1 (Main)"
+        self.theme = get_theme(True)
+        self._narrow = False
+        self.is_dark = True
 
         # Media player for attached Suno/Udio audio stem
         self.stem_player = QMediaPlayer()
@@ -224,255 +222,174 @@ class EditorPanel(QWidget):
 
         self._init_ui()
         self._connect_metronome()
+        self.apply_theme(self.theme)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(10, 8, 6, 8)
+        layout.setSpacing(8)
+        hand = Qt.CursorShape.PointingHandCursor
 
-        # ── 1. Top Title, Multi-Take & Quick Copy Bar ──
+        # ── 1. Title and takes ──
         top_bar = QHBoxLayout()
-        top_bar.setSpacing(5)
+        top_bar.setSpacing(6)
 
         self.title_input = QLineEdit("Untitled Song")
-        self.title_input.setMinimumWidth(140)
-        self.title_input.setStyleSheet("font-size: 13.5px; font-weight: 700; color: #1e293b; padding: 4px 8px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;")
-        top_bar.addWidget(self.title_input, stretch=2)
-
-        # Multi-Take Controls
-        take_box = QHBoxLayout()
-        take_box.setSpacing(3)
-        self.lbl_take = QLabel("Take:")
-        self.lbl_take.setStyleSheet("font-weight: 700; color: #475569; font-size: 11px;")
-        take_box.addWidget(self.lbl_take)
+        self.title_input.setMinimumWidth(150)
+        self.title_input.setFixedHeight(34)
+        self.title_input.textChanged.connect(self.title_input.setToolTip)
+        top_bar.addWidget(self.title_input, stretch=1)
 
         self.take_combo = QComboBox()
         self.take_combo.addItems(self.version_manager.list_takes())
-        self.take_combo.setFont(QFont("Segoe UI", 9))
-        self.take_combo.setStyleSheet("padding: 3px 6px; font-weight: 600; min-width: 95px;")
+        self.take_combo.setFixedHeight(32)
+        self.take_combo.setMinimumWidth(110)
+        self.take_combo.setToolTip("Switch between takes of this song")
         self.take_combo.currentTextChanged.connect(self._on_take_switched)
-        take_box.addWidget(self.take_combo)
+        top_bar.addWidget(self.take_combo)
 
-        self.btn_add_take = QPushButton("+ Take")
-        self.btn_add_take.setToolTip("Add New Empty Take")
-        self.btn_add_take.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_add_take.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border: 1px solid #bfdbfe; border-radius: 4px;")
-        self.btn_add_take.clicked.connect(self._on_add_take)
-        take_box.addWidget(self.btn_add_take)
+        self.btn_takes = QPushButton("Takes ▾")
+        self.btn_takes.setToolTip("Add, duplicate, compare or delete takes")
+        takes_menu = QMenu(self)
+        takes_menu.addAction("New empty take…", self._on_add_take)
+        takes_menu.addAction("Duplicate this take", self._on_dup_take)
+        takes_menu.addAction("Compare two takes (A/B)…", self._open_take_compare_dialog)
+        takes_menu.addSeparator()
+        takes_menu.addAction("Delete this take…", self._on_del_take)
+        self.btn_takes.setMenu(takes_menu)
+        top_bar.addWidget(self.btn_takes)
 
-        self.btn_dup_take = QPushButton("Dup")
-        self.btn_dup_take.setToolTip("Duplicate Current Take (A/B Variations)")
-        self.btn_dup_take.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_dup_take.setStyleSheet("background-color: #f0fdf4; color: #15803d; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border: 1px solid #bbf7d0; border-radius: 4px;")
-        self.btn_dup_take.clicked.connect(self._on_dup_take)
-        take_box.addWidget(self.btn_dup_take)
-
-        self.btn_del_take = QPushButton("Del")
-        self.btn_del_take.setToolTip("Delete Current Take")
-        self.btn_del_take.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_del_take.setStyleSheet("background-color: #fef2f2; color: #dc2626; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border: 1px solid #fecaca; border-radius: 4px;")
-        self.btn_del_take.clicked.connect(self._on_del_take)
-        take_box.addWidget(self.btn_del_take)
-
-        self.btn_compare_takes = QPushButton("🔀 A/B")
-        self.btn_compare_takes.setToolTip("Compare two takes side-by-side (A/B Diff & Promote)")
-        self.btn_compare_takes.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_compare_takes.setStyleSheet("background-color: #faf5ff; color: #7c3aed; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border: 1px solid #d8b4fe; border-radius: 4px;")
-        self.btn_compare_takes.clicked.connect(self._open_take_compare_dialog)
-        take_box.addWidget(self.btn_compare_takes)
-
-        # Quick Copy & Clean Actions right in top bar for instant access
-        self.btn_clean_tags = QPushButton("🧹 Clean")
-        self.btn_clean_tags.setToolTip("Strip all [bracket] tags and copy clean lyrics for singers")
-        self.btn_clean_tags.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clean_tags.setStyleSheet("background-color: #f8fafc; color: #475569; border: 1px solid #cbd5e1; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 600;")
-        self.btn_clean_tags.clicked.connect(self._copy_clean_lyrics)
-        take_box.addWidget(self.btn_clean_tags)
-
-        self.btn_copy_lyrics = QPushButton("📋 Copy All")
-        self.btn_copy_lyrics.setToolTip("Copy complete lyric sheet to clipboard")
-        self.btn_copy_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_copy_lyrics.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 700;")
-        self.btn_copy_lyrics.clicked.connect(self._copy_full_lyrics)
-        take_box.addWidget(self.btn_copy_lyrics)
-
-        top_bar.addLayout(take_box)
+        # Shows or hides the panel beside the lyrics; MainWindow owns the panel
+        self.btn_focus_mode = QPushButton()
+        self.btn_focus_mode.setCheckable(True)
+        self.btn_focus_mode.setFixedWidth(34)
+        self.btn_focus_mode.setToolTip("Focus: hide the side panel for full-width writing [Ctrl+F]")
+        self.btn_focus_mode.clicked.connect(self.focus_toggle_requested.emit)
+        top_bar.addWidget(self.btn_focus_mode)
         layout.addLayout(top_bar)
 
-        # ── 2. Sleek Segmented Studio Sub-Bar Deck (Decluttered Pro DAW UI) ──
-        self.tool_deck_frame = QFrame()
-        self.tool_deck_frame.setObjectName("toolDeckFrame")
-        deck_outer = QVBoxLayout(self.tool_deck_frame)
-        deck_outer.setContentsMargins(6, 4, 6, 4)
-        deck_outer.setSpacing(4)
+        # ── 2. Toolbar ──
+        tool_row = QHBoxLayout()
+        tool_row.setSpacing(6)
 
-        # Segmented Sub-Tab Row + Always-Accessible Chord Audition
-        deck_tabs_row = QHBoxLayout()
-        deck_tabs_row.setSpacing(4)
+        self.btn_insert = QPushButton("Insert ▾")
+        self.btn_insert.setToolTip("Insert section tags, hooks, song templates and vocal cues at the cursor")
+        self.btn_insert.setMenu(self._build_insert_menu())
+        tool_row.addWidget(self.btn_insert)
 
-        self.btn_sub_tags = QPushButton("🏷️ Tags && Chords")
-        self.btn_sub_tags.setCheckable(True)
-        self.btn_sub_tags.setChecked(True)
-        self.btn_sub_tags.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_sub_tags.clicked.connect(lambda: self._switch_tool_deck(0))
+        self.btn_chords_menu = QPushButton("Chords ▾")
+        self.btn_chords_menu.setToolTip("Insert, hear and transpose chords")
+        self.btn_chords_menu.setMenu(self._build_chords_menu())
+        tool_row.addWidget(self.btn_chords_menu)
 
-        self.btn_sub_audio = QPushButton("🥁 Tempo && Audio")
-        self.btn_sub_audio.setCheckable(True)
-        self.btn_sub_audio.setChecked(False)
-        self.btn_sub_audio.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_sub_audio.clicked.connect(lambda: self._switch_tool_deck(1))
+        self.btn_tempo = QPushButton("Tempo")
+        self.btn_tempo.setCheckable(True)
+        self.btn_tempo.setToolTip("Metronome, groove and the attached audio track")
+        self.btn_tempo.toggled.connect(lambda on: self.metro_frame.setVisible(on))
+        tool_row.addWidget(self.btn_tempo)
 
-        self.btn_sub_pro = QPushButton("🎛️ Studio Pro Tools")
-        self.btn_sub_pro.setCheckable(True)
-        self.btn_sub_pro.setChecked(False)
-        self.btn_sub_pro.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_sub_pro.clicked.connect(lambda: self._switch_tool_deck(2))
+        self.btn_song_tools = QPushButton("Tools ▾")
+        self.btn_song_tools.setToolTip("Melody guide, scratch vocal, humanize, clone, cover art and more")
+        self.btn_song_tools.setMenu(self._build_song_tools_menu())
+        tool_row.addWidget(self.btn_song_tools)
 
-        for sb in [self.btn_sub_tags, self.btn_sub_audio, self.btn_sub_pro]:
-            sb.setFixedHeight(24)
-            deck_tabs_row.addWidget(sb)
+        tool_row.addStretch(1)
 
-        deck_tabs_row.addStretch()
+        self.btn_copy_style = QPushButton("Copy style")
+        self.btn_copy_style.setToolTip("Copy the Suno / Udio style prompt")
+        self.btn_copy_style.clicked.connect(self.copy_style_requested.emit)
+        tool_row.addWidget(self.btn_copy_style)
 
-        # Quick live chord audition right on sub-header
-        self.btn_audition_chords = QPushButton("🔊 Chords")
-        self.btn_audition_chords.setToolTip("Audition chords in lyrics using polyphonic audio synth")
-        self.btn_audition_chords.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_audition_chords.setFixedHeight(24)
-        self.btn_audition_chords.setStyleSheet("background-color: #f5f3ff; color: #7c3aed; border: 1px solid #ddd6fe; font-size: 8.5pt; padding: 2px 8px; border-radius: 4px; font-weight: 700;")
-        self.btn_audition_chords.clicked.connect(self._audition_lyrics_chords)
-        deck_tabs_row.addWidget(self.btn_audition_chords)
+        self.btn_copy_lyrics = QPushButton("Copy lyrics")
+        self.btn_copy_lyrics.setToolTip("Copy the full lyric sheet for Suno [Ctrl+Shift+C]")
+        self.btn_copy_lyrics.clicked.connect(self.copy_lyrics_requested.emit)
+        tool_row.addWidget(self.btn_copy_lyrics)
 
-        self.btn_arranger_jump = QPushButton("🎨 Arranger")
-        self.btn_arranger_jump.setToolTip("Jump to Visual Arranger (DAW Timeline & Chords)")
-        self.btn_arranger_jump.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_arranger_jump.setFixedHeight(24)
-        self.btn_arranger_jump.setStyleSheet("background-color: #faf5ff; color: #7c3aed; font-weight: 700; font-size: 8.5pt; padding: 2px 8px; border-radius: 4px; border: 1px solid #d8b4fe;")
-        self.btn_arranger_jump.clicked.connect(self.visual_arranger_requested.emit)
-        deck_tabs_row.addWidget(self.btn_arranger_jump)
+        self.btn_copy_more = QPushButton()
+        self.btn_copy_more.setFixedWidth(32)
+        self.btn_copy_more.setToolTip("More copy options")
+        copy_menu = QMenu(self)
+        copy_menu.addAction("Copy style prompt", self.copy_style_requested.emit)
+        copy_menu.addAction("Copy for singers (no tags or chords)", self._copy_clean_lyrics)
+        self.btn_copy_more.setMenu(copy_menu)
+        tool_row.addWidget(self.btn_copy_more)
+        layout.addLayout(tool_row)
 
-        deck_outer.addLayout(deck_tabs_row)
+        self._toolbar_buttons = [
+            (self.btn_takes, None), (self.btn_focus_mode, "panel_right"), (self.btn_insert, "tag"),
+            (self.btn_chords_menu, "chord"), (self.btn_tempo, "tempo"), (self.btn_song_tools, "tools"),
+            (self.btn_copy_style, "copy"), (self.btn_copy_lyrics, "copy"), (self.btn_copy_more, "more"),
+        ]
+        for btn, _icon in self._toolbar_buttons:
+            btn.setFixedHeight(32)
+            btn.setCursor(hand)
 
-        self.tool_deck_stack = QStackedWidget()
-        self.tool_deck_stack.setFixedHeight(32)
-        deck_outer.addWidget(self.tool_deck_stack)
-        layout.addWidget(self.tool_deck_frame)
+        # ── 3. Tempo and audio row (shown by the Tempo button) ──
+        self.metro_frame = self._build_tempo_row()
+        self.metro_frame.setVisible(False)
+        layout.addWidget(self.metro_frame)
 
-        # ── Deck Page 1 widget (Tempo, Metronome & Audio Stem) ──
-        self.metro_frame = QFrame()
-        self.metro_frame.setObjectName("metroFrame")
-        metro_layout = QHBoxLayout(self.metro_frame)
-        metro_layout.setContentsMargins(2, 2, 2, 2)
-        metro_layout.setSpacing(4)
+        # ── 4. Jump to a section ──
+        self.section_jump_frame = QFrame()
+        self.section_jump_frame.setObjectName("sectionJumpFrame")
+        self.section_jump_frame.setVisible(False)
+        self.section_jump_frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.section_jump_layout = QHBoxLayout(self.section_jump_frame)
+        self.section_jump_layout.setContentsMargins(0, 0, 0, 0)
+        self.section_jump_layout.setSpacing(4)
+        layout.addWidget(self.section_jump_frame)
 
-        self.metro_led = QLabel("●")
-        self.metro_led.setStyleSheet("color: #94a3b8; font-size: 14px; border: none; background: transparent;")
-        metro_layout.addWidget(self.metro_led)
+        # ── 5. Lyrics with syllable gutter ──
+        self.editor = LyricCodeEditor()
+        self.editor.text_analyzed.connect(self._on_analysis_updated)
+        self.editor.selectionChanged.connect(self._on_selection_changed)
+        layout.addWidget(self.editor, stretch=1)
 
-        self.btn_metro_toggle = QPushButton("▶ Metro")
-        self.btn_metro_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_metro_toggle.setStyleSheet("background-color: #f1f5f9; color: #2563eb; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px;")
-        self.btn_metro_toggle.clicked.connect(self._toggle_metronome)
-        metro_layout.addWidget(self.btn_metro_toggle)
+        # ── 6. One status line: song stats, scores and selection actions ──
+        stats_layout = QHBoxLayout()
+        stats_layout.setSpacing(6)
+        self.stats_label = ElidedLabel("0 words")
+        stats_layout.addWidget(self.stats_label, stretch=1)
 
-        self.lbl_bpm_tag = QLabel("BPM:")
-        self.lbl_bpm_tag.setStyleSheet("font-weight: 700; color: #94a3b8; font-size: 8.5pt; border: none; background: transparent;")
-        metro_layout.addWidget(self.lbl_bpm_tag)
-        self.metro_bpm_spin = QSpinBox()
-        self.metro_bpm_spin.setRange(40, 240)
-        self.metro_bpm_spin.setValue(120)
-        self.metro_bpm_spin.setStyleSheet("font-weight: 700; padding: 1px 4px;")
-        self.metro_bpm_spin.valueChanged.connect(lambda v: self.metronome.set_bpm(v))
-        metro_layout.addWidget(self.metro_bpm_spin)
+        self.btn_hit_score = QPushButton("Hit 85%")
+        self.btn_hit_score.setToolTip("Commercial hit potential and AI vocal safety. Click for details.")
+        self.btn_hit_score.clicked.connect(self._open_hit_inspector)
+        stats_layout.addWidget(self.btn_hit_score)
 
-        self.btn_tap = QPushButton("👆 Tap")
-        self.btn_tap.setToolTip("Tap Tempo Rhythmically")
-        self.btn_tap.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_tap.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 8.5pt; padding: 2px 5px; border-radius: 4px; font-weight: 600;")
-        self.btn_tap.clicked.connect(self._on_tap_clicked)
-        metro_layout.addWidget(self.btn_tap)
+        self._stats_text = "0 words"
+        self._detected_cliches = []
+        self.btn_cliche_check = QPushButton("Fresh")
+        self.btn_cliche_check.clicked.connect(self._on_cliche_badge_clicked)
+        stats_layout.addWidget(self.btn_cliche_check)
 
-        self.metro_sig_combo = QComboBox()
-        self.metro_sig_combo.addItems(["4/4", "3/4", "6/8"])
-        self.metro_sig_combo.setFont(QFont("Segoe UI", 8))
-        self.metro_sig_combo.currentIndexChanged.connect(self._on_time_sig_changed)
-        metro_layout.addWidget(self.metro_sig_combo)
+        self.btn_rhyme_sel = QPushButton("Rhymes")
+        self.btn_rhyme_sel.setToolTip("Find rhymes for the selected word")
+        self.btn_rhyme_sel.setEnabled(False)
+        self.btn_rhyme_sel.clicked.connect(self._lookup_rhyme_for_selection)
+        stats_layout.addWidget(self.btn_rhyme_sel)
 
-        self.lbl_groove = QLabel("🥁")
-        self.lbl_groove.setStyleSheet("font-weight: 700; color: #64748b; font-size: 9pt; border: none; background: transparent;")
-        metro_layout.addWidget(self.lbl_groove)
+        self.btn_rewrite_menu = QPushButton("Refine ▾")
+        self.btn_rewrite_menu.setToolTip("Select lines to rewrite them with Gemini, or humanize the whole song")
+        self.btn_rewrite_menu.setMenu(self._build_refine_menu())
+        stats_layout.addWidget(self.btn_rewrite_menu)
 
-        self.combo_groove = QComboBox()
-        self.combo_groove.addItems(RhythmEngine.get_available_grooves())
-        self.combo_groove.setFont(QFont("Segoe UI", 8))
-        self.combo_groove.setMinimumWidth(105)
-        self.combo_groove.setMaximumWidth(155)
-        self.combo_groove.setToolTip("Play authentic Khmer or Pop rhythm groove loop with tempo")
-        self.combo_groove.setStyleSheet("font-weight: 600; padding: 2px 4px;")
-        self.combo_groove.currentTextChanged.connect(self._on_groove_changed)
-        metro_layout.addWidget(self.combo_groove)
+        for btn in (self.btn_hit_score, self.btn_cliche_check, self.btn_rhyme_sel, self.btn_rewrite_menu):
+            btn.setFixedHeight(28)
+            btn.setCursor(hand)
+        layout.addLayout(stats_layout)
 
-        self.btn_load_stem = QPushButton("📂 Audio")
-        self.btn_load_stem.setToolTip("Attach Suno/Udio generated MP3/WAV to play alongside lyrics")
-        self.btn_load_stem.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_load_stem.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid #bfdbfe; border-radius: 4px;")
-        self.btn_load_stem.clicked.connect(self._attach_audio_stem)
-        metro_layout.addWidget(self.btn_load_stem)
+    # ── Menus ──
+    def _add_tag_submenu(self, menu: QMenu, title: str, entries) -> QMenu:
+        """Submenu whose entries insert text; an entry is a tag or a (label, text) pair."""
+        sub = menu.addMenu(title)
+        for entry in entries:
+            label, text = entry if isinstance(entry, tuple) else (entry, entry)
+            sub.addAction(label, lambda t=text: self.insert_section_tag(t))
+        return sub
 
-        self.btn_download_stem = QPushButton("📥 Suno Link")
-        self.btn_download_stem.setToolTip("Download Suno music by link and attach to stem player [Ctrl+Shift+D]")
-        self.btn_download_stem.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_download_stem.setStyleSheet("background-color: #f0fdf4; color: #15803d; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid #86efac; border-radius: 4px;")
-        self.btn_download_stem.clicked.connect(self.download_suno_requested.emit)
-        metro_layout.addWidget(self.btn_download_stem)
-
-        self.btn_play_stem = QPushButton("▶")
-        self.btn_play_stem.setEnabled(False)
-        self.btn_play_stem.setToolTip("Play / Pause attached audio track")
-        self.btn_play_stem.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play_stem.setFixedWidth(28)
-        self.btn_play_stem.setStyleSheet("font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border-radius: 4px;")
-        self.btn_play_stem.clicked.connect(self._toggle_stem_playback)
-        metro_layout.addWidget(self.btn_play_stem)
-
-        self.lbl_stem_track = QLabel("")
-        self.lbl_stem_track.setVisible(False)
-
-        self.stem_slider = QSlider(Qt.Orientation.Horizontal)
-        self.stem_slider.setRange(0, 1000)
-        self.stem_slider.setEnabled(False)
-        self.stem_slider.sliderMoved.connect(self._seek_stem)
-        metro_layout.addWidget(self.stem_slider, stretch=1)
-
-        self.lbl_stem_time = QLabel("0:00")
-        self.lbl_stem_time.setStyleSheet("font-size: 11px; font-weight: 700; color: #475569; border: none; background: transparent;")
-        metro_layout.addWidget(self.lbl_stem_time)
-
-        self.btn_remove_stem = QPushButton("✕")
-        self.btn_remove_stem.setToolTip("Detach Audio Track")
-        self.btn_remove_stem.setVisible(False)
-        self.btn_remove_stem.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_remove_stem.setStyleSheet("color: #dc2626; font-weight: 800; border: none; padding: 2px 4px;")
-        self.btn_remove_stem.clicked.connect(self._remove_audio_stem)
-        metro_layout.addWidget(self.btn_remove_stem)
-
-        # Compatibility dummy ref if stem_frame is referenced
-        self.stem_frame = self.metro_frame
-
-        # ── Deck Page 0 widget (Section Tags & Chords — Clean English-First Order) ──
-        self.tags_page = QWidget()
-        sec_layout = QHBoxLayout(self.tags_page)
-        sec_layout.setContentsMargins(2, 2, 2, 2)
-        sec_layout.setSpacing(3)
-
-        # 1. English Section Metatags Dropdown (Primary)
-        self.btn_en_sections = QPushButton("🏷️ Sections ▾")
-        self.btn_en_sections.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_en_sections.setToolTip("Insert Structured English Suno v6 Section Metatags")
-        self.btn_en_sections.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid #93c5fd;")
-        en_sec_menu = QMenu(self)
-        en_sec_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        en_sec_tags = [
+    def _build_insert_menu(self) -> QMenu:
+        menu = QMenu(self)
+        self._add_tag_submenu(menu, "Section", [
             "[Intro: Atmospheric Instrumental Build]",
             "[Verse 1: Intimate Storytelling Vocal]",
             "[Pre-Chorus: Rising Drum Build & Tension]",
@@ -484,117 +401,8 @@ class EditorPanel(QWidget):
             "[Final Chorus: Key Change +1, Maximum Energy]",
             "[Outro: Fading Reverb Tail]",
             "[End]",
-        ]
-        for et in en_sec_tags:
-            en_sec_menu.addAction(et, lambda t=et: self.insert_section_tag(t))
-        self.btn_en_sections.setMenu(en_sec_menu)
-        sec_layout.addWidget(self.btn_en_sections)
-
-        # 2. 1-Click English Hook & Lyric Starters Dropdown
-        self.btn_en_hooks = QPushButton("🎤 Hooks ▾")
-        self.btn_en_hooks.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_en_hooks.setToolTip("1-Click English Lyric Hook Starters (Choruses, Pre-Choruses & Emotional Twists)")
-        self.btn_en_hooks.setStyleSheet("background-color: #ecfdf5; color: #047857; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid #86efac;")
-        hook_menu = QMenu(self)
-        hook_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        en_hooks_list = [
-            ("🌟 Midnight Neon Pop Chorus", "[Chorus: Anthemic Pop Hook]\nUnderneath the midnight neon lights\nWe are turning broken yesterdays to flights\nHands up through the sunroof, racing with the dawn\nYeah, we keep on burning long after the storm is gone!"),
-            ("💔 Confessional Heartbreak Chorus", "[Chorus: Soaring Emotional Belt]\nI still see your jacket on the kitchen chair\nBreathing in a memory that isn't really there\nIf moving on is easy like you said it'd be\nWhy does every green light still remind you of me?"),
-            ("🔥 Melodic 808 Trap / R&B Hook", "[Chorus: Melodic Trap Flow, 808 Sub]\nPenthouse rain falling on the window pane\nTen thousand miles just to outrun the pain\nEverybody talking like they know my name\nNothing in the skyline ever stays the same"),
-            ("⚡ Pre-Chorus Tension Riser", "[Pre-Chorus: Snare Roll & Rising Synth]\nHeart beats faster as the static clears\nTrading all the silence for the open years\nHold your breath and count it down from three—"),
-            ("🌉 Vulnerable Bridge Twist", "[Bridge: Stripped Piano & Whispered Vocal]\nMaybe we were never meant to play it safe\nMaybe every scar is just a sacred place\n(Drums crash back in — Full Wall of Sound!)"),
-        ]
-        for h_label, h_text in en_hooks_list:
-            hook_menu.addAction(h_label, lambda t=h_text: self.insert_section_tag(t))
-        self.btn_en_hooks.setMenu(hook_menu)
-        sec_layout.addWidget(self.btn_en_hooks)
-
-        # 3. Hit Blueprints Dropdown
-        self.btn_blueprints = QPushButton("📐 Hits ▾")
-        self.btn_blueprints.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_blueprints.setToolTip("Commercial Hit Blueprints")
-        self.btn_blueprints.setStyleSheet("background-color: #f0fdf4; color: #166534; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #bbf7d0;")
-        bp_menu = QMenu(self)
-        bp_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        for bp_name in SONG_BLUEPRINTS.keys():
-            bp_menu.addAction(bp_name, lambda name=bp_name: self._load_blueprint(name))
-        self.btn_blueprints.setMenu(bp_menu)
-        sec_layout.addWidget(self.btn_blueprints)
-
-        # Vocal & Dynamics Dropdown
-        self.btn_dynamics = QPushButton("🎙️ Vocal ▾")
-        self.btn_dynamics.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_dynamics.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #bfdbfe;")
-        dyn_menu = QMenu(self)
-        dyn_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        dynamics_tags = [
-            "[Whisper - intimate]", "[Belting - powerful peak]", "[Falsetto Run]",
-            "[Harmonies & Backing Vocals]", "[Call & Response]", "[Autotune Heavy]",
-            "[808 Bass Drop]", "[Key Change +1]", "[Epic Guitar Solo]",
-            "[Tape Stop Effect]", "[Vinyl Crackle]", "[Crowd Cheers & Atmosphere]"
-        ]
-        for tag in dynamics_tags:
-            dyn_menu.addAction(tag, lambda t=tag: self.insert_section_tag(t))
-        self.btn_dynamics.setMenu(dyn_menu)
-        sec_layout.addWidget(self.btn_dynamics)
-
-        # Extra Suno Cues Dropdown
-        self.btn_cues = QPushButton("⚡ Cues ▾")
-        self.btn_cues.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cues.setStyleSheet("background-color: #faf5ff; color: #7c3aed; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #d8b4fe;")
-        cues_menu = QMenu(self)
-        cues_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        extra_cues = [
-            "[Intro - atmospheric build]", "[Drop - full energy]", "[Bass Drop]",
-            "[Guitar Solo]", "[Acoustic Breakdown]", "[Key Change +1]",
-            "[Vocal Ad-libs]", "[Fade Out - reverb tail]"
-        ]
-        for cue in extra_cues:
-            cues_menu.addAction(cue, lambda c=cue: self.insert_section_tag(c))
-        self.btn_cues.setMenu(cues_menu)
-        sec_layout.addWidget(self.btn_cues)
-
-        # Inline Chord Inserter Dropdown
-        self.btn_chords_menu = QPushButton("🎹 Chord ▾")
-        self.btn_chords_menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_chords_menu.setToolTip("Insert musical chord marker at cursor")
-        self.btn_chords_menu.setStyleSheet("background-color: #fdf4ff; color: #86198f; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #f0abfc;")
-        chord_menu = QMenu(self)
-        chord_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        popular_chords = [
-            "Am", "C", "F", "G", "Dm", "Em", "Bb", "D", "A", "E",
-            "Cmaj7", "Dm7", "G7", "Am7", "Fmaj7", "E7", "F#m", "Bm", "Gm"
-        ]
-        for ch in popular_chords:
-            chord_menu.addAction(f"[{ch}]", lambda c=ch: self._insert_chord_at_cursor(c))
-        chord_menu.addSeparator()
-        chord_menu.addAction("✏️ Custom Chord...", self._prompt_custom_chord)
-        self.btn_chords_menu.setMenu(chord_menu)
-        sec_layout.addWidget(self.btn_chords_menu)
-
-        # Direct Semitone Transpose Buttons
-        self.btn_trans_down = QPushButton("♭ -1")
-        self.btn_trans_down.setToolTip("Transpose chords in lyrics down -1 semitone")
-        self.btn_trans_down.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_trans_down.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 8.5pt; font-weight: 700; padding: 3px 6px;")
-        self.btn_trans_down.clicked.connect(lambda: self._on_transpose(-1))
-        sec_layout.addWidget(self.btn_trans_down)
-
-        self.btn_trans_up = QPushButton("♯ +1")
-        self.btn_trans_up.setToolTip("Transpose chords in lyrics up +1 semitone")
-        self.btn_trans_up.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_trans_up.setStyleSheet("background-color: #f8fafc; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 8.5pt; font-weight: 700; padding: 3px 6px;")
-        self.btn_trans_up.clicked.connect(lambda: self._on_transpose(1))
-        sec_layout.addWidget(self.btn_trans_up)
-
-        # Optional Khmer Section Tags placed unobtrusively at the far right
-        self.btn_khmer_tags = QPushButton("🇰🇭 KH ▾")
-        self.btn_khmer_tags.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_khmer_tags.setToolTip("Optional Khmer Section Metatags")
-        self.btn_khmer_tags.setStyleSheet("background-color: #f8fafc; color: #64748b; font-weight: 700; font-size: 8pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #cbd5e1;")
-        kh_menu = QMenu(self)
-        kh_menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        for kt in [
+        ])
+        self._add_tag_submenu(menu, "Khmer section", [
             "[អារម្ភកថា: Intro - សំឡេងទ្រ និងព្យាណូ]",
             "[វគ្គ១: Verse 1 - សំឡេងស្រទន់]",
             "[វគ្គ២: Verse 2 - ចង្វាក់រលូន]",
@@ -602,191 +410,184 @@ class EditorPanel(QWidget):
             "[បន្ទរ: Chorus - អារម្មណ៍ឡើងខ្ពស់ ស្គរបុកពេញ]",
             "[តភ្ជាប់ផ្លាស់ប្តូរ: Bridge - សំឡេងកូតទ្រកំសត់]",
             "[បញ្ចប់: Outro - សំឡេងស្រុតចុះបន្តិចម្តងៗ]",
-        ]:
-            kh_menu.addAction(kt, lambda t=kt: self.insert_section_tag(t))
-        self.btn_khmer_tags.setMenu(kh_menu)
-        sec_layout.addWidget(self.btn_khmer_tags)
-
-        sec_layout.addStretch()
-
-        # ── Deck Page 2 widget (Studio Pro Tools) ──
-        self.pro_features_frame = QFrame()
-        self.pro_features_frame.setObjectName("proFeaturesFrame")
-        pf_layout = QHBoxLayout(self.pro_features_frame)
-        pf_layout.setContentsMargins(2, 2, 2, 2)
-        pf_layout.setSpacing(6)
-
-        # 1. Vocal Melody Guide
-        self.btn_pro_melody = QPushButton("🎼 Melody & Sheet")
-        self.btn_pro_melody.setToolTip("Generate vocal topline guide, export MIDI & MusicXML sheet music")
-        self.btn_pro_melody.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pro_melody.setStyleSheet("background-color: #ede9fe; color: #6d28d9; font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px; border: 1px solid #ddd6fe;")
-        self.btn_pro_melody.clicked.connect(self._open_melody_guide)
-        pf_layout.addWidget(self.btn_pro_melody)
-
-        # 2. Scratch Vocalist
-        self.btn_pro_vocal = QPushButton("🎤 Scratch Vocal")
-        self.btn_pro_vocal.setToolTip("Audition lyrics with neural Khmer & international studio singers")
-        self.btn_pro_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pro_vocal.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px; border: 1px solid #bfdbfe;")
-        self.btn_pro_vocal.clicked.connect(self._open_scratch_vocalist)
-        pf_layout.addWidget(self.btn_pro_vocal)
-
-        # 3. Chord Soundboard
-        self.btn_pro_chords = QPushButton("🎹 Soundboard")
-        self.btn_pro_chords.setToolTip("Interactive Piano/Rhodes/Guitar chord progression player & diatonic pad matrix")
-        self.btn_pro_chords.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pro_chords.setStyleSheet("background-color: #fdf4ff; color: #86198f; font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px; border: 1px solid #f0abfc;")
-        self.btn_pro_chords.clicked.connect(self._open_chord_soundboard)
-        pf_layout.addWidget(self.btn_pro_chords)
-
-        # 4. Khmer Poetic Meter
-        self.btn_pro_khmer = QPushButton("📜 Khmer Meter")
-        self.btn_pro_khmer.setToolTip("Khmer classical poetic meter & rhyme map engine (ពាក្យ៧, ពាក្យ៨, ព្រហ្មគីតិ, កាកគតិ, ភុជង្គលីលា)")
-        self.btn_pro_khmer.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pro_khmer.setStyleSheet("background-color: #f0fdf4; color: #15803d; font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px; border: 1px solid #bbf7d0;")
-        self.btn_pro_khmer.clicked.connect(self._open_khmer_poetry_meter)
-        pf_layout.addWidget(self.btn_pro_khmer)
-
-        # 5. Album Cover Art
-        self.btn_pro_cover = QPushButton("🖼️ Cover Art")
-        self.btn_pro_cover.setToolTip("AI Album Cover & YouTube MV Thumbnail Generator (1:1 & 16:9)")
-        self.btn_pro_cover.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pro_cover.setStyleSheet("background-color: #fff7ed; color: #c2410c; font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px; border: 1px solid #fed7aa;")
-        self.btn_pro_cover.clicked.connect(self._open_cover_art_generator)
-        pf_layout.addWidget(self.btn_pro_cover)
-
-        pf_layout.addStretch()
-
-        # Mount all 3 compact pages into the Segmented Studio Sub-Bar Deck
-        self.tool_deck_stack.addWidget(self.tags_page)
-        self.tool_deck_stack.addWidget(self.metro_frame)
-        self.tool_deck_stack.addWidget(self.pro_features_frame)
-        self.tool_deck_stack.setCurrentIndex(0)
-
-        # ── 3c. Dynamic Song Chord Ribbon ──
-        self.chord_ribbon_frame = QFrame()
-        self.chord_ribbon_frame.setObjectName("chordRibbonFrame")
-        self.chord_ribbon_frame.setStyleSheet("background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px;")
-        self.chord_ribbon_frame.setVisible(False)
-        self.chord_ribbon_layout = QHBoxLayout(self.chord_ribbon_frame)
-        self.chord_ribbon_layout.setContentsMargins(4, 1, 4, 1)
-        self.chord_ribbon_layout.setSpacing(4)
-        layout.addWidget(self.chord_ribbon_frame)
-
-        # ── 3d. DAW Section Jump Marker Bar ([Intro], [Verse], [Chorus], [Bridge], [Outro]) ──
-        self.section_jump_frame = QFrame()
-        self.section_jump_frame.setObjectName("sectionJumpFrame")
-        self.section_jump_frame.setVisible(False)
-        self.section_jump_layout = QHBoxLayout(self.section_jump_frame)
-        self.section_jump_layout.setContentsMargins(4, 1, 4, 1)
-        self.section_jump_layout.setSpacing(4)
-        layout.addWidget(self.section_jump_frame)
-
-        # ── 4. Main Code Editor with Syllable Gutter ──
-        self.editor = LyricCodeEditor()
-        self.editor.text_analyzed.connect(self._on_analysis_updated)
-        self.editor.selectionChanged.connect(self._on_selection_changed)
-        layout.addWidget(self.editor, stretch=1)
-
-        # ── 5. Floating AI Selection Toolbar ──
-        self.selection_bar = QFrame()
-        self.selection_bar.setObjectName("selectionBarFrame")
-        self.selection_bar.setStyleSheet("QFrame#selectionBarFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; } QFrame#selectionBarFrame QLabel { border: none; background: transparent; }")
-        sel_layout = QHBoxLayout(self.selection_bar)
-        sel_layout.setContentsMargins(8, 4, 8, 4)
-        sel_layout.setSpacing(6)
-
-        self.sel_label = QLabel("✨ Selection Tools:")
-        self.sel_label.setToolTip("Highlight lyric lines in the editor to rewrite, elevate, or find rhymes with Gemini")
-        self.sel_label.setStyleSheet("color: #475569; font-size: 11px; font-weight: 600;")
-        sel_layout.addWidget(self.sel_label, stretch=1)
-
-        # Rhyme lookup button for selected text
-        self.btn_rhyme_sel = QPushButton("🎯 Rhymes")
-        self.btn_rhyme_sel.setToolTip("Find rhymes and slants for selected word in Rhyme Lab")
-        self.btn_rhyme_sel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_rhyme_sel.setEnabled(False)
-        self.btn_rhyme_sel.setStyleSheet("background-color: #eff6ff; color: #2563eb; font-weight: 700; font-size: 9pt; padding: 4px 8px; border-radius: 5px; border: 1px solid #bfdbfe;")
-        self.btn_rhyme_sel.clicked.connect(self._lookup_rhyme_for_selection)
-        sel_layout.addWidget(self.btn_rhyme_sel)
-
-        self.btn_rewrite_menu = QPushButton("Refine with Gemini ▾")
-        self.btn_rewrite_menu.setObjectName("accentButton")
-        self.btn_rewrite_menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_rewrite_menu.setEnabled(False)
-
-        menu = QMenu(self)
-        menu.setStyleSheet("background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 4px;")
-        menu.addAction("✨ Make More Rhythmic & Punchy (Tempo-locked)", lambda: self._trigger_rewrite("Make more rhythmic, punchy, and lock tight into musical tempo"))
-        menu.addAction("🎨 Elevate Lyrical Poetry & Metaphors", lambda: self._trigger_rewrite("Elevate lyrical poetry, deeper imagery, and vivid sensory metaphors"))
-        menu.addAction("🎯 Strengthen End-Rhymes & Couplets", lambda: self._trigger_rewrite("Strengthen end-rhymes and multi-syllabic cadences"))
-        menu.addAction("🇰🇭 Adapt to Poetic Khmer (កំណាព្យខ្មែរ)", lambda: self._trigger_rewrite("Adapt and translate into authentic poetic Khmer lyrics (បទកាកគតិ ឬ ពាក្យ៧) preserving song meter"))
-        menu.addAction("🇬🇧 Adapt to Billboard English", lambda: self._trigger_rewrite("Translate and culturally adapt into Billboard English radio hit lyrics"))
-        menu.addAction("🎙️ Insert Singer Ad-libs & Dynamics", lambda: self._trigger_rewrite("Insert authentic vocal cues, harmonies, and ad-libs in brackets"))
+        ])
+        self._add_tag_submenu(menu, "Vocal and dynamics", [
+            "[Whisper - intimate]", "[Belting - powerful peak]", "[Falsetto Run]",
+            "[Harmonies & Backing Vocals]", "[Call & Response]", "[Autotune Heavy]",
+            "[808 Bass Drop]", "[Key Change +1]", "[Epic Guitar Solo]",
+            "[Tape Stop Effect]", "[Vinyl Crackle]", "[Crowd Cheers & Atmosphere]",
+        ])
+        self._add_tag_submenu(menu, "Suno cue", [
+            "[Intro - atmospheric build]", "[Drop - full energy]", "[Bass Drop]",
+            "[Guitar Solo]", "[Acoustic Breakdown]", "[Key Change +1]",
+            "[Vocal Ad-libs]", "[Fade Out - reverb tail]",
+        ])
         menu.addSeparator()
-        menu.addAction("👤 Humanize Selection (Singer Breath & Realism)", lambda: self._trigger_humanize_selection())
-        self.btn_rewrite_menu.setMenu(menu)
-        sel_layout.addWidget(self.btn_rewrite_menu)
+        self._add_tag_submenu(menu, "Hook starter", [
+            ("Midnight Neon Pop Chorus", "[Chorus: Anthemic Pop Hook]\nUnderneath the midnight neon lights\nWe are turning broken yesterdays to flights\nHands up through the sunroof, racing with the dawn\nYeah, we keep on burning long after the storm is gone!"),
+            ("Confessional Heartbreak Chorus", "[Chorus: Soaring Emotional Belt]\nI still see your jacket on the kitchen chair\nBreathing in a memory that isn't really there\nIf moving on is easy like you said it'd be\nWhy does every green light still remind you of me?"),
+            ("Melodic 808 Trap / R&B Hook", "[Chorus: Melodic Trap Flow, 808 Sub]\nPenthouse rain falling on the window pane\nTen thousand miles just to outrun the pain\nEverybody talking like they know my name\nNothing in the skyline ever stays the same"),
+            ("Pre-Chorus Tension Riser", "[Pre-Chorus: Snare Roll & Rising Synth]\nHeart beats faster as the static clears\nTrading all the silence for the open years\nHold your breath and count it down from three—"),
+            ("Vulnerable Bridge Twist", "[Bridge: Stripped Piano & Whispered Vocal]\nMaybe we were never meant to play it safe\nMaybe every scar is just a sacred place\n(Drums crash back in — Full Wall of Sound!)"),
+        ])
+        blueprints = menu.addMenu("Hit song template")
+        for bp_name in SONG_BLUEPRINTS.keys():
+            blueprints.addAction(strip_emoji(bp_name), lambda name=bp_name: self._load_blueprint(name))
+        return menu
 
-        self.btn_humanize_full = QPushButton("👤 Humanize Lyrics")
-        self.btn_humanize_full.setToolTip("Transform entire lyrics with natural singer breath marks, emotional pauses, and sensory realism")
-        self.btn_humanize_full.setStyleSheet("background-color: #ecfdf5; color: #047857; font-weight: 700; font-size: 9pt; padding: 4px 10px; border-radius: 5px; border: 1px solid #a7f3d0;")
-        self.btn_humanize_full.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_humanize_full.clicked.connect(self._humanize_entire_lyrics)
-        sel_layout.addWidget(self.btn_humanize_full)
+    def _build_chords_menu(self) -> QMenu:
+        menu = QMenu(self)
+        insert = menu.addMenu("Insert chord")
+        for ch in [
+            "Am", "C", "F", "G", "Dm", "Em", "Bb", "D", "A", "E",
+            "Cmaj7", "Dm7", "G7", "Am7", "Fmaj7", "E7", "F#m", "Bm", "Gm",
+        ]:
+            insert.addAction(f"[{ch}]", lambda c=ch: self._insert_chord_at_cursor(c))
+        insert.addSeparator()
+        insert.addAction("Custom chord…", self._prompt_custom_chord)
 
-        self.btn_clone_meaning = QPushButton("🧬 Clone Song")
-        self.btn_clone_meaning.setToolTip("Clone song's emotional thesis and story with 100% original lyrics & chords")
-        self.btn_clone_meaning.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clone_meaning.clicked.connect(self.clone_song_requested.emit)
-        sel_layout.addWidget(self.btn_clone_meaning)
+        self.menu_song_chords = menu.addMenu("Hear a chord in this song")
+        self.menu_song_chords.setEnabled(False)
+        menu.addAction("Play the song's chords", self._audition_lyrics_chords)
+        menu.addSeparator()
+        menu.addAction("Transpose down 1 semitone", lambda: self._on_transpose(-1))
+        menu.addAction("Transpose up 1 semitone", lambda: self._on_transpose(1))
+        menu.addSeparator()
+        menu.addAction("Chord soundboard…", self._open_chord_soundboard)
+        return menu
 
-        layout.addWidget(self.selection_bar)
+    def _build_song_tools_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        for label, slot, tip in (
+            ("Melody guide and sheet music…", self._open_melody_guide, "Vocal topline guide with MIDI and MusicXML export"),
+            ("Scratch vocal…", self._open_scratch_vocalist, "Hear the lyrics sung by neural Khmer and international voices"),
+            ("Khmer poetic meter…", self._open_khmer_poetry_meter, "ពាក្យ៧, ពាក្យ៨, ព្រហ្មគីតិ, កាកគតិ, ភុជង្គលីលា"),
+            ("Cover art…", self._open_cover_art_generator, "Album cover and YouTube thumbnail (1:1 and 16:9)"),
+            (None, None, None),
+            ("Humanize whole song", self._humanize_entire_lyrics, "Adds breath marks, pauses and sensory detail"),
+            ("Clone this song…", self.clone_song_requested.emit, "New original lyrics and chords with the same story"),
+            ("Open visual arranger", self.visual_arranger_requested.emit, "Timeline and chords"),
+        ):
+            if label is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(label, slot).setToolTip(tip)
+        return menu
 
-        # ── 6. Bottom Statistics & Rhythm Meter Bar (Zero Trailing Bullet) ──
-        self.stats_frame = QFrame()
-        self.stats_frame.setObjectName("editorStatsFrame")
-        self.stats_frame.setStyleSheet("QFrame#editorStatsFrame { background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; } QFrame#editorStatsFrame QLabel { border: none; background: transparent; }")
-        stats_layout = QHBoxLayout(self.stats_frame)
-        stats_layout.setContentsMargins(8, 4, 8, 4)
-        stats_layout.setSpacing(6)
+    def _build_refine_menu(self) -> QMenu:
+        menu = QMenu(self)
+        self._selection_actions = [
+            menu.addAction(label, lambda text=instruction: self._trigger_rewrite(text))
+            for label, instruction in (
+                ("Make more rhythmic and punchy", "Make more rhythmic, punchy, and lock tight into musical tempo"),
+                ("Elevate poetry and metaphors", "Elevate lyrical poetry, deeper imagery, and vivid sensory metaphors"),
+                ("Strengthen end rhymes", "Strengthen end-rhymes and multi-syllabic cadences"),
+                ("Adapt to poetic Khmer (កំណាព្យខ្មែរ)", "Adapt and translate into authentic poetic Khmer lyrics (បទកាកគតិ ឬ ពាក្យ៧) preserving song meter"),
+                ("Adapt to Billboard English", "Translate and culturally adapt into Billboard English radio hit lyrics"),
+                ("Add singer ad-libs and dynamics", "Insert authentic vocal cues, harmonies, and ad-libs in brackets"),
+            )
+        ]
+        self._selection_actions.append(menu.addAction("Humanize selection", self._trigger_humanize_selection))
+        for act in self._selection_actions:
+            act.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Humanize whole song", self._humanize_entire_lyrics)
+        return menu
 
-        self.stat_lines = QLabel("Lines: 0")
-        self.stat_words = QLabel("Words: 0")
-        self.stat_syllables = QLabel("Syllables: 0")
-        self.stat_avg = QLabel("Avg/Line: 0.0")
-        self.flow_label = QLabel("Flow: 100%")
-        self.flow_label.setStyleSheet("color: #2563eb; font-weight: 700; font-size: 11px; border: none; background: transparent;")
-        self.stat_duration = QLabel("⏱️ ~0m 00s")
-        self.stat_duration.setStyleSheet("color: #059669; font-weight: 800; font-size: 11px; background: #ecfdf5; padding: 1px 6px; border-radius: 3px; border: none;")
+    def _build_tempo_row(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("metroFrame")
+        # One line when there is room, two lines in a narrow window (see resizeEvent)
+        self._tempo_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, frame)
+        self._tempo_layout.setContentsMargins(8, 6, 8, 6)
+        self._tempo_layout.setSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(6)
+        self._tempo_layout.addLayout(row)
+        self._tempo_layout.addLayout(audio_row, stretch=1)
+        hand = Qt.CursorShape.PointingHandCursor
 
-        stat_items = [self.stat_lines, self.stat_words, self.stat_syllables, self.stat_avg, self.flow_label, self.stat_duration]
-        self.stat_bullets = []
-        for i, item in enumerate(stat_items):
-            stats_layout.addWidget(item)
-            bullet = QLabel("•")
-            bullet.setStyleSheet("color: #94a3b8; font-size: 10px; border: none; background: transparent; padding: 0px;")
-            self.stat_bullets.append(bullet)
-            stats_layout.addWidget(bullet)
+        self.metro_led = QLabel("●")
+        row.addWidget(self.metro_led)
 
-        self.btn_hit_score = QPushButton("🌟 Hit: 85%")
-        self.btn_hit_score.setToolTip("Click to inspect Commercial Hit Potential & AI Vocal Safety")
-        self.btn_hit_score.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_hit_score.setStyleSheet("background: #fdf4ff; color: #9333ea; font-weight: 800; font-size: 11px; padding: 2px 7px; border: 1px solid #e9d5ff; border-radius: 4px;")
-        self.btn_hit_score.clicked.connect(self._open_hit_inspector)
-        stats_layout.addWidget(self.btn_hit_score)
+        self.btn_metro_toggle = QPushButton("Metronome")
+        self.btn_metro_toggle.clicked.connect(self._toggle_metronome)
+        row.addWidget(self.btn_metro_toggle)
 
-        self._detected_cliches = []
-        self.btn_cliche_check = QPushButton("✅ Fresh")
-        self.btn_cliche_check.setToolTip("Live AI-Cliché & Novelty Scanner — click to jump to or clean cliché phrases")
-        self.btn_cliche_check.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cliche_check.setStyleSheet("background: #ecfdf5; color: #059669; font-weight: 800; font-size: 11px; padding: 2px 7px; border: 1px solid #a7f3d0; border-radius: 4px;")
-        self.btn_cliche_check.clicked.connect(self._on_cliche_badge_clicked)
-        stats_layout.addWidget(self.btn_cliche_check)
+        self.metro_bpm_spin = QSpinBox()
+        self.metro_bpm_spin.setRange(40, 240)
+        self.metro_bpm_spin.setValue(120)
+        self.metro_bpm_spin.setSuffix(" BPM")
+        self.metro_bpm_spin.setMinimumWidth(86)
+        self.metro_bpm_spin.valueChanged.connect(lambda v: self.metronome.set_bpm(v))
+        row.addWidget(self.metro_bpm_spin)
 
-        stats_layout.addStretch()
-        layout.addWidget(self.stats_frame)
+        self.btn_tap = QPushButton("Tap")
+        self.btn_tap.setToolTip("Tap the tempo")
+        self.btn_tap.clicked.connect(self._on_tap_clicked)
+        row.addWidget(self.btn_tap)
+
+        self.metro_sig_combo = QComboBox()
+        self.metro_sig_combo.addItems(["4/4", "3/4", "6/8"])
+        self.metro_sig_combo.setMinimumWidth(62)
+        self.metro_sig_combo.currentIndexChanged.connect(self._on_time_sig_changed)
+        row.addWidget(self.metro_sig_combo)
+
+        self.combo_groove = QComboBox()
+        self.combo_groove.addItems(RhythmEngine.get_available_grooves())
+        self.combo_groove.setMinimumWidth(80)
+        self.combo_groove.setMaximumWidth(190)
+        self.combo_groove.setToolTip("Khmer or pop rhythm loop that follows the tempo")
+        self.combo_groove.currentTextChanged.connect(self._on_groove_changed)
+        row.addWidget(self.combo_groove)
+
+        self.btn_load_stem = QPushButton("Audio ▾")
+        self.btn_load_stem.setToolTip("Attach a Suno or Udio song to play along with the lyrics")
+        audio_menu = QMenu(self)
+        audio_menu.addAction("Attach audio file…", self._attach_audio_stem)
+        audio_menu.addAction("Download from Suno link…  [Ctrl+Shift+D]", self.download_suno_requested.emit)
+        self.btn_load_stem.setMenu(audio_menu)
+        audio_row.addWidget(self.btn_load_stem)
+        self.btn_download_stem = QPushButton()
+        self.btn_download_stem.setToolTip("Download a song from a Suno link")
+        self.btn_download_stem.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_stem.setFixedSize(30, 28)
+        self.btn_download_stem.clicked.connect(self.download_suno_requested.emit)
+        audio_row.addWidget(self.btn_download_stem)
+
+        self.btn_play_stem = QPushButton()
+        self.btn_play_stem.setEnabled(False)
+        self.btn_play_stem.setToolTip("Play or pause the attached audio")
+        self.btn_play_stem.setFixedWidth(30)
+        self.btn_play_stem.clicked.connect(self._toggle_stem_playback)
+        audio_row.addWidget(self.btn_play_stem)
+
+        self.stem_slider = QSlider(Qt.Orientation.Horizontal)
+        self.stem_slider.setRange(0, 1000)
+        self.stem_slider.setMinimumWidth(50)
+        self.stem_slider.setEnabled(False)
+        self.stem_slider.sliderMoved.connect(self._seek_stem)
+        audio_row.addWidget(self.stem_slider, stretch=1)
+
+        self.lbl_stem_time = QLabel("0:00")
+        audio_row.addWidget(self.lbl_stem_time)
+
+        self.btn_remove_stem = QPushButton()
+        self.btn_remove_stem.setToolTip("Detach the audio track")
+        self.btn_remove_stem.setFixedWidth(28)
+        self.btn_remove_stem.setVisible(False)
+        self.btn_remove_stem.clicked.connect(self._remove_audio_stem)
+        audio_row.addWidget(self.btn_remove_stem)
+
+        for w in (self.btn_metro_toggle, self.metro_bpm_spin, self.btn_tap, self.metro_sig_combo,
+                  self.combo_groove, self.btn_load_stem, self.btn_play_stem, self.btn_remove_stem):
+            w.setFixedHeight(28)
+        for b in (self.btn_metro_toggle, self.btn_tap, self.btn_load_stem, self.btn_play_stem, self.btn_remove_stem):
+            b.setCursor(hand)
+        return frame
 
     # ── Metronome Event Handlers ──
     def _connect_metronome(self):
@@ -796,19 +597,12 @@ class EditorPanel(QWidget):
     def _toggle_metronome(self):
         running = self.metronome.toggle()
         groove_name = self.combo_groove.currentText()
-        t = getattr(self, "theme", get_theme(getattr(self, "is_dark", True)))
+        self._style_metro_button(running)
         if running:
-            self.btn_metro_toggle.setText("⏹ Stop")
-            self.btn_metro_toggle.setStyleSheet("background-color: #7f1d1d; color: #fecaca; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid #ef4444;")
             if groove_name != "Off (Standard Metronome)":
                 RhythmEngine.play_groove(groove_name, self.metro_bpm_spin.value())
         else:
-            self.btn_metro_toggle.setText("▶ Metro")
-            if getattr(self, "is_dark", True):
-                self.btn_metro_toggle.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid {t['border_accent']};")
-            else:
-                self.btn_metro_toggle.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid #bfdbfe;")
-            self.metro_led.setStyleSheet("color: #64748b; font-size: 14px; border: none; background: transparent;")
+            self._set_metro_led(0)
             RhythmEngine.stop_groove()
         self.metronome_state_changed.emit(running)
 
@@ -828,7 +622,7 @@ class EditorPanel(QWidget):
             return
         self.attached_audio_path = str(path)
         p = Path(path)
-        self.lbl_stem_track.setText(p.name[:24] + ("..." if len(p.name) > 24 else ""))
+        self.stem_slider.setToolTip(f"Attached audio: {p.name}")
         self.btn_play_stem.setEnabled(True)
         self.stem_slider.setEnabled(True)
         self.btn_remove_stem.setVisible(True)
@@ -850,17 +644,7 @@ class EditorPanel(QWidget):
             self.stem_player.play()
 
     def _on_stem_state_changed(self, state):
-        from PyQt6.QtMultimedia import QMediaPlayer
-        t = getattr(self, "theme", get_theme(getattr(self, "is_dark", True)))
-        if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.btn_play_stem.setText("⏸")
-            self.btn_play_stem.setStyleSheet("background-color: #7f1d1d; color: #fecaca; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border-radius: 4px; border: 1px solid #ef4444;")
-        else:
-            self.btn_play_stem.setText("▶")
-            if getattr(self, "is_dark", True):
-                self.btn_play_stem.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid {t['border']}; border-radius: 4px;")
-            else:
-                self.btn_play_stem.setStyleSheet("background-color: #f8fafc; color: #0f172a; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px;")
+        self._style_stem_button()
 
     def _on_stem_position_changed(self, pos: int):
         dur = self.stem_player.duration()
@@ -888,7 +672,7 @@ class EditorPanel(QWidget):
         self.stem_player.stop()
         self.stem_player.setSource(QUrl())
         self.attached_audio_path = None
-        self.lbl_stem_track.setText("No track attached")
+        self.stem_slider.setToolTip("")
         self.lbl_stem_time.setText("0:00 / 0:00")
         self.btn_play_stem.setEnabled(False)
         self.stem_slider.setEnabled(False)
@@ -896,20 +680,15 @@ class EditorPanel(QWidget):
 
     def _open_hit_inspector(self):
         from app.ui.hit_analyzer_dialog import HitAnalyzerDialog
-        dlg = HitAnalyzerDialog(self.editor.toPlainText(), bpm=self.metro_bpm_spin.value(), is_dark=self.editor.is_dark, parent=self)
+        dlg = HitAnalyzerDialog(self.editor.toPlainText(), bpm=self.metro_bpm_spin.value(), theme_or_dark=self.editor.is_dark, parent=self)
         dlg.exec()
 
     def _on_metro_beat(self, beat: int, total: int):
-        if beat == 1:
-            self.metro_led.setStyleSheet("color: #ef4444; font-size: 16px;")  # Red pulse on downbeat 1
-        elif beat > 1:
-            self.metro_led.setStyleSheet("color: #06b6d4; font-size: 16px;")  # Cyan on other beats
-        else:
-            self.metro_led.setStyleSheet("color: #94a3b8; font-size: 16px;")
+        self._set_metro_led(beat)
 
     def _on_tap_clicked(self):
         bpm = self.metronome.tap()
-        self.btn_tap.setText(f"👆 Tap ({bpm})")
+        self.btn_tap.setText(f"Tap ({bpm})")
 
     def _on_time_sig_changed(self, idx: int):
         if idx == 0:
@@ -1017,15 +796,14 @@ class EditorPanel(QWidget):
         clean_text = "\n".join(lines).strip()
         if clean_text:
             QApplication.clipboard().setText(clean_text)
-            self.btn_clean_tags.setText("✅ Clean Copied!")
-            QTimer.singleShot(2000, lambda: self.btn_clean_tags.setText("🧹 Clean Tags") if hasattr(self, "btn_clean_tags") else None)
+            self._flash_text(self.btn_copy_lyrics, "✓ Copied")
 
-    def _copy_full_lyrics(self):
-        text = self.editor.toPlainText()
-        if text.strip():
-            QApplication.clipboard().setText(text)
-            self.btn_copy_lyrics.setText("✅ Copied!")
-            QTimer.singleShot(2000, lambda: self.btn_copy_lyrics.setText("📋 Copy All") if hasattr(self, "btn_copy_lyrics") else None)
+    def _flash_text(self, btn: QPushButton, text: str):
+        """Shows a short confirmation on a button, then its own label again."""
+        if btn.property("restingText") is None:
+            btn.setProperty("restingText", btn.text())
+        btn.setText(text)
+        QTimer.singleShot(1800, btn, lambda: btn.setText(btn.property("restingText")))
 
     def insert_section_tag(self, tag: str):
         cursor = self.editor.textCursor()
@@ -1081,15 +859,16 @@ class EditorPanel(QWidget):
     def _on_selection_changed(self):
         cursor = self.editor.textCursor()
         has_sel = cursor.hasSelection()
-        self.btn_rewrite_menu.setEnabled(has_sel)
         self.btn_rhyme_sel.setEnabled(has_sel)
+        for act in self._selection_actions:
+            act.setEnabled(has_sel)
         if has_sel:
             sel_text = cursor.selectedText()
             line_count = len(sel_text.split("\u2029"))
-            word_count = len(sel_text.split())
-            self.sel_label.setText(f"✨ Selected {len(sel_text)} chars ({word_count} words, {line_count} lines) — Ready to refine")
+            self.stats_label.setText(
+                f"Selected: {len(sel_text.split())} words · {line_count} line{'s' if line_count != 1 else ''}")
         else:
-            self.sel_label.setText("✨ AI Selection Tools: Select lines to rewrite or refine with Gemini")
+            self.stats_label.setText(self._stats_text)
 
     def _lookup_rhyme_for_selection(self):
         cursor = self.editor.textCursor()
@@ -1108,8 +887,7 @@ class EditorPanel(QWidget):
             return
         h_lyrics = HumanizerEngine.humanize_lyrics_locally(curr, "English")
         self.editor.setPlainText(h_lyrics)
-        self.btn_humanize_full.setText("✅ Humanized!")
-        QTimer.singleShot(2000, lambda: self.btn_humanize_full.setText("👤 Humanize Lyrics") if hasattr(self, "btn_humanize_full") else None)
+        self._flash_text(self.btn_rewrite_menu, "✓ Humanized")
 
     def _trigger_humanize_selection(self):
         cursor = self.editor.textCursor()
@@ -1128,74 +906,55 @@ class EditorPanel(QWidget):
 
     def _on_analysis_updated(self, analysis: dict):
         text = self.editor.toPlainText()
-        words = len(text.split()) if text.strip() else 0
-
-        self.stat_lines.setText(f"Lines: {analysis['total_lines']}")
-        self.stat_words.setText(f"Words: {words}")
-        self.stat_syllables.setText(f"Syllables: {analysis['total_syllables']}")
-        self.stat_avg.setText(f"Avg/Line: {analysis['avg_syllables']}")
-        self.flow_label.setText(f"Flow: {analysis['flow_score']}%")
-
-        # Live runtime duration calculation
+        words = len([w for w in text.split() if not (w.startswith("[") and w.endswith("]"))])
         bpm = self.metro_bpm_spin.value()
+
+        # Estimated running time from the syllable count and tempo
         seconds_per_beat = 60.0 / max(40, bpm)
         total_syl = analysis['total_syllables']
         est_bars = max(2, total_syl / 8.0) if total_syl > 0 else 0
-        est_seconds = int(est_bars * (4 * seconds_per_beat))
-        mins = est_seconds // 60
-        secs = est_seconds % 60
-        self.stat_duration.setText(f"⏱️ ~{mins}m {secs:02d}s")
+        mins, secs = divmod(int(est_bars * (4 * seconds_per_beat)), 60)
 
-        # Dynamic Hit Potential Score Update
-        if hasattr(self, "btn_hit_score"):
-            hit_data = HitAnalyzer.analyze(text, bpm)
-            self.btn_hit_score.setText(f"🌟 Hit: {hit_data['hit_score']}%")
+        self._update_song_chords(text)
+        parts = [
+            f"{words} words", f"{analysis['total_lines']} lines", f"about {mins}:{secs:02d}",
+            f"Flow {analysis['flow_score']}%",
+        ]
+        if words >= 10:
+            from app.humanizer_engine import HumanizerEngine
+            parts.append(f"Human {HumanizerEngine.score_human_authenticity(text)['overall_score']}%")
+        parts += [
+            f"{total_syl} syllables ({analysis['avg_syllables']} per line)", f"{len(self._song_chords)} chords",
+        ]
+        self._stats_text = " · ".join(parts)
+        self.stats_label.setText(self._stats_text)
+        self.stats_label.setToolTip("\n".join(parts))
 
-        # Live AI-Cliché & Novelty Scan
+        self.btn_hit_score.setText(f"Hit {HitAnalyzer.analyze(text, bpm)['hit_score']}%")
         self._update_cliche_badge(text)
-
-        # Update DAW Section Jump Marker Bar
         self._update_section_jump_bar(text)
 
-        # Update Live Song Chord Ribbon
-        self._update_song_chord_ribbon(text)
-
     def _update_cliche_badge(self, lyrics_text: str):
-        if not hasattr(self, "btn_cliche_check"):
-            return
         if len(lyrics_text.strip()) < 20:
             self._detected_cliches = []
-            self.btn_cliche_check.setText("✅ Fresh")
-            self.btn_cliche_check.setToolTip("Live AI-Cliché Scanner (write lyrics to scan)")
-            if getattr(self, "is_dark", True):
-                self.btn_cliche_check.setStyleSheet("background: #064e3b; color: #34d399; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #059669; border-radius: 4px;")
-            else:
-                self.btn_cliche_check.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #a7f3d0; border-radius: 4px;")
-            return
-
-        from app.anti_cliche_engine import AntiClicheEngine
-        nov = AntiClicheEngine.calculate_novelty_score(self.get_title(), lyrics_text)
-        hits = nov.get("cliche_hits", [])
-        self._detected_cliches = hits
-        if not hits:
-            self.btn_cliche_check.setText(f"✅ Fresh {nov.get('score', 95)}%")
-            self.btn_cliche_check.setToolTip("Zero AI clichés detected! Authentic human phrasing.")
-            if getattr(self, "is_dark", True):
-                self.btn_cliche_check.setStyleSheet("background: #064e3b; color: #34d399; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #059669; border-radius: 4px;")
-            else:
-                self.btn_cliche_check.setStyleSheet("background: #ecfdf5; color: #047857; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #a7f3d0; border-radius: 4px;")
+            self.btn_cliche_check.setText("Fresh")
+            self.btn_cliche_check.setToolTip("Checks for overused AI phrases as you write")
         else:
-            self.btn_cliche_check.setText(f"🚨 {len(hits)} Cliché{'s' if len(hits) != 1 else ''}")
-            self.btn_cliche_check.setToolTip(f"Detected AI clichés: {', '.join(hits[:6])}\nClick to highlight in editor or clean")
-            if getattr(self, "is_dark", True):
-                self.btn_cliche_check.setStyleSheet("background: #451a03; color: #fbbf24; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #d97706; border-radius: 4px;")
+            from app.anti_cliche_engine import AntiClicheEngine
+            nov = AntiClicheEngine.calculate_novelty_score(self.get_title(), lyrics_text)
+            hits = self._detected_cliches = nov.get("cliche_hits", [])
+            if hits:
+                self.btn_cliche_check.setText(f"{len(hits)} cliché{'s' if len(hits) != 1 else ''}")
+                self.btn_cliche_check.setToolTip(f"Overused phrases: {', '.join(hits[:6])}\nClick to find or clean them")
             else:
-                self.btn_cliche_check.setStyleSheet("background: #fef3c7; color: #b45309; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #f59e0b; border-radius: 4px;")
+                self.btn_cliche_check.setText(f"Fresh {nov.get('score', 95)}%")
+                self.btn_cliche_check.setToolTip("No overused AI phrases found")
+        self._style_cliche_badge()
 
     def _on_cliche_badge_clicked(self):
         hits = getattr(self, "_detected_cliches", [])
         if not hits:
-            QMessageBox.information(self, "Authentic Human Lyrics", "✅ Zero overused AI clichés detected! Your lyrics read clean and original.")
+            QMessageBox.information(self, "Authentic Human Lyrics", "No overused AI clichés detected. Your lyrics read clean and original.")
             return
         # Jump to and highlight the first cliché phrase in the editor
         first = hits[0]
@@ -1225,7 +984,7 @@ class EditorPanel(QWidget):
         markers = []
         for idx, raw_line in enumerate(lyrics_text.split("\n")):
             stripped = raw_line.strip()
-            m = re.match(r'^\[([^\]]{2,36})\]$', stripped)
+            m = re.match(r'^\[([^\]]{2,90})\]$', stripped)
             if m:
                 label = m.group(1).strip()
                 if not chord_re.match(label):
@@ -1250,28 +1009,59 @@ class EditorPanel(QWidget):
             return
 
         self.section_jump_frame.setVisible(True)
-        lbl_nav = QLabel("🧭 Sections:")
-        lbl_nav.setStyleSheet("font-size: 8pt; font-weight: 700; color: #64748b; border: none; background: transparent;")
-        self.section_jump_layout.addWidget(lbl_nav)
-
-        is_dark = getattr(self, "is_dark", True)
-        for line_idx, sec_label in markers[:10]:
-            short_lbl = sec_label.split(":")[0].strip()[:14]
-            btn = QPushButton(short_lbl)
+        section_qss = button_qss(self.theme, "ghost", font=12, pad="1px 8px")
+        self._section_buttons = []
+        for line_idx, sec_label in markers:
+            btn = QPushButton(sec_label.split(":")[0].split(" - ")[0].strip()[:18])
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(f"Jump to [{sec_label}] (Line {line_idx + 1})")
-            low = short_lbl.lower()
-            if "chorus" in low or "បន្ទរ" in low:
-                st = "background: #581c87; color: #e9d5ff; border: 1px solid #9333ea;" if is_dark else "background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe;"
-            elif "bridge" in low or "ស្ពាន" in low:
-                st = "background: #422006; color: #fde047; border: 1px solid #ca8a04;" if is_dark else "background: #fef9c3; color: #a16207; border: 1px solid #fde047;"
-            else:
-                st = "background: #1e293b; color: #93c5fd; border: 1px solid #334155;" if is_dark else "background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;"
-            btn.setStyleSheet(f"{st} font-size: 7.5pt; font-weight: 700; border-radius: 3px; padding: 1px 6px;")
+            btn.setToolTip(f"Jump to [{sec_label}] (line {line_idx + 1})")
+            btn.setFixedHeight(26)
+            btn.setStyleSheet(section_qss)
             btn.clicked.connect(lambda _, ln=line_idx: self._jump_to_line(ln))
             self.section_jump_layout.addWidget(btn)
+            self._section_buttons.append(btn)
 
+        more = QPushButton("More ▾")
+        more.setCursor(Qt.CursorShape.PointingHandCursor)
+        more.setToolTip("All sections in this song")
+        more.setFixedHeight(26)
+        more.setStyleSheet(section_qss)
+        more_menu = QMenu(more)
+        for line_idx, sec_label in markers:
+            more_menu.addAction(f"{sec_label}  ·  line {line_idx + 1}", lambda ln=line_idx: self._jump_to_line(ln))
+        more.setMenu(more_menu)
+        self.section_jump_layout.addWidget(more)
+        self._section_more = more
         self.section_jump_layout.addStretch()
+        self._fit_section_buttons()
+
+    def _fit_section_buttons(self):
+        """Shows as many section buttons as fit; "More" lists all of them when some are hidden."""
+        buttons = getattr(self, "_section_buttons", [])
+        if not buttons or not self._last_section_markers:
+            return
+        gap = self.section_jump_layout.spacing()
+        room = self.width() - 16
+        widths = [b.sizeHint().width() + gap for b in buttons]
+        fits_all = sum(widths) <= room
+        room -= 0 if fits_all else self._section_more.sizeHint().width() + gap
+        used = 0
+        for btn, w in zip(buttons, widths):
+            used += w
+            btn.setVisible(used <= room)
+        self._section_more.setVisible(not fits_all)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_section_buttons()
+        narrow = self.width() < 720
+        self._tempo_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self.btn_copy_style.setVisible(not narrow)  # stays in the "…" menu
+            self.btn_download_stem.setVisible(not narrow)  # stays in the Audio menu
+            self._apply_toolbar_icons()
 
     def _jump_to_line(self, line_index: int):
         block = self.editor.document().findBlockByNumber(line_index)
@@ -1291,10 +1081,8 @@ class EditorPanel(QWidget):
             return
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("🔀 A/B Multi-Take Comparison Studio")
+        dlg.setWindowTitle("Compare takes")
         dlg.resize(920, 560)
-        t = getattr(self, "theme", get_theme(getattr(self, "is_dark", True)))
-        dlg.setStyleSheet(f"QDialog {{ background: {t['bg_window']}; color: {t['text_primary']}; }}")
 
         root = QVBoxLayout(dlg)
         root.setSpacing(8)
@@ -1325,7 +1113,7 @@ class EditorPanel(QWidget):
         root.addLayout(panes, stretch=1)
 
         lbl_diff = QLabel("")
-        lbl_diff.setStyleSheet("font-weight: 700; font-size: 11px;")
+        set_role(lbl_diff, "hint")
         root.addWidget(lbl_diff)
 
         def _refresh_ab():
@@ -1346,7 +1134,7 @@ class EditorPanel(QWidget):
         btns.addStretch()
         btn_promote = QPushButton("✓ Use Take B as Active")
         btn_promote.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_promote.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: 700; padding: 6px 14px; border-radius: 5px;")
+        set_kind(btn_promote, "primary")
         def _promote_b():
             target_b = cb_b.currentText()
             self.take_combo.setCurrentText(target_b)
@@ -1360,38 +1148,17 @@ class EditorPanel(QWidget):
         root.addLayout(btns)
         dlg.exec()
 
-    def _update_song_chord_ribbon(self, lyrics_text: str):
-        if not hasattr(self, "chord_ribbon_layout"):
-            return
+    def _update_song_chords(self, lyrics_text: str):
+        """Lists the chords used in the lyrics under Chords ▸ Hear a chord in this song."""
         from app.chord_soundboard import ChordSoundboardSynthesizer
         chords = ChordSoundboardSynthesizer.extract_chords_from_lyrics(lyrics_text)
-
-        while self.chord_ribbon_layout.count():
-            item = self.chord_ribbon_layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-        if not chords:
-            self.chord_ribbon_frame.setVisible(False)
+        if chords == getattr(self, "_song_chords", None):
             return
-
-        self.chord_ribbon_frame.setVisible(True)
-        lbl_rib = QLabel("Chords in Song:")
-        lbl_rib.setStyleSheet("font-size: 8pt; font-weight: 700; color: #64748b;")
-        self.chord_ribbon_layout.addWidget(lbl_rib)
-
+        self._song_chords = chords
+        self.menu_song_chords.clear()
+        self.menu_song_chords.setEnabled(bool(chords))
         for chord in chords:
-            btn = QPushButton(f"🎵 {chord}")
-            btn.setToolTip(f"Click to audition [{chord}] chord")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("background-color: #3b82f6; color: white; font-size: 7.5pt; font-weight: 700; border-radius: 3px; padding: 1px 6px; border: none;")
-            btn.clicked.connect(lambda _, c=chord: ChordSoundboardSynthesizer.play_chord_async(c))
-            self.chord_ribbon_layout.addWidget(btn)
-
-        self.chord_ribbon_layout.addStretch()
+            self.menu_song_chords.addAction(chord, lambda c=chord: ChordSoundboardSynthesizer.play_chord_async(c))
 
     def _open_melody_guide(self):
         from app.ui.melody_guide_dialog import MelodyGuideDialog
@@ -1454,282 +1221,81 @@ class EditorPanel(QWidget):
             pass
 
     def _switch_tool_deck(self, index: int):
-        if hasattr(self, "tool_deck_stack"):
-            self.tool_deck_stack.setCurrentIndex(index)
-        for idx, btn in enumerate([
-            getattr(self, "btn_sub_tags", None),
-            getattr(self, "btn_sub_audio", None),
-            getattr(self, "btn_sub_pro", None),
-        ]):
-            if btn:
-                btn.setChecked(idx == index)
+        """Opens the tempo and audio row (deck 1); the other decks are toolbar menus now."""
+        self.btn_tempo.setChecked(index == 1)
 
     def apply_theme(self, theme_or_dark):
         t = get_theme(theme_or_dark)
         self.theme = t
-        self.theme_key = t.get("id", "obsidian")
-        is_dark = t.get("is_dark", True)
-        self.is_dark = is_dark
-        self.editor.set_theme(theme_or_dark)
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        self.editor.set_theme(t)
 
-        if is_dark:
-            self.title_input.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {t['text_primary']}; padding: 4px 8px; background: {t['bg_input']}; border: 1px solid {t['border']}; border-radius: 6px;")
-            self.take_combo.setStyleSheet(f"background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; font-weight: 600; padding: 2px 6px; border-radius: 4px; min-width: 95px;")
-            if hasattr(self, "lbl_take"):
-                self.lbl_take.setStyleSheet(f"font-weight: 700; color: {t['text_muted']}; font-size: 11px;")
+        self.title_input.setStyleSheet(f"""
+            QLineEdit {{
+                background: transparent; color: {t['text_primary']}; border: 1px solid transparent;
+                border-radius: 6px; padding: 2px 8px; font-size: 18px; font-weight: 600;
+            }}
+            QLineEdit:hover {{ border-color: {t['border_subtle']}; }}
+            QLineEdit:focus {{ background: {t['bg_input']}; border-color: {t['accent']}; }}
+        """)
+        fields = field_qss(t)
+        for w in (self.take_combo, self.metro_bpm_spin, self.metro_sig_combo, self.combo_groove):
+            w.setStyleSheet(fields)
 
-            if hasattr(self, "btn_add_take") and self.btn_add_take:
-                self.btn_add_take.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-            if hasattr(self, "btn_dup_take") and self.btn_dup_take:
-                self.btn_dup_take.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-            if hasattr(self, "btn_del_take") and self.btn_del_take:
-                self.btn_del_take.setStyleSheet("background-color: #450a0a; color: #f87171; border: 1px solid #991b1b; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
+        outline, ghost = button_qss(t), button_qss(t, "ghost")
+        for btn, icon in self._toolbar_buttons:
+            icon_only = not btn.text()
+            btn.setStyleSheet(button_qss(t, "ghost", pad="0px") if icon_only else outline)
+        self._apply_toolbar_icons()
 
-            if hasattr(self, "tool_deck_frame"):
-                self.tool_deck_frame.setStyleSheet(f"QFrame#toolDeckFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 8px; }} QFrame#toolDeckFrame QLabel {{ border: none; background: transparent; }}")
-            sub_tab_qss = f"""
-                QPushButton {{
-                    background-color: {t['bg_card_alt']};
-                    color: {t['text_secondary']};
-                    border: 1px solid {t['border']};
-                    border-radius: 5px;
-                    font-size: 8.5pt;
-                    font-weight: 700;
-                    padding: 2px 10px;
-                }}
-                QPushButton:hover {{
-                    color: {t['text_primary']};
-                    border-color: {t['accent']};
-                }}
-                QPushButton:checked {{
-                    background-color: {t['accent']};
-                    color: #ffffff;
-                    border-color: {t['border_accent']};
-                }}
-            """
-            for sb in [getattr(self, "btn_sub_tags", None), getattr(self, "btn_sub_audio", None), getattr(self, "btn_sub_pro", None)]:
-                if sb:
-                    sb.setStyleSheet(sub_tab_qss)
+        self.metro_frame.setStyleSheet(panel_qss(t, "metroFrame"))
+        for btn in (self.btn_tap, self.btn_load_stem):
+            btn.setStyleSheet(ghost)
+        self.btn_remove_stem.setStyleSheet(button_qss(t, "ghost", pad="0px"))
+        self.btn_download_stem.setStyleSheet(button_qss(t, "ghost", pad="0px"))
+        set_icon(self.btn_download_stem, "download", t)
+        set_icon(self.btn_remove_stem, "close", t)
+        self.lbl_stem_time.setStyleSheet(text_qss(t, "hint"))
+        self._style_metro_button(self.metronome.is_running)
+        self._style_stem_button()
+        self._set_metro_led(0)
 
-            self.metro_frame.setStyleSheet("QFrame#metroFrame { background: transparent; border: none; } QFrame#metroFrame QLabel { border: none; background: transparent; }")
-            self.btn_metro_toggle.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid {t['border_accent']};")
-            if hasattr(self, "lbl_bpm_tag"):
-                self.lbl_bpm_tag.setStyleSheet(f"font-weight: 700; color: {t['text_secondary']}; font-size: 8.5pt; background: transparent; border: none;")
-            self.metro_bpm_spin.setStyleSheet(f"background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; font-weight: 700; padding: 1px 4px; border-radius: 4px;")
-            self.metro_sig_combo.setStyleSheet(f"background-color: {t['bg_input']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; font-weight: 600; padding: 1px 4px; border-radius: 4px;")
-            self.btn_tap.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; font-size: 8.5pt; padding: 2px 5px; border-radius: 4px; font-weight: 700;")
-            if hasattr(self, "btn_audition_chords"):
-                self.btn_audition_chords.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; font-size: 8.5pt; padding: 2px 8px; border-radius: 4px; font-weight: 700;")
-            if hasattr(self, "btn_clean_tags"):
-                self.btn_clean_tags.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 600;")
-            if hasattr(self, "btn_copy_lyrics"):
-                self.btn_copy_lyrics.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #059669; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 700;")
+        self.stats_label.setStyleSheet(text_qss(t, "hint"))
+        self.btn_hit_score.setStyleSheet(button_qss(t, "ghost", font=12, pad="2px 8px"))
+        self.btn_rhyme_sel.setStyleSheet(button_qss(t, font=12, pad="2px 10px"))
+        self.btn_rewrite_menu.setStyleSheet(button_qss(t, "soft", font=12, pad="2px 10px"))
+        set_icon(self.btn_rewrite_menu, "refine", t, 15, t["text_accent"])
+        self._style_cliche_badge()
 
-            if hasattr(self, "btn_en_sections"):
-                self.btn_en_sections.setStyleSheet("background-color: #172554; color: #93c5fd; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #2563eb;")
-            if hasattr(self, "btn_en_hooks"):
-                self.btn_en_hooks.setStyleSheet("background-color: #064e3b; color: #34d399; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #059669;")
-            if hasattr(self, "btn_khmer_tags"):
-                self.btn_khmer_tags.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; font-weight: 700; font-size: 8pt; padding: 3px 5px; border-radius: 4px; border: 1px solid {t['border']};")
-            self.btn_blueprints.setStyleSheet("background-color: #2e1065; color: #d8b4fe; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #7c3aed;")
-            self.btn_dynamics.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid {t['border_accent']};")
-            if hasattr(self, "btn_cues"):
-                self.btn_cues.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid {t['border']};")
-            if hasattr(self, "btn_chords_menu"):
-                self.btn_chords_menu.setStyleSheet("background-color: #4a044e; color: #f0abfc; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #c026d3;")
-            for b in [getattr(self, "btn_trans_down", None), getattr(self, "btn_trans_up", None)]:
-                if b:
-                    b.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; border-radius: 4px; font-size: 8.5pt; font-weight: 700; padding: 3px 6px;")
-            if hasattr(self, "btn_arranger_jump"):
-                self.btn_arranger_jump.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 700;")
+        self._last_section_markers = None  # rebuild the section buttons in the new colors
+        self._update_section_jump_bar(self.editor.toPlainText())
 
-            if hasattr(self, "pro_features_frame"):
-                self.pro_features_frame.setStyleSheet("QFrame#proFeaturesFrame { background: transparent; border: none; }")
-            pro_btn_styles = [
-                (getattr(self, "btn_pro_melody", None), f"background-color: #2e1065; color: #d8b4fe; border: 1px solid #7c3aed;"),
-                (getattr(self, "btn_pro_vocal", None), f"background-color: #172554; color: #93c5fd; border: 1px solid #2563eb;"),
-                (getattr(self, "btn_pro_chords", None), f"background-color: #4a044e; color: #f0abfc; border: 1px solid #c026d3;"),
-                (getattr(self, "btn_pro_khmer", None), f"background-color: #064e3b; color: #6ee7b7; border: 1px solid #059669;"),
-                (getattr(self, "btn_pro_cover", None), f"background-color: #431407; color: #fdba74; border: 1px solid #ea580c;"),
-            ]
-            for pb, style_str in pro_btn_styles:
-                if pb:
-                    pb.setStyleSheet(f"{style_str} font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px;")
+    def _apply_toolbar_icons(self):
+        for btn, icon in self._toolbar_buttons:
+            if icon and self._narrow and btn.text():
+                btn.setIcon(QIcon())
+            elif icon:
+                set_icon(btn, icon, self.theme)
 
-            self.selection_bar.setStyleSheet(f"QFrame#selectionBarFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 8px; }} QFrame#selectionBarFrame QLabel {{ border: none; background: transparent; }}")
-            self.sel_label.setStyleSheet(f"color: {t['text_accent']}; font-size: 11px; font-weight: 600; background: transparent; border: none;")
-            if hasattr(self, "btn_rhyme_sel"):
-                self.btn_rhyme_sel.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 5px; padding: 4px 8px; font-weight: 700; font-size: 9pt;")
-            if hasattr(self, "btn_humanize_full"):
-                self.btn_humanize_full.setStyleSheet("background-color: #064e3b; color: #34d399; font-weight: 700; font-size: 9pt; padding: 4px 10px; border-radius: 5px; border: 1px solid #059669;")
-            if hasattr(self, "btn_clone_meaning"):
-                self.btn_clone_meaning.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 9pt; padding: 4px 10px; border-radius: 5px; border: 1px solid {t['border_accent']};")
+    def _style_metro_button(self, running: bool):
+        t = self.theme
+        self.btn_metro_toggle.setText("Stop" if running else "Metronome")
+        self.btn_metro_toggle.setStyleSheet(button_qss(t, "stop" if running else "outline"))
+        set_icon(self.btn_metro_toggle, "stop" if running else "play", t, 14,
+                 tone_colors(t, "bad")[0] if running else None)
 
-            self.stats_frame.setStyleSheet(f"QFrame#editorStatsFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 6px; }} QFrame#editorStatsFrame QLabel {{ border: none; background: transparent; }}")
-            for stat in [self.stat_lines, self.stat_words, self.stat_syllables, self.stat_avg]:
-                stat.setStyleSheet(f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; background: transparent; border: none;")
-            self.flow_label.setStyleSheet(f"color: {t['text_accent']}; font-weight: 700; font-size: 11px; background: transparent; border: none;")
-            self.stat_duration.setStyleSheet("color: #34d399; font-weight: 800; font-size: 11px; background: #064e3b; padding: 1px 6px; border-radius: 3px; border: none;")
-            if hasattr(self, "combo_groove"):
-                self.combo_groove.setStyleSheet(f"background-color: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border']}; font-weight: 600; padding: 2px 4px; border-radius: 4px;")
-            if hasattr(self, "btn_load_stem"):
-                self.btn_load_stem.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid {t['border_accent']}; border-radius: 4px;")
-            if hasattr(self, "btn_download_stem"):
-                self.btn_download_stem.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['accent']}; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid {t['border_subtle']}; border-radius: 4px;")
-            if hasattr(self, "btn_play_stem"):
-                self.btn_play_stem.setStyleSheet(f"background-color: {t['bg_card_alt']}; color: {t['text_primary']}; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid {t['border']}; border-radius: 4px;")
-            if hasattr(self, "lbl_stem_time"):
-                self.lbl_stem_time.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {t['text_primary']}; border: none; background: transparent;")
-            if hasattr(self, "btn_hit_score"):
-                self.btn_hit_score.setStyleSheet(f"background: {t['subtle_pill_bg']}; color: {t['text_accent']}; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid {t['border_accent']}; border-radius: 4px;")
-            if hasattr(self, "chord_ribbon_frame"):
-                self.chord_ribbon_frame.setStyleSheet(f"QFrame#chordRibbonFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 2px; }} QFrame#chordRibbonFrame QLabel {{ border: none; background: transparent; }}")
-            if hasattr(self, "section_jump_frame"):
-                self.section_jump_frame.setStyleSheet(f"QFrame#sectionJumpFrame {{ background-color: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 2px; }} QFrame#sectionJumpFrame QLabel {{ border: none; background: transparent; }}")
-            if hasattr(self, "btn_compare_takes") and self.btn_compare_takes:
-                self.btn_compare_takes.setStyleSheet(f"background-color: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
+    def _style_stem_button(self):
+        t = self.theme
+        playing = self.stem_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        self.btn_play_stem.setStyleSheet(button_qss(t, pad="0px"))
+        set_icon(self.btn_play_stem, "pause" if playing else "play", t, 14, t["text_primary"])
 
-            all_menus = [
-                getattr(self, "btn_en_sections", None) and self.btn_en_sections.menu(),
-                getattr(self, "btn_en_hooks", None) and self.btn_en_hooks.menu(),
-                getattr(self, "btn_khmer_tags", None) and self.btn_khmer_tags.menu(),
-                self.btn_blueprints.menu(),
-                self.btn_dynamics.menu(),
-                getattr(self, "btn_cues", None) and self.btn_cues.menu(),
-                getattr(self, "btn_chords_menu", None) and self.btn_chords_menu.menu(),
-                self.btn_rewrite_menu.menu()
-            ]
-            for m in all_menus:
-                if m:
-                    m.setStyleSheet(f"background-color: {t['bg_card']}; color: {t['text_primary']}; border: 1px solid {t['border']}; padding: 4px;")
-        else:
-            # Modern Studio High-Contrast Light Palette
-            self.title_input.setStyleSheet("font-size: 13.5px; font-weight: 700; color: #0f172a; padding: 4px 8px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;")
-            self.take_combo.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 600; padding: 2px 6px; border-radius: 4px; min-width: 95px;")
-            if hasattr(self, "lbl_take"):
-                self.lbl_take.setStyleSheet("font-weight: 700; color: #334155; font-size: 11px;")
+    def _set_metro_led(self, beat: int):
+        t = self.theme
+        color = tone_colors(t, "bad")[0] if beat == 1 else t["accent"] if beat > 1 else t["border_subtle"]
+        self.metro_led.setStyleSheet(f"color: {color}; font-size: 14px; border: none; background: transparent;")
 
-            if hasattr(self, "btn_add_take") and self.btn_add_take:
-                self.btn_add_take.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-            if hasattr(self, "btn_dup_take") and self.btn_dup_take:
-                self.btn_dup_take.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-            if hasattr(self, "btn_del_take") and self.btn_del_take:
-                self.btn_del_take.setStyleSheet("background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-
-            if hasattr(self, "tool_deck_frame"):
-                self.tool_deck_frame.setStyleSheet("QFrame#toolDeckFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; } QFrame#toolDeckFrame QLabel { border: none; background: transparent; }")
-            sub_tab_qss_light = f"""
-                QPushButton {{
-                    background-color: #f1f5f9;
-                    color: #334155;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 5px;
-                    font-size: 8.5pt;
-                    font-weight: 700;
-                    padding: 2px 10px;
-                }}
-                QPushButton:hover {{
-                    background-color: #e2e8f0;
-                    color: #0f172a;
-                }}
-                QPushButton:checked {{
-                    background-color: {t['accent']};
-                    color: #ffffff;
-                    border-color: {t['border_accent']};
-                }}
-            """
-            for sb in [getattr(self, "btn_sub_tags", None), getattr(self, "btn_sub_audio", None), getattr(self, "btn_sub_pro", None)]:
-                if sb:
-                    sb.setStyleSheet(sub_tab_qss_light)
-
-            self.metro_frame.setStyleSheet("QFrame#metroFrame { background: transparent; border: none; } QFrame#metroFrame QLabel { border: none; background: transparent; }")
-            self.btn_metro_toggle.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 6px; border-radius: 4px; border: 1px solid #bfdbfe;")
-            if hasattr(self, "lbl_bpm_tag"):
-                self.lbl_bpm_tag.setStyleSheet("font-weight: 700; color: #334155; font-size: 8.5pt; background: transparent; border: none;")
-            self.metro_bpm_spin.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 700; padding: 1px 4px; border-radius: 4px;")
-            self.metro_sig_combo.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 600; padding: 1px 4px; border-radius: 4px;")
-            self.btn_tap.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 8.5pt; padding: 2px 5px; border-radius: 4px; font-weight: 700;")
-            if hasattr(self, "btn_audition_chords"):
-                self.btn_audition_chords.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 8.5pt; padding: 2px 8px; border-radius: 4px; font-weight: 700;")
-            if hasattr(self, "btn_clean_tags"):
-                self.btn_clean_tags.setStyleSheet("background-color: #ffffff; color: #334155; border: 1px solid #cbd5e1; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 600;")
-            if hasattr(self, "btn_copy_lyrics"):
-                self.btn_copy_lyrics.setStyleSheet("background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; font-weight: 700;")
-
-            if hasattr(self, "btn_en_sections"):
-                self.btn_en_sections.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #93c5fd;")
-            if hasattr(self, "btn_en_hooks"):
-                self.btn_en_hooks.setStyleSheet("background-color: #ecfdf5; color: #047857; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #86efac;")
-            if hasattr(self, "btn_khmer_tags"):
-                self.btn_khmer_tags.setStyleSheet("background-color: #f8fafc; color: #475569; font-weight: 700; font-size: 8pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #cbd5e1;")
-            self.btn_blueprints.setStyleSheet("background-color: #faf5ff; color: #7c3aed; font-weight: 700; font-size: 8.5pt; padding: 3px 7px; border-radius: 4px; border: 1px solid #d8b4fe;")
-            self.btn_dynamics.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #bfdbfe;")
-            if hasattr(self, "btn_cues"):
-                self.btn_cues.setStyleSheet("background-color: #f8fafc; color: #1e293b; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #cbd5e1;")
-            if hasattr(self, "btn_chords_menu"):
-                self.btn_chords_menu.setStyleSheet("background-color: #fdf4ff; color: #86198f; font-weight: 700; font-size: 8.5pt; padding: 3px 5px; border-radius: 4px; border: 1px solid #f0abfc;")
-            for b in [getattr(self, "btn_trans_down", None), getattr(self, "btn_trans_up", None)]:
-                if b:
-                    b.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 8.5pt; font-weight: 700; padding: 3px 6px;")
-            if hasattr(self, "btn_arranger_jump"):
-                self.btn_arranger_jump.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 8px; font-size: 8.5pt; font-weight: 700;")
-
-            if hasattr(self, "pro_features_frame"):
-                self.pro_features_frame.setStyleSheet("QFrame#proFeaturesFrame { background: transparent; border: none; }")
-            pro_btn_styles_light = [
-                (getattr(self, "btn_pro_melody", None), "background-color: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe;"),
-                (getattr(self, "btn_pro_vocal", None), "background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;"),
-                (getattr(self, "btn_pro_chords", None), "background-color: #fdf4ff; color: #86198f; border: 1px solid #f0abfc;"),
-                (getattr(self, "btn_pro_khmer", None), "background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0;"),
-                (getattr(self, "btn_pro_cover", None), "background-color: #fff7ed; color: #c2410c; border: 1px solid #fed7aa;"),
-            ]
-            for pb, style_str in pro_btn_styles_light:
-                if pb:
-                    pb.setStyleSheet(f"{style_str} font-weight: 700; font-size: 8.5pt; padding: 3px 8px; border-radius: 4px;")
-
-            self.selection_bar.setStyleSheet("QFrame#selectionBarFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; } QFrame#selectionBarFrame QLabel { border: none; background: transparent; }")
-            self.sel_label.setStyleSheet("color: #1e293b; font-size: 11px; font-weight: 700; background: transparent; border: none;")
-            if hasattr(self, "btn_rhyme_sel"):
-                self.btn_rhyme_sel.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 9pt; padding: 4px 8px; border-radius: 5px; border: 1px solid #bfdbfe;")
-            if hasattr(self, "btn_humanize_full"):
-                self.btn_humanize_full.setStyleSheet("background-color: #ecfdf5; color: #047857; font-weight: 700; font-size: 9pt; padding: 4px 10px; border-radius: 5px; border: 1px solid #a7f3d0;")
-            if hasattr(self, "btn_clone_meaning"):
-                self.btn_clone_meaning.setStyleSheet("background-color: #f3e8ff; color: #7e22ce; font-weight: 700; font-size: 9pt; padding: 4px 10px; border-radius: 5px; border: 1px solid #d8b4fe;")
-
-            self.stats_frame.setStyleSheet("QFrame#editorStatsFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; } QFrame#editorStatsFrame QLabel { border: none; background: transparent; }")
-            for stat in [self.stat_lines, self.stat_words, self.stat_syllables, self.stat_avg]:
-                stat.setStyleSheet("color: #1e293b; font-size: 11px; font-weight: 700; background: transparent; border: none;")
-            self.flow_label.setStyleSheet("color: #2563eb; font-weight: 700; font-size: 11px; background: transparent; border: none;")
-            self.stat_duration.setStyleSheet("color: #047857; font-weight: 800; font-size: 11px; background: #d1fae5; border: none; padding: 1px 6px; border-radius: 3px;")
-            if hasattr(self, "combo_groove"):
-                self.combo_groove.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 600; padding: 2px 4px; border-radius: 4px;")
-            if hasattr(self, "btn_load_stem"):
-                self.btn_load_stem.setStyleSheet("background-color: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid #bfdbfe; border-radius: 4px;")
-            if hasattr(self, "btn_download_stem"):
-                self.btn_download_stem.setStyleSheet("background-color: #f0fdf4; color: #15803d; font-weight: 700; font-size: 8.5pt; padding: 2px 6px; border: 1px solid #86efac; border-radius: 4px;")
-            if hasattr(self, "btn_play_stem"):
-                self.btn_play_stem.setStyleSheet("background-color: #f8fafc; color: #0f172a; font-weight: 700; font-size: 8.5pt; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px;")
-            if hasattr(self, "lbl_stem_time"):
-                self.lbl_stem_time.setStyleSheet("font-size: 11px; font-weight: 700; color: #0f172a; border: none; background: transparent;")
-            if hasattr(self, "btn_hit_score"):
-                self.btn_hit_score.setStyleSheet("background: #eff6ff; color: #1d4ed8; font-weight: 800; font-size: 11px; padding: 1px 7px; border: 1px solid #bfdbfe; border-radius: 4px;")
-            if hasattr(self, "chord_ribbon_frame"):
-                self.chord_ribbon_frame.setStyleSheet("QFrame#chordRibbonFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; } QFrame#chordRibbonFrame QLabel { border: none; background: transparent; }")
-            if hasattr(self, "section_jump_frame"):
-                self.section_jump_frame.setStyleSheet("QFrame#sectionJumpFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; } QFrame#sectionJumpFrame QLabel { border: none; background: transparent; }")
-            if hasattr(self, "btn_compare_takes") and self.btn_compare_takes:
-                self.btn_compare_takes.setStyleSheet("background-color: #faf5ff; color: #7c3aed; border: 1px solid #d8b4fe; border-radius: 4px; padding: 3px 7px; font-size: 8.5pt; font-weight: 700;")
-
-            all_menus = [
-                getattr(self, "btn_en_sections", None) and self.btn_en_sections.menu(),
-                getattr(self, "btn_en_hooks", None) and self.btn_en_hooks.menu(),
-                getattr(self, "btn_khmer_tags", None) and self.btn_khmer_tags.menu(),
-                self.btn_blueprints.menu(),
-                self.btn_dynamics.menu(),
-                getattr(self, "btn_cues", None) and self.btn_cues.menu(),
-                getattr(self, "btn_chords_menu", None) and self.btn_chords_menu.menu(),
-                self.btn_rewrite_menu.menu()
-            ]
-            for m in all_menus:
-                if m:
-                    m.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
+    def _style_cliche_badge(self):
+        self.btn_cliche_check.setStyleSheet(
+            badge_qss(self.theme, "warn" if self._detected_cliches else "ok", selector="QPushButton"))

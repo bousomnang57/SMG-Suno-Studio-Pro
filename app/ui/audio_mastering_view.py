@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
+    QBoxLayout, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QFrame, QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
     QComboBox, QSlider, QLineEdit, QTextEdit, QProgressBar, QCheckBox,
     QAbstractItemView, QFileDialog, QSplitter, QGroupBox, QListWidget,
@@ -38,6 +38,7 @@ from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 from app.config import config_manager
 from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, badge_qss, set_icon, set_kind, strip_emoji, tone_colors
 from app.upload_ready_vault import UploadReadyVault, get_default_vault
 from app.studio_deep_features import (
     AlbumCohesionEngine,
@@ -50,6 +51,7 @@ from app.audio_mastering_engine import (
     AudioMasteringEngine,
     CONVOLVER_PRESETS,
     FL_EDITION_PROFILES,
+    NEW_VOICE_REPLACE_CHAIN_NAME,
     MASTERING_TARGETS,
     DISTRIBUTOR_SPECS,
     MIC_VOICE_PROFILES,
@@ -73,757 +75,14 @@ from app.ui.waveform_widget import (
 )
 
 
-class MasterWorker(QThread):
-    """Background 64-bit DSP rendering thread for non-blocking UI responsiveness."""
-    progress_updated = pyqtSignal(int, str)
-    master_completed = pyqtSignal(dict)
-    master_failed = pyqtSignal(str)
-
-    def __init__(
-        self,
-        input_path: str,
-        output_path: str,
-        params: dict,
-        deep_rescue: bool = False,
-        target_distributor: str = "",
-        strict_gen_ai_bypass: bool = False,
-    ):
-        super().__init__()
-        self.input_path = input_path
-        self.output_path = output_path
-        self.params = params
-        self.deep_rescue = bool(deep_rescue)
-        self.target_distributor = str(target_distributor or "")
-        self.strict_gen_ai_bypass = bool(strict_gen_ai_bypass)
-
-    @staticmethod
-    def exec_process_master(
-        input_path: str,
-        output_path: str,
-        p: dict,
-        progress_callback=None,
-    ) -> dict:
-        return AudioMasteringEngine.process_master(
-            input_path=input_path,
-            output_path=output_path,
-            target_preset=p.get("target_preset", "Suno Master (-13.0 LUFS)"),
-            target_sample_rate=p.get("target_sample_rate"),
-            auto_trim=p.get("auto_trim", True),
-            trim_head=p.get("trim_head", True),
-            trim_tail=p.get("trim_tail", True),
-            trim_threshold_db=p.get("trim_threshold_db", -50.0),
-            manual_in_sec=p.get("manual_in_sec"),
-            manual_out_sec=p.get("manual_out_sec"),
-            fade_in_ms=p.get("fade_in_ms", 15.0),
-            fade_out_ms=p.get("fade_out_ms", 40.0),
-            de_ai_filter=p.get("de_ai_filter", True),
-            de_harsh_amount=p.get("de_harsh_amount", 70.0),
-            de_box_amount=p.get("de_box_amount", 80.0),
-            de_phase_amount=p.get("de_phase_amount", 50.0),
-            de_esser_amount=p.get("de_esser_amount", 55.0),
-            harmonic_exciter=p.get("harmonic_exciter", 35.0),
-            human_voice_warmth=p.get("human_voice_warmth", 65.0),
-            human_voice_de_metallic=p.get("human_voice_de_metallic", 75.0),
-            tube_mic_saturation=p.get("tube_mic_saturation", 40.0),
-            eq_sub_cut_hz=p.get("eq_sub_cut_hz", 30.0),
-            eq_low_gain=p.get("eq_low_gain", 1.2),
-            eq_mud_cut_gain=p.get("eq_mud_cut_gain", -2.4),
-            eq_box_cut_gain=p.get("eq_box_cut_gain", -1.8),
-            eq_mid_gain=p.get("eq_mid_gain", 0.6),
-            eq_presence_gain=p.get("eq_presence_gain", 1.4),
-            eq_air_gain=p.get("eq_air_gain", 2.0),
-            eq_band_freqs=p.get("eq_band_freqs"),
-            eq_band_qs=p.get("eq_band_qs"),
-            eq_mode=p.get("eq_mode", "Stereo (L+R)"),
-            eq_hq_oversample=p.get("eq_hq_oversample", False),
-            linear_phase_eq=p.get("linear_phase_eq", False),
-            dynamic_eq=p.get("dynamic_eq", True),
-            mb_low_gain=p.get("mb_low_gain", 0.5),
-            mb_mid_gain=p.get("mb_mid_gain", 0.0),
-            mb_high_gain=p.get("mb_high_gain", 0.5),
-            maximus_enabled=p.get("maximus_enabled", True),
-            maximus_low_thresh=p.get("maximus_low_thresh", -18.0),
-            maximus_mid_thresh=p.get("maximus_mid_thresh", -16.0),
-            maximus_high_thresh=p.get("maximus_high_thresh", -15.0),
-            maximus_low_ratio=p.get("maximus_low_ratio", 2.8),
-            maximus_mid_ratio=p.get("maximus_mid_ratio", 2.2),
-            maximus_high_ratio=p.get("maximus_high_ratio", 2.5),
-            maximus_sat=p.get("maximus_sat", 25.0),
-            maximus_solo=p.get("maximus_solo", "None"),
-            maximus_xover_lo=p.get("maximus_xover_lo", 140.0),
-            maximus_xover_hi=p.get("maximus_xover_hi", 3500.0),
-            maximus_low_sep=p.get("maximus_low_sep", -50.0),
-            maximus_mid_sep=p.get("maximus_mid_sep", 0.0),
-            maximus_high_sep=p.get("maximus_high_sep", 20.0),
-            parallel_glue_pct=p.get("parallel_glue_pct", 0.0),
-            soundgoodizer_mode=p.get("soundgoodizer_mode", "A"),
-            soundgoodizer_amount=p.get("soundgoodizer_amount", 0.0),
-            transient_attack=p.get("transient_attack", 15.0),
-            transient_sustain=p.get("transient_sustain", 0.0),
-            mono_bass_hz=p.get("mono_bass_hz", 120.0),
-            stereo_width=p.get("stereo_width", 1.25),
-            shaper_mid_db=p.get("shaper_mid_db", 0.0),
-            shaper_side_db=p.get("shaper_side_db", 0.0),
-            shaper_delay_ms=p.get("shaper_delay_ms", 0.0),
-            add_room_depth=p.get("add_room_depth", True),
-            reverb_mix=p.get("reverb_mix", 0.08),
-            convolver_preset=p.get("convolver_preset", "Off (Early Reflections)"),
-            convolver_ir_path=p.get("convolver_ir_path", ""),
-            tape_warmth=p.get("tape_warmth", 0.25),
-            vocal_focus_mode=p.get("vocal_focus_mode", "Full Mix (Standard)"),
-            custom_target_lufs=p.get("custom_target_lufs"),
-            custom_ceiling_dbtp=p.get("custom_ceiling_dbtp"),
-            soft_clip_punch=p.get("soft_clip_punch", 0.25),
-            soft_clip_thresh_db=p.get("soft_clip_thresh_db", -3.0),
-            limiter_lookahead_ms=p.get("limiter_lookahead_ms", 3.0),
-            limiter_release_ms=p.get("limiter_release_ms", 85.0),
-            bypass_eq=p.get("bypass_eq", False),
-            bypass_deai=p.get("bypass_deai", False),
-            bypass_maximus=p.get("bypass_maximus", False),
-            bypass_transient=p.get("bypass_transient", False),
-            bypass_stereo=p.get("bypass_stereo", False),
-            bypass_limiter=p.get("bypass_limiter", False),
-            bypass_human_vocal=p.get("bypass_human_vocal", False),
-            vocal_stem_isolate=p.get("vocal_stem_isolate", True),
-            mic_profile=p.get("mic_profile", "Neumann U47 (Warm Chest)"),
-            vocal_breath_air_pct=p.get("vocal_breath_air_pct", 35.0),
-            vocal_pocket_duck=p.get("vocal_pocket_duck", 55.0),
-            analog_bass_weight=p.get("analog_bass_weight", 30.0),
-            neural_disruptor_pct=p.get("neural_disruptor_pct", 0.0),
-            vocal_resynth_pct=p.get("vocal_resynth_pct", 0.0),
-            acoustic_drum_layer_pct=p.get("acoustic_drum_layer_pct", 0.0),
-            all_stem_resynth_pct=p.get("all_stem_resynth_pct", 0.0),
-            micro_tempo_pct=p.get("micro_tempo_pct", 0.0),
-            pultec_bass_pct=p.get("pultec_bass_pct", 0.0),
-            dynamic_resonance_pct=p.get("dynamic_resonance_pct", 0.0),
-            macro_bloom_pct=p.get("macro_bloom_pct", 0.0),
-            side_baxandall_pct=p.get("side_baxandall_pct", 0.0),
-            serial_limiter=p.get("serial_limiter", True),
-            spectral_inpaint_pct=p.get("spectral_inpaint_pct", 0.0),
-            magnetic_hysteresis_pct=p.get("magnetic_hysteresis_pct", 0.0),
-            watermark_scrub_pct=p.get("watermark_scrub_pct", 0.0),
-            vocal_pitch_scoop_pct=p.get("vocal_pitch_scoop_pct", 0.0),
-            per_stem_rooms=p.get("per_stem_rooms", False),
-            vocal_breath_fry_pct=p.get("vocal_breath_fry_pct", 0.0),
-            vocal_double_track_pct=p.get("vocal_double_track_pct", 0.0),
-            vocal_jitter_shimmer_pct=p.get("vocal_jitter_shimmer_pct", 0.0),
-            voice_character=p.get("voice_character", "Natural (No Shift)"),
-            vocal_formant_shift_pct=p.get("vocal_formant_shift_pct", 0.0),
-            human_voice_guide_path=p.get("human_voice_guide_path", ""),
-            human_voice_guide_blend_pct=p.get("human_voice_guide_blend_pct", 0.0),
-            ref_31band_deltas=p.get("ref_31band_deltas"),
-            room_loopback_path=p.get("room_loopback_path", ""),
-            room_loopback_blend_pct=p.get("room_loopback_blend_pct", 22.0),
-            chorus_lift_pct=p.get("chorus_lift_pct", 0.0),
-            stem_vocals_db=p.get("stem_vocals_db", 0.0),
-            stem_drums_db=p.get("stem_drums_db", 0.0),
-            stem_bass_db=p.get("stem_bass_db", 0.0),
-            stem_other_db=p.get("stem_other_db", 0.0),
-            tilt_eq_db=p.get("tilt_eq_db", 0.0),
-            ms_eq_preset=p.get("ms_eq_preset", "Stereo (All Bands)"),
-            dynamic_soothe_pct=p.get("dynamic_soothe_pct", 0.0),
-            low_lifter_pct=p.get("low_lifter_pct", 0.0),
-            spreader_pct=p.get("spreader_pct", 0.0),
-            emphasis_limiter_mode=p.get("emphasis_limiter_mode", "Off (Classic Lookahead)"),
-            emphasis_oversample_4x=p.get("emphasis_oversample_4x", True),
-            emphasis_pre_clip_db=p.get("emphasis_pre_clip_db", 0.0),
-            emphasis_stereo_link_pct=p.get("emphasis_stereo_link_pct", 85.0),
-            bypass_all=bool(p.get("bypass_all", False)),
-            strip_wav_chunks=p.get("strip_wav_chunks", True),
-            dither_tpdf=p.get("dither_tpdf", True),
-            bit_depth=p.get("bit_depth", "24-bit"),
-            metadata=p.get("metadata"),
-            progress_callback=progress_callback,
-        )
-
-    def _exec_process_master(self, p: dict) -> dict:
-        return MasterWorker.exec_process_master(
-            self.input_path,
-            self.output_path,
-            p,
-            progress_callback=lambda pct, msg: self.progress_updated.emit(pct, msg),
-        )
-
-    def run(self):
-        try:
-            res = self._exec_process_master(self.params)
-            max_ai_risk = 100
-            min_human_score = 68
-            deep_chk = AudioMasteringEngine.evaluate_deep_check_master(
-                res, max_ai_risk=max_ai_risk, min_human_score=min_human_score
-            )
-            res["deep_check"] = deep_chk
-            if self.deep_rescue and deep_chk.get("rescue_recommended"):
-                self.progress_updated.emit(92, "🛡️ Deep Check Rescue Pass: tightening -1.25 dBTP ceiling & serial limiter...")
-                rescue_p = AudioMasteringEngine.build_deep_rescue_params(self.params)
-                res_rescue = self._exec_process_master(rescue_p)
-                r_chk = AudioMasteringEngine.evaluate_deep_check_master(
-                    res_rescue, max_ai_risk=max_ai_risk, min_human_score=min_human_score
-                )
-                res_rescue["deep_check"] = r_chk
-                if r_chk.get("deep_score", 0) >= deep_chk.get("deep_score", 0):
-                    res = res_rescue
-                    res["deep_rescued"] = True
-            if self.target_distributor:
-                try:
-                    self.progress_updated.emit(97, f"🌍 Running {self.target_distributor} Distribution QC Check...")
-                    res["distro_qc"] = AudioMasteringEngine.validate_distribution_qc(
-                        res["output_path"], self.target_distributor, precomputed_res=res
-                    )
-                    res["target_distributor"] = self.target_distributor
-                except Exception:
-                    pass
-            self.master_completed.emit(res)
-        except Exception as e:
-            self.master_failed.emit(str(e))
-
-
-class BatchMasterPoolWorker(QThread):
-    """
-    Parallel Multi-Track Batch Mastering Pool for Master All (2+ tracks).
-    Runs 2-4 tracks simultaneously across CPU cores using GIL-releasing SciPy/NumPy/Numba DSP
-    for ~3-4x faster multi-song album batches with zero multiprocessing spawn overhead.
-    """
-    track_started = pyqtSignal(int, str)
-    track_completed = pyqtSignal(int, dict)
-    track_failed = pyqtSignal(int, str)
-    batch_completed = pyqtSignal(int, int)
-
-    def __init__(self, jobs: List[Dict], max_workers: int = 0):
-        super().__init__()
-        self.jobs = list(jobs or [])
-        cpu_n = os.cpu_count() or 4
-        auto_w = min(4, max(2, cpu_n // 3))
-        self.max_workers = max(1, min(len(self.jobs), int(max_workers) if max_workers > 0 else auto_w))
-        self._cancel_event = threading.Event()
-
-    def stop(self):
-        self._cancel_event.set()
-
-    @staticmethod
-    def _pick_auto_emphasis_mode(chain_name: str, genre: str = "") -> str:
-        low = f"{chain_name} {genre}".lower()
-        if any(k in low for k in ("ballad", "khmer", "acoustic", "folk", "piano", "clean streaming")):
-            return "Transparent (Ballad/Acoustic)"
-        if any(k in low for k in ("analog", "tube", "warm", "vintage", "abbey", "sterling")):
-            return "Warm Analog Knee"
-        if any(k in low for k in ("club", "edm", "slam", "trap", "soundgoodizer")):
-            return "Modern Loud (EDM/Club)"
-        return "Punchy (Pop/Hip-Hop)"
-
-    @staticmethod
-    def apply_fl_chain_overlay(p: Dict, chain_name: str, genre: str = "") -> Dict:
-        """Overlays the active FL Edition Chain preset cleanly onto Auto-All params while preserving distributor LUFS/TP."""
-        out = dict(p or {})
-        prof = FL_EDITION_PROFILES.get(str(chain_name or ""))
-        if prof:
-            eq_g = prof.get("eq_gains")
-            if eq_g and len(eq_g) >= 7:
-                out["eq_low_gain"] = float(eq_g[1])
-                out["eq_mud_cut_gain"] = float(eq_g[2])
-                out["eq_box_cut_gain"] = float(eq_g[3])
-                out["eq_mid_gain"] = float(eq_g[4])
-                out["eq_presence_gain"] = float(eq_g[5])
-                out["eq_air_gain"] = float(eq_g[6])
-            for pk, dst in (
-                ("linear_phase_eq", "linear_phase_eq"),
-                ("eq_hq_oversample", "eq_hq_oversample"),
-                ("maximus_enabled", "maximus_enabled"),
-                ("maximus_sat", "maximus_sat"),
-                ("maximus_xover_lo", "maximus_xover_lo"),
-                ("maximus_xover_hi", "maximus_xover_hi"),
-                ("maximus_low_sep", "maximus_low_sep"),
-                ("maximus_high_sep", "maximus_high_sep"),
-                ("parallel_glue_pct", "parallel_glue_pct"),
-                ("soundgoodizer_mode", "soundgoodizer_mode"),
-                ("soundgoodizer_amount", "soundgoodizer_amount"),
-                ("transient_attack", "transient_attack"),
-                ("transient_sustain", "transient_sustain"),
-                ("vocal_focus_mode", "vocal_focus_mode"),
-                ("tilt_eq_db", "tilt_eq_db"),
-                ("ms_eq_preset", "ms_eq_preset"),
-                ("dynamic_soothe_pct", "dynamic_soothe_pct"),
-                ("low_lifter_pct", "low_lifter_pct"),
-                ("spreader_pct", "spreader_pct"),
-                ("emphasis_oversample_4x", "emphasis_oversample_4x"),
-                ("emphasis_pre_clip_db", "emphasis_pre_clip_db"),
-                ("emphasis_stereo_link_pct", "emphasis_stereo_link_pct"),
-            ):
-                if pk in prof and prof[pk] is not None:
-                    out[dst] = prof[pk]
-            if "width" in prof:
-                out["stereo_width"] = float(prof["width"]) / 100.0
-            if "reverb" in prof:
-                out["reverb_mix"] = float(prof["reverb"]) / 100.0
-            if "tape" in prof:
-                out["tape_warmth"] = float(prof["tape"]) / 100.0
-            if prof.get("convolver"):
-                out["convolver_preset"] = str(prof["convolver"])
-            if prof.get("emphasis_limiter_mode"):
-                out["emphasis_limiter_mode"] = str(prof["emphasis_limiter_mode"])
-
-        # Ensure every Master All run benefits from FL 2026.2 4x Oversampled Emphasis True-Peak Limiting
-        cur_emp = str(out.get("emphasis_limiter_mode") or "Off (Classic Lookahead)")
-        if cur_emp not in EMPHASIS_LIMITER_MODES:
-            out["emphasis_limiter_mode"] = BatchMasterPoolWorker._pick_auto_emphasis_mode(chain_name, genre)
-            out["emphasis_oversample_4x"] = True
-        return AudioMasteringEngine.strip_detection_evasion_params(out)
-
-    @staticmethod
-    def _merge_rec_into_params(base_p: Dict, rec: Dict, already_new_voice: bool, orig_lufs: float, album_consistency: bool, strict_ai: bool, fl_chain_name: str = "") -> Dict:
-        p = dict(base_p or {})
-        # Only tonal-cleanup keys from the recommendation are applied; detection-evasion
-        # processing is filtered out (see DETECTION_EVASION_PARAM_KEYS).
-        ai_p = {
-            k: v for k, v in dict(rec.get("anti_ai_params") or {}).items()
-            if k not in DETECTION_EVASION_PARAM_KEYS
-        }
-        t2 = dict(rec.get("tab2_eq") or {})
-        t3 = dict(rec.get("tab3_maximus") or {})
-        t4 = dict(rec.get("tab4_stereo") or {})
-        t5 = dict(rec.get("tab5_limiter") or {})
-
-        # Target distributor specs
-        p["target_preset"] = str(rec.get("target_preset") or p.get("target_preset") or "All 25 Distributors Universal (-14.0 LUFS)")
-        if rec.get("sample_rate"):
-            p["target_sample_rate"] = int(rec["sample_rate"])
-        if rec.get("bit_depth"):
-            p["bit_depth"] = str(rec["bit_depth"])
-        spec = DISTRIBUTOR_SPECS.get(str(rec.get("distributor") or ""), {})
-        if spec:
-            p["custom_ceiling_dbtp"] = float(spec.get("tp", -1.0))
-            if album_consistency:
-                p["custom_target_lufs"] = float(spec.get("lufs", -14.0))
-            else:
-                album_lufs = float(spec.get("lufs", -14.0))
-                p["custom_target_lufs"] = round(max(-18.0, min(album_lufs, float(orig_lufs) + 4.0)), 2)
-
-        # Un-bypass all 7 modules
-        for bk in ("bypass_eq", "bypass_deai", "bypass_maximus", "bypass_transient", "bypass_stereo", "bypass_limiter", "bypass_human_vocal"):
-            p[bk] = False
-
-        # Tab 2 EQ
-        eq_g = list(t2.get("eq_gains") or rec.get("eq_gains") or [])
-        if len(eq_g) >= 7:
-            p["eq_low_gain"] = float(eq_g[1])
-            p["eq_mud_cut_gain"] = float(eq_g[2])
-            p["eq_box_cut_gain"] = float(eq_g[3])
-            p["eq_mid_gain"] = float(eq_g[4])
-            p["eq_presence_gain"] = float(eq_g[5])
-            p["eq_air_gain"] = float(eq_g[6])
-        p["eq_hq_oversample"] = bool(t2.get("eq_hq", True))
-        for k in ("pultec_bass_pct", "dynamic_resonance_pct", "side_baxandall_pct", "macro_bloom_pct"):
-            if k in t2 and t2[k] is not None:
-                p[k] = float(t2[k])
-
-        # Tab 3 Maximus + Anti-AI + Anti-Double-Vocal Guard
-        if "low_th" in t3:
-            p["maximus_low_thresh"] = float(t3["low_th"])
-        if "mid_th" in t3:
-            p["maximus_mid_thresh"] = float(t3["mid_th"])
-        if "high_th" in t3:
-            p["maximus_high_thresh"] = float(t3["high_th"])
-        if "sat" in t3:
-            p["maximus_sat"] = float(t3["sat"])
-        if "mono_bass_hz" in t3:
-            p["mono_bass_hz"] = float(t3["mono_bass_hz"])
-        if "vocal_pocket" in t3:
-            p["vocal_pocket_duck"] = float(t3["vocal_pocket"])
-        if "bass_weight" in t3:
-            p["analog_bass_weight"] = float(t3["bass_weight"])
-
-        if already_new_voice:
-            ai_p["human_voice_de_metallic"] = max(int(ai_p.get("human_voice_de_metallic", 55)), 58)
-            ai_p["de_esser_amount"] = max(int(ai_p.get("de_esser_amount", 52)), 56)
-        for k, v in ai_p.items():
-            p[k] = v
-        p = AudioMasteringEngine.strip_detection_evasion_params(p)
-
-        # Tab 4 Stereo & Trim
-        if "width_pct" in t4:
-            p["stereo_width"] = float(t4["width_pct"]) / 100.0
-        if t4.get("convolver_preset"):
-            p["convolver_preset"] = str(t4["convolver_preset"])
-        if "reverb_pct" in t4:
-            p["reverb_mix"] = float(t4["reverb_pct"]) / 100.0
-        if "tape_pct" in t4:
-            p["tape_warmth"] = float(t4["tape_pct"]) / 100.0
-        if "chorus_lift_pct" in t4:
-            p["chorus_lift_pct"] = float(t4["chorus_lift_pct"])
-        if "fade_in_ms" in t4:
-            p["fade_in_ms"] = float(t4["fade_in_ms"])
-        if "fade_out_ms" in t4:
-            p["fade_out_ms"] = float(t4["fade_out_ms"])
-
-        # Tab 5 Limiter & Transients
-        if "lookahead_ms" in t5:
-            p["limiter_lookahead_ms"] = float(t5["lookahead_ms"])
-        if "release_ms" in t5:
-            p["limiter_release_ms"] = float(t5["release_ms"])
-        if "transient_attack" in t5:
-            p["transient_attack"] = float(t5["transient_attack"])
-        if "transient_sustain" in t5:
-            p["transient_sustain"] = float(t5["transient_sustain"])
-        if "soft_clip_pct" in t5:
-            p["soft_clip_punch"] = float(t5["soft_clip_pct"]) / 100.0
-
-        p["vocal_stem_isolate"] = True
-        p["serial_limiter"] = True
-        p["dither_tpdf"] = True
-        p["trim_head"] = True
-        p["trim_tail"] = True
-        if fl_chain_name:
-            p = BatchMasterPoolWorker.apply_fl_chain_overlay(p, fl_chain_name, genre=str(rec.get("genre", "")))
-        return p
-
-    def _run_one_job(self, job: Dict) -> Dict:
-        idx = int(job["idx"])
-        in_path = str(job["input_path"])
-        out_path = str(job["output_path"])
-        title = str(job.get("title") or Path(in_path).stem)
-        dist_name = str(job.get("target_distributor") or "All 25 Distributors (Universal Safe)")
-        strict_ai = bool(job.get("strict_gen_ai_bypass", True))
-        deep_rescue = bool(job.get("deep_rescue", True))
-        auto_nv = bool(job.get("auto_replace_voice", False))
-        nv_gate_mode = str(job.get("nv_gate_mode", "smart") or "smart").lower()
-        already_nv = bool(job.get("already_voice_replaced", False))
-        nv_cfg = dict(job.get("nv_cfg") or {})
-        out_dir = str(job.get("out_dir") or str(Path(out_path).parent))
-        album_consistency = bool(job.get("album_consistency", True))
-
-        if self._cancel_event.is_set():
-            return {"cancelled": True, "idx": idx}
-
-        self.track_started.emit(idx, title)
-
-        # Step 1: Deep Analyze if needed
-        analysis = job.get("analysis")
-        if not analysis:
-            analysis = AudioMasteringEngine.analyze_track_full(in_path)
-
-        if self._cancel_event.is_set():
-            return {"cancelled": True, "idx": idx}
-
-        # Step 2: Optional Tab 7 New Voice Replace (with Smart Auto-Decide Gate)
-        voice_replaced_path = ""
-        nv_decision = AudioMasteringEngine.evaluate_new_voice_necessity(analysis, file_path=in_path, title=title)
-        should_run_nv = auto_nv and not already_nv
-        if should_run_nv and nv_gate_mode == "smart":
-            should_run_nv = bool(nv_decision.get("should_replace", True))
-
-        if should_run_nv:
-            eff_an = dict(analysis or {})
-            g_mode = str(nv_cfg.get("gender_mode", "auto") or "auto").lower()
-            if "female" in g_mode:
-                eff_an["vocal_gender"] = "Female"
-                eff_an["vocal_confidence"] = 99
-            elif "male" in g_mode:
-                eff_an["vocal_gender"] = "Male"
-                eff_an["vocal_confidence"] = 99
-            rec_pre = AudioMasteringEngine.recommend_distro_bypass_profile(
-                analysis=eff_an,
-                distributor=dist_name,
-                title=title,
-                strict_gen_ai_bypass=strict_ai,
-            )
-            prof_name = str(nv_cfg.get("profile_name") or "✨ Silky Velvet Pop Male (LA-2A Smooth)")
-            auto_matched = ("manual" not in g_mode) and ("->" not in prof_name)
-            if str(nv_cfg.get("backend", "offline")) == "offline" and auto_matched and rec_pre.get("new_voice_profile"):
-                prof_name = str(rec_pre["new_voice_profile"])
-            # When per-track gender auto-matched in parallel batch, let resynthesize_new_voice_offline use
-            # the matched gender profile's natural formant/smoothness/blend rather than a stale UI slider!
-            eff_formant = None if auto_matched else nv_cfg.get("formant_pct")
-            eff_smooth = None if auto_matched else nv_cfg.get("smoothness_pct")
-            eff_blend = None if auto_matched else nv_cfg.get("voice_blend_pct")
-            nv_res = VoiceReplacerEngine.run_full_voice_replacement(
-                input_path=in_path,
-                out_dir=out_dir,
-                backend=str(nv_cfg.get("backend", "offline")),
-                profile_name=prof_name,
-                formant_pct=eff_formant,
-                pitch_semitones=nv_cfg.get("pitch_semitones"),
-                human_depth_pct=int(nv_cfg.get("human_depth_pct", 62)),
-                smoothness_pct=eff_smooth,
-                voice_blend_pct=eff_blend,
-                vocal_gain_db=float(nv_cfg.get("vocal_gain_db", 0.5)),
-                backing_gain_db=float(nv_cfg.get("backing_gain_db", -1.0)),
-                room_glue_pct=float(nv_cfg.get("room_glue_pct", 24.0)),
-                rvc_model_path=str(nv_cfg.get("rvc_model_path", "")),
-                rvc_cli_path=str(nv_cfg.get("rvc_cli_path", "")),
-                eleven_api_key=str(nv_cfg.get("eleven_api_key", "")),
-                eleven_voice_id=str(nv_cfg.get("eleven_voice_id", "")),
-                custom_vocal_path=str(nv_cfg.get("custom_vocal_path", "")),
-            )
-            rep_p = str(nv_res.get("output_path") or "")
-            if rep_p and Path(rep_p).exists():
-                in_path = rep_p
-                voice_replaced_path = rep_p
-                already_nv = True
-                analysis = AudioMasteringEngine.analyze_track_full(in_path)
-
-        if self._cancel_event.is_set():
-            return {"cancelled": True, "idx": idx}
-
-        # Step 3: Build per-track 7-Tab DSP params
-        rec = AudioMasteringEngine.recommend_distro_bypass_profile(
-            analysis=analysis,
-            distributor=dist_name,
-            title=title,
-            strict_gen_ai_bypass=strict_ai,
-        )
-        orig_lufs = float((analysis or {}).get("lufs", -16.0))
-        params = dict(job.get("base_params") or {})
-        fl_chain_name = str(job.get("fl_chain_name") or "")
-        if strict_ai:
-            params = self._merge_rec_into_params(
-                params, rec, already_nv, orig_lufs, album_consistency, strict_ai, fl_chain_name=fl_chain_name
-            )
-        elif fl_chain_name:
-            params = self.apply_fl_chain_overlay(params, fl_chain_name, genre=str((analysis or {}).get("genre", "")))
-
-        # Step 4: Execute Master + Optional Rescue + Zero-Reload Distro QC (pure static call, zero QThread in pool!)
-        res = MasterWorker.exec_process_master(in_path, out_path, params)
-        max_ai_risk = 100
-        min_human_score = 68
-        deep_chk = AudioMasteringEngine.evaluate_deep_check_master(
-            res, max_ai_risk=max_ai_risk, min_human_score=min_human_score
-        )
-        res["deep_check"] = deep_chk
-        if deep_rescue and deep_chk.get("rescue_recommended") and not self._cancel_event.is_set():
-            rescue_p = AudioMasteringEngine.build_deep_rescue_params(params)
-            res_rescue = MasterWorker.exec_process_master(in_path, out_path, rescue_p)
-            r_chk = AudioMasteringEngine.evaluate_deep_check_master(
-                res_rescue, max_ai_risk=max_ai_risk, min_human_score=min_human_score
-            )
-            res_rescue["deep_check"] = r_chk
-            if r_chk.get("deep_score", 0) >= deep_chk.get("deep_score", 0):
-                res = res_rescue
-            res["deep_rescued"] = True
-
-        if dist_name:
-            try:
-                res["distro_qc"] = AudioMasteringEngine.validate_distribution_qc(
-                    res["output_path"], dist_name, precomputed_res=res
-                )
-                res["target_distributor"] = dist_name
-            except Exception:
-                pass
-
-        res["analysis"] = analysis
-        res["auto_bypass_profile"] = rec
-        res["voice_replaced_path"] = voice_replaced_path
-        res["nv_decision"] = nv_decision
-        res["nv_skipped"] = bool(auto_nv and not voice_replaced_path and not already_nv and not should_run_nv)
-        res["idx"] = idx
-        return res
-
-    def run(self):
-        # Warm up Numba JIT kernels once before spawning parallel worker threads
-        try:
-            from app import dsp_fast_kernels as _fast_dsp
-            _fast_dsp.warmup_kernels()
-        except Exception:
-            pass
-
-        done_cnt = 0
-        fail_cnt = 0
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            fut_map = {pool.submit(self._run_one_job, job): job for job in self.jobs}
-            for fut in as_completed(fut_map):
-                job = fut_map[fut]
-                idx = int(job["idx"])
-                try:
-                    res = fut.result()
-                    if res.get("cancelled"):
-                        continue
-                    done_cnt += 1
-                    self.track_completed.emit(idx, res)
-                except Exception as e:
-                    fail_cnt += 1
-                    self.track_failed.emit(idx, str(e))
-        self.batch_completed.emit(done_cnt, fail_cnt)
-
-
-class QueueAnalyzeWorker(QThread):
-    """Background worker that scans multi-file / folder imports so every queue row gets real BPM, Key, LUFS & Score."""
-    track_analyzed = pyqtSignal(int, dict)
-    all_done = pyqtSignal(int)
-
-    def __init__(self, items: list):
-        super().__init__()
-        self.items = list(items or [])  # [(track_idx, file_path), ...]
-        self._stop_flag = False
-
-    def stop(self):
-        self._stop_flag = True
-
-    def run(self):
-        done = 0
-        for idx, fp in self.items:
-            if self._stop_flag:
-                break
-            try:
-                if fp and Path(fp).exists():
-                    res = AudioMasteringEngine.analyze_track_full(fp)
-                    self.track_analyzed.emit(int(idx), res)
-                    done += 1
-            except Exception:
-                pass
-        self.all_done.emit(done)
-
-
-class VoiceReplaceWorker(QThread):
-    """Background worker for 1-Click Vocal Stem Split, New Voice Conversion, and Studio Re-Mix."""
-    progress_updated = pyqtSignal(int, str)
-    completed = pyqtSignal(dict)
-    failed = pyqtSignal(str)
-
-    def __init__(self, input_path: str, out_dir: str, cfg: dict, split_only: bool = False):
-        super().__init__()
-        self.input_path = input_path
-        self.out_dir = out_dir
-        self.cfg = dict(cfg or {})
-        self.split_only = bool(split_only)
-
-    def run(self):
-        try:
-            cb = lambda pct, msg: self.progress_updated.emit(pct, msg)
-            if self.split_only:
-                work_dir = Path(self.out_dir) / f"{Path(self.input_path).stem}_VoiceStudio"
-                stems = VoiceReplacerEngine.separate_vocals_and_instrumental(
-                    self.input_path, work_dir, prefer_demucs=True, progress_callback=cb
-                )
-                self.completed.emit({"split_only": True, **stems})
-                return
-
-            res = VoiceReplacerEngine.run_full_voice_replacement(
-                input_path=self.input_path,
-                out_dir=self.out_dir,
-                backend=str(self.cfg.get("backend", "offline")),
-                profile_name=str(self.cfg.get("profile_name", "✨ Silky Velvet Pop Male (LA-2A Smooth)")),
-                formant_pct=self.cfg.get("formant_pct"),
-                pitch_semitones=self.cfg.get("pitch_semitones"),
-                human_depth_pct=int(self.cfg.get("human_depth_pct", 62)),
-                smoothness_pct=self.cfg.get("smoothness_pct"),
-                voice_blend_pct=self.cfg.get("voice_blend_pct"),
-                vocal_gain_db=float(self.cfg.get("vocal_gain_db", 0.5)),
-                backing_gain_db=float(self.cfg.get("backing_gain_db", -1.0)),
-                room_glue_pct=float(self.cfg.get("room_glue_pct", 24.0)),
-                rvc_model_path=str(self.cfg.get("rvc_model_path", "")),
-                rvc_cli_path=str(self.cfg.get("rvc_cli_path", "")),
-                eleven_api_key=str(self.cfg.get("eleven_api_key", "")),
-                eleven_voice_id=str(self.cfg.get("eleven_voice_id", "")),
-                custom_vocal_path=str(self.cfg.get("custom_vocal_path", "")),
-                progress_callback=cb,
-            )
-            res["split_only"] = False
-            self.completed.emit(res)
-        except Exception as e:
-            self.failed.emit(str(e))
-
-
-class DistroPackWorker(QThread):
-    """Background worker for building complete All-25 Commercial Distribution Delivery Packs."""
-    progress_updated = pyqtSignal(int, str)
-    pack_completed = pyqtSignal(dict)
-    pack_failed = pyqtSignal(str)
-
-    def __init__(self, input_path: str, out_root: str, title: str, distributor: str, meta: dict, params: dict):
-        super().__init__()
-        self.input_path = input_path
-        self.out_root = out_root
-        self.title = title
-        self.distributor = distributor
-        self.meta = meta
-        self.params = params
-
-    def run(self):
-        try:
-            res = AudioMasteringEngine.export_distribution_release_pack(
-                input_path=self.input_path,
-                output_root=self.out_root,
-                release_title=self.title,
-                distributor=self.distributor,
-                release_meta=self.meta,
-                dsp_params=self.params,
-                progress_callback=lambda pct, msg: self.progress_updated.emit(pct, msg),
-            )
-            self.pack_completed.emit(res)
-        except Exception as e:
-            self.pack_failed.emit(str(e))
-
-
-class VocalMixWorker(QThread):
-    """Background worker for mixing human vocal + optional instrument overdub cleanly over backing stems."""
-    mix_completed = pyqtSignal(dict)
-    mix_failed = pyqtSignal(str)
-
-    def __init__(
-        self,
-        backing_path: str,
-        vocal_path: str,
-        output_path: str,
-        vocal_gain_db: float = 1.0,
-        backing_gain_db: float = -1.5,
-        vocal_offset_ms: float = 0.0,
-        reduce_orig_vocal: bool = True,
-        doubler_pct: float = 35.0,
-        overdub_path: str = "",
-        overdub_gain_db: float = -2.0,
-        mic_profile: str = "Neumann U47 (Warm Chest)",
-        breath_air_pct: float = 35.0,
-        metadata: Optional[Dict] = None,
-    ):
-        super().__init__()
-        self.backing_path = backing_path
-        self.vocal_path = vocal_path
-        self.output_path = output_path
-        self.vocal_gain_db = vocal_gain_db
-        self.backing_gain_db = backing_gain_db
-        self.vocal_offset_ms = vocal_offset_ms
-        self.reduce_orig_vocal = reduce_orig_vocal
-        self.doubler_pct = doubler_pct
-        self.overdub_path = overdub_path
-        self.overdub_gain_db = overdub_gain_db
-        self.mic_profile = mic_profile
-        self.breath_air_pct = breath_air_pct
-        self.metadata = metadata or {}
-
-    def run(self):
-        try:
-            if self.overdub_path and Path(self.overdub_path).exists():
-                res = AudioMasteringEngine.mix_hybrid_stems(
-                    backing_path=self.backing_path,
-                    output_path=self.output_path,
-                    vocal_path=self.vocal_path,
-                    overdub_path=self.overdub_path,
-                    vocal_gain_db=self.vocal_gain_db,
-                    overdub_gain_db=self.overdub_gain_db,
-                    backing_gain_db=self.backing_gain_db,
-                    vocal_offset_ms=self.vocal_offset_ms,
-                    reduce_orig_vocal=self.reduce_orig_vocal,
-                    doubler_pct=self.doubler_pct,
-                    mic_profile=self.mic_profile,
-                    breath_air_pct=self.breath_air_pct,
-                    metadata=self.metadata,
-                )
-            else:
-                res = AudioMasteringEngine.mix_human_vocal_over_backing(
-                    backing_path=self.backing_path,
-                    vocal_path=self.vocal_path,
-                    output_path=self.output_path,
-                    vocal_gain_db=self.vocal_gain_db,
-                    backing_gain_db=self.backing_gain_db,
-                    vocal_offset_ms=self.vocal_offset_ms,
-                    reduce_orig_vocal=self.reduce_orig_vocal,
-                    doubler_pct=self.doubler_pct,
-                    mic_profile=self.mic_profile,
-                    breath_air_pct=self.breath_air_pct,
-                    metadata=self.metadata,
-                )
-            self.mix_completed.emit(res)
-        except Exception as e:
-            self.mix_failed.emit(str(e))
+from app.ui.mastering_workers import (
+    MasterWorker,
+    BatchMasterPoolWorker,
+    QueueAnalyzeWorker,
+    VoiceReplaceWorker,
+    DistroPackWorker,
+    VocalMixWorker,
+)
 
 
 class AudioMasteringView(QWidget):
@@ -893,6 +152,7 @@ class AudioMasteringView(QWidget):
         self._batch_deep_results: List[Dict] = []
         self.vault: UploadReadyVault = get_default_vault()
 
+        self.theme = get_theme(True)
         self._init_ui()
         self._suno_dl_watcher = QFileSystemWatcher(self)
         self._watch_debounce_timer = QTimer(self)
@@ -930,8 +190,8 @@ class AudioMasteringView(QWidget):
 
     def _init_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 5, 8, 5)
-        root.setSpacing(4)
+        root.setContentsMargins(10, 8, 10, 6)
+        root.setSpacing(6)
 
         # ── 1. One-Row Master Toolbar (Simple/Pro switch, quick controls, Tools ▾, Options ▾) ──
         # Settings that used to live in the 4-tab ribbon stay as hidden widgets (the rest of the view
@@ -940,10 +200,10 @@ class AudioMasteringView(QWidget):
         self._ribbon_holder.hide()
         holder_lay = QVBoxLayout(self._ribbon_holder)
         self.lbl_ai_engine_pill = QLabel("AI: Built-in Local AI", self._ribbon_holder)
-        self.combo_ui_lang = QComboBox(self._ribbon_holder)
+        self.combo_ui_lang = PlainCombo(self._ribbon_holder)
         self.combo_ui_lang.addItems(["English (EN)", "Khmer (ខ្មែរ)", "Bilingual (EN+KH)"])
         self.combo_ui_lang.currentTextChanged.connect(self._on_ui_lang_changed)
-        self.btn_ai_hub = QPushButton("⚙️ AI Keys / Hub", self._ribbon_holder)
+        self.btn_ai_hub = QPushButton("AI Keys / Hub", self._ribbon_holder)
         self.btn_ai_hub.clicked.connect(self._on_ai_hub_clicked)
         for builder in (self._create_ribbon_pro_daw, self._create_ribbon_ai_local, self._create_ribbon_batch_help):
             holder_lay.addWidget(builder())
@@ -956,22 +216,23 @@ class AudioMasteringView(QWidget):
         # ── LEFT PANEL: Suno & Audio Batch Queue + 1-Click Auto Export Setup ──
         left_panel = QFrame()
         left_panel.setObjectName("masterLeftPanel")
-        left_panel.setMinimumWidth(400)
-        left_panel.setMaximumWidth(520)
+        left_panel.setMinimumWidth(300)
+        left_panel.setMaximumWidth(480)
         left_outer = QVBoxLayout(left_panel)
         left_outer.setContentsMargins(6, 6, 6, 6)
         left_outer.setSpacing(6)
         left_scroll_inner = QWidget()
+        left_scroll_inner.setObjectName("masterPlain")
         l_layout = QVBoxLayout(left_scroll_inner)
         l_layout.setContentsMargins(2, 2, 2, 2)
         l_layout.setSpacing(8)
 
-        q_group = QGroupBox("Suno Audio Queue")
+        q_group = QGroupBox("Tracks")
         qg_layout = QVBoxLayout(q_group)
         qg_layout.setContentsMargins(8, 10, 8, 8)
         qg_layout.setSpacing(6)
 
-        lbl_drag_hint = QLabel("Drag & Drop MP3/WAV/FLAC • Click 'Sel' or Ctrl+A to select all • Del to remove")
+        lbl_drag_hint = QLabel("Drop MP3, WAV or FLAC files here")
         lbl_drag_hint.setWordWrap(True)
         lbl_drag_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lbl_drag_hint.setProperty("modernHint", True)
@@ -979,7 +240,7 @@ class AudioMasteringView(QWidget):
 
         # 6-Column Batch Queue Table (Sized for zero header/title truncation + clickable 'Sel' header)
         self.table_queue = QTableWidget(0, 6)
-        self.table_queue.setHorizontalHeaderLabels(["Sel", "Track / AI Title", "BPM/Key", "LUFS", "Score", "Status"])
+        self.table_queue.setHorizontalHeaderLabels(["", "Track", "BPM/Key", "LUFS", "Score", "Status"])
         self.table_queue.setAlternatingRowColors(True)
         hdr = self.table_queue.horizontalHeader()
         hdr.setMinimumSectionSize(24)
@@ -989,15 +250,15 @@ class AudioMasteringView(QWidget):
         self.table_queue.setColumnWidth(0, 28)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.table_queue.setColumnWidth(2, 64)
+        self.table_queue.setColumnWidth(2, 80)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.table_queue.setColumnWidth(3, 52)
+        self.table_queue.setColumnWidth(3, 72)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table_queue.setColumnWidth(4, 44)
+        self.table_queue.setColumnWidth(4, 48)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.table_queue.setColumnWidth(5, 64)
+        self.table_queue.setColumnWidth(5, 74)
         self.table_queue.verticalHeader().setVisible(False)
-        self.table_queue.verticalHeader().setDefaultSectionSize(26)
+        self.table_queue.verticalHeader().setDefaultSectionSize(30)
         self.table_queue.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table_queue.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table_queue.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1016,20 +277,17 @@ class AudioMasteringView(QWidget):
         q_btns = QGridLayout()
         q_btns.setHorizontalSpacing(4)
         q_btns.setVerticalSpacing(3)
-        self.btn_q_add = QPushButton("➕ Import ▾")
+        self.btn_q_add = QPushButton("Import ▾")
         self.btn_q_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_q_add.setToolTip("Import audio files, folder, official Suno downloads, or recent browser downloads")
-        self.btn_q_add.setStyleSheet(
-            "background: #2563eb; color: #ffffff; font-size: 11px; font-weight: 800; padding: 5px 10px; border-radius: 7px;"
-        )
         imp_menu = QMenu(self)
-        act_add_f = QAction("🎵 Add Audio File(s)...", self)
+        act_add_f = QAction("Add Audio File(s)...", self)
         act_add_f.triggered.connect(self._browse_audio_file)
-        act_add_dir = QAction("📁 Add Folder...", self)
+        act_add_dir = QAction("Add Folder...", self)
         act_add_dir.triggered.connect(self._browse_audio_folder)
-        act_imp_suno = QAction("📥 Import Official Suno Downloads", self)
+        act_imp_suno = QAction("Import Official Suno Downloads", self)
         act_imp_suno.triggered.connect(lambda: self.import_official_suno_downloads())
-        act_imp_rec = QAction("📂 Import Recent Downloads (24h)", self)
+        act_imp_rec = QAction("Import Recent Downloads (24h)", self)
         act_imp_rec.triggered.connect(lambda: self.import_recent_browser_downloads())
         imp_menu.addAction(act_add_f)
         imp_menu.addAction(act_add_dir)
@@ -1040,8 +298,7 @@ class AudioMasteringView(QWidget):
 
         self.btn_q_check = QPushButton("☑ All")
         self.btn_q_check.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_q_check.setToolTip("Toggle Select All / Unselect All tracks in queue (also click 'Sel' header or press Ctrl+A)")
-        self.btn_q_check.setStyleSheet("font-size: 11px; font-weight: 700; padding: 5px 6px;")
+        self.btn_q_check.setToolTip("Toggle Select All / Unselect All tracks in queue (also click the ✓ column header or press Ctrl+A)")
         self.btn_q_check.clicked.connect(self._check_all_queue)
 
         self.btn_q_remove = QPushButton("Remove")
@@ -1050,21 +307,18 @@ class AudioMasteringView(QWidget):
             "Left-click: Remove ALL checked (✓) tracks (or highlighted rows if none checked).\n"
             "Right-click: Remove Finished (Kept/Mastered), Remove Duplicates, or Clear All."
         )
-        self.btn_q_remove.setStyleSheet("font-size: 11px; font-weight: 700; padding: 5px 6px;")
         self.btn_q_remove.clicked.connect(self._remove_selected_queue)
         self.btn_q_remove.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.btn_q_remove.customContextMenuRequested.connect(self._show_remove_button_menu)
 
-        self.btn_q_vault = QPushButton("📦 Vault (0)")
+        self.btn_q_vault = QPushButton("Vault (0)")
         self.btn_q_vault.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_q_vault.setToolTip("Browse saved Upload-Ready masters, reload into Mastering/Mode 7, or open Kept folder")
-        self.btn_q_vault.setStyleSheet("font-size: 11px; font-weight: 800; padding: 5px 7px; border-radius: 5px;")
         self.btn_q_vault.clicked.connect(self._show_vault_picker_menu)
 
-        self.chk_watch_suno_downloads = QCheckBox("👁️ Watch")
+        self.chk_watch_suno_downloads = QCheckBox("Watch folder")
         self.chk_watch_suno_downloads.setChecked(bool(config_manager.get("master_watch_suno_downloads", True)))
         self.chk_watch_suno_downloads.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.chk_watch_suno_downloads.setProperty("modernChip", True)
         self.chk_watch_suno_downloads.setToolTip(
             "Auto-Watch & queue new official WAV/MP3 files saved into ~/.lyric_ai_writer/suno_downloads"
         )
@@ -1080,15 +334,14 @@ class AudioMasteringView(QWidget):
         l_layout.addWidget(q_group, stretch=1)
 
         # 1-Click Auto Export Setup GroupBox
-        export_box = QGroupBox("Auto Export && Distro")
+        export_box = QGroupBox("Export settings")
         eb_layout = QGridLayout(export_box)
         eb_layout.setContentsMargins(10, 12, 10, 10)
         eb_layout.setHorizontalSpacing(7)
         eb_layout.setVerticalSpacing(6)
 
-        lbl_td = QLabel("Distro:")
-        lbl_td.setProperty("modernSection", True)
-        self.combo_auto_target_distro = QComboBox()
+        lbl_td = QLabel("Release to")
+        self.combo_auto_target_distro = PlainCombo()
         self.combo_auto_target_distro.addItems(list(DISTRIBUTOR_SPECS.keys()))
         self.combo_auto_target_distro.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.combo_auto_target_distro.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1101,24 +354,16 @@ class AudioMasteringView(QWidget):
             "Auto-aligns LUFS, True-Peak (-1.0 dBTP), Sample Rate, Bit Depth, Corrective Cleanup & Mode 7 Feed"
         )
         self.combo_auto_target_distro.currentTextChanged.connect(self._on_auto_target_distro_changed)
-        self.btn_auto_detect_distro = QPushButton("🔍 Auto")
-        self.btn_auto_detect_distro.setFixedWidth(60)
+        self.btn_auto_detect_distro = QPushButton("Detect")
         self.btn_auto_detect_distro.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_auto_detect_distro.setStyleSheet(
-            "font-size: 11px; font-weight: 800; padding: 3px 5px; color: #38bdf8; border: 1px solid #0284c7; border-radius: 4px;"
-        )
         self.btn_auto_detect_distro.setToolTip(
             "1-Click Auto-Detect Best Distributor:\n"
             "Scans track sample rate, AI/artifact risk & YouTube safety → selects best store tier, "
             "aligns FL Chain + 7-Tab DSP + Mode 7 platform toggle"
         )
         self.btn_auto_detect_distro.clicked.connect(self._on_1click_auto_detect_distro)
-        self.btn_dk_tc_yt_safe = QPushButton("🛡️ DK+TC+YT")
-        self.btn_dk_tc_yt_safe.setFixedWidth(78)
+        self.btn_dk_tc_yt_safe = QPushButton("Safe")
         self.btn_dk_tc_yt_safe.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_dk_tc_yt_safe.setStyleSheet(
-            "font-size: 11px; font-weight: 800; padding: 3px 5px; color: #10b981; border: 1px solid #059669; border-radius: 4px;"
-        )
         self.btn_dk_tc_yt_safe.setToolTip(
             "1-Click DistroKid + TuneCore + YouTube Opus Safe Preset:\n"
             "• Target: All 25 Distributors (-14.0 LUFS / -1.2 dBTP YouTube Opus Safe)\n"
@@ -1138,14 +383,13 @@ class AudioMasteringView(QWidget):
         self.lbl_auto_distro_spec = QLabel(
             "Spec: -14.0 LUFS | <= -1.0 dBTP | 44.1kHz 24-bit WAV | Distributor QC Ready"
         )
-        self.lbl_auto_distro_spec.setStyleSheet("font-size: 11px; font-weight: 700; color: #0ea5e9;")
+        self.lbl_auto_distro_spec.setObjectName("masterHint")
         self.lbl_auto_distro_spec.setWordWrap(True)
         self.lbl_auto_distro_spec.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         eb_layout.addWidget(self.lbl_auto_distro_spec, 1, 0, 1, 2)
 
-        lbl_fmt = QLabel("Format:")
-        lbl_fmt.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.combo_format = QComboBox()
+        lbl_fmt = QLabel("Format")
+        self.combo_format = PlainCombo()
         self.combo_format.addItems([
             "WAV 24-bit PCM (Mastering Studio Pro)",
             "WAV 16-bit PCM (CD / Spotify Standard)",
@@ -1159,9 +403,8 @@ class AudioMasteringView(QWidget):
         eb_layout.addWidget(lbl_fmt, 2, 0)
         eb_layout.addWidget(self.combo_format, 2, 1)
 
-        lbl_sr = QLabel("Rate:")
-        lbl_sr.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.combo_sample_rate = QComboBox()
+        lbl_sr = QLabel("Rate")
+        self.combo_sample_rate = PlainCombo()
         self.combo_sample_rate.addItems([
             "44,100 Hz (CD / Spotify Standard)",
             "48,000 Hz (Studio Film / Video)",
@@ -1174,16 +417,14 @@ class AudioMasteringView(QWidget):
         eb_layout.addWidget(lbl_sr, 3, 0)
         eb_layout.addWidget(self.combo_sample_rate, 3, 1)
 
-        lbl_tl = QLabel("Title:")
-        lbl_tl.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_tl = QLabel("Title")
         tl_row = QHBoxLayout()
         tl_row.setContentsMargins(0, 0, 0, 0)
         tl_row.setSpacing(4)
         self.chk_auto_title = QCheckBox("AI Title")
         self.chk_auto_title.setChecked(True)
-        self.chk_auto_title.setStyleSheet("font-size: 11px; font-weight: 700;")
         tl_row.addWidget(self.chk_auto_title)
-        self.combo_title_lang = QComboBox()
+        self.combo_title_lang = PlainCombo()
         self.combo_title_lang.addItems(["Auto", "English (EN)", "Khmer (ខ្មែរ)", "Bilingual (KH + EN)", "Keep Original"])
         self.combo_title_lang.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_title_lang.setMinimumContentsLength(5)
@@ -1191,18 +432,14 @@ class AudioMasteringView(QWidget):
         eb_layout.addWidget(lbl_tl, 4, 0)
         eb_layout.addLayout(tl_row, 4, 1)
 
-        lbl_od = QLabel("Folder:")
-        lbl_od.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_od = QLabel("Folder")
         od_row = QHBoxLayout()
         od_row.setContentsMargins(0, 0, 0, 0)
         od_row.setSpacing(4)
         default_out = str(Path.home() / ".lyric_ai_writer" / "output_masters")
         self.txt_output_dir = QLineEdit(default_out)
         self.txt_output_dir.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.txt_output_dir.setStyleSheet("font-size: 11px;")
         btn_browse_out = QPushButton("Browse")
-        btn_browse_out.setFixedWidth(54)
-        btn_browse_out.setStyleSheet("font-size: 11px; font-weight: 700; padding: 3px 4px;")
         btn_browse_out.clicked.connect(self._browse_output_folder)
         od_row.addWidget(self.txt_output_dir, stretch=1)
         od_row.addWidget(btn_browse_out)
@@ -1215,68 +452,63 @@ class AudioMasteringView(QWidget):
         chk_grid.setHorizontalSpacing(6)
         chk_grid.setVerticalSpacing(5)
 
-        self.chk_auto_keep_master = QCheckBox("📌 Auto-Keep")
+        self.chk_auto_keep_master = QCheckBox("Keep a copy")
         self.chk_auto_keep_master.setChecked(bool(config_manager.get("master_auto_keep_vault", True)))
         self.chk_auto_keep_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_keep_master.setToolTip(
             "Automatically bundle every finished master (WAV + Cover + Lyrics + QC) into ~/.lyric_ai_writer/upload_ready "
             "so tracks stay saved & ready for DistroKid / TuneCore across restarts"
         )
-        self.chk_auto_keep_master.setProperty("modernChip", True)
         self.chk_auto_keep_master.toggled.connect(
             lambda v: config_manager.set("master_auto_keep_vault", bool(v))
         )
         chk_grid.addWidget(self.chk_auto_keep_master, 0, 0)
 
-        self.chk_deep_check_auto_all = QCheckBox("🛡️ Deep QC")
+        self.chk_deep_check_auto_all = QCheckBox("Deep quality check")
         self.chk_deep_check_auto_all.setChecked(bool(config_manager.get("master_deep_check_gate", True)))
         self.chk_deep_check_auto_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_deep_check_auto_all.setToolTip(
             "Pre-Batch Safety Gate + Real Post-Master QC (TP <= -1.0 dBTP, Phase, DR, Human %, AI Risk <= 45) "
             "+ 1-Pass Automatic Rescue Re-Master & Album Consistency Report"
         )
-        self.chk_deep_check_auto_all.setProperty("modernChip", True)
         self.chk_deep_check_auto_all.toggled.connect(
             lambda v: config_manager.set("master_deep_check_gate", bool(v))
         )
         chk_grid.addWidget(self.chk_deep_check_auto_all, 0, 1)
 
-        self.chk_bypass_gen_ai_auto = QCheckBox("🎯 Auto Specs")
+        self.chk_bypass_gen_ai_auto = QCheckBox("Match store specs")
         self.chk_bypass_gen_ai_auto.setChecked(bool(config_manager.get("master_bypass_gen_ai_auto", True)))
         self.chk_bypass_gen_ai_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_bypass_gen_ai_auto.setToolTip(
             "Analyzes each track and auto-sets the mastering rack for your target distributor:\n"
             "• Loudness & True-Peak targets, sample rate & bit depth\n"
             "• Corrective EQ, de-harsh / de-box / de-esser cleanup, Maximus dynamics, stereo & limiter\n"
-            "Does not alter or hide AI provenance — use Mode 7 → 🧾 AI Disclosure to declare AI involvement."
+            "Does not alter or hide AI provenance — use Mode 7 → AI Disclosure to declare AI involvement."
         )
-        self.chk_bypass_gen_ai_auto.setProperty("modernChip", True)
         self.chk_bypass_gen_ai_auto.toggled.connect(
             lambda v: config_manager.set("master_bypass_gen_ai_auto", bool(v))
         )
         chk_grid.addWidget(self.chk_bypass_gen_ai_auto, 1, 0)
 
-        self.chk_auto_feed_distro_tab = QCheckBox("🚀 Feed M7")
+        self.chk_auto_feed_distro_tab = QCheckBox("Send to Distro")
         self.chk_auto_feed_distro_tab.setChecked(bool(config_manager.get("master_auto_feed_mode7", True)))
         self.chk_auto_feed_distro_tab.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_feed_distro_tab.setToolTip(
             "When Master All finishes, automatically feeds all mastered tracks into Mode 7 Distro Tab "
             "with your selected Target Distribution (DistroKid / TuneCore) pre-configured"
         )
-        self.chk_auto_feed_distro_tab.setProperty("modernChip", True)
         self.chk_auto_feed_distro_tab.toggled.connect(
             lambda v: config_manager.set("master_auto_feed_mode7", bool(v))
         )
         chk_grid.addWidget(self.chk_auto_feed_distro_tab, 1, 1)
 
-        self.chk_auto_stage_mode7 = QCheckBox("📦 Auto-Stage M7")
+        self.chk_auto_stage_mode7 = QCheckBox("Build release pack")
         self.chk_auto_stage_mode7.setChecked(bool(config_manager.get("master_auto_stage_mode7", False)))
         self.chk_auto_stage_mode7.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_stage_mode7.setToolTip(
-            "One-Button Pipeline: Right after 🚀 Feed M7 loads mastered tracks into Mode 7,\n"
+            "One-Button Pipeline: Right after Feed M7 loads mastered tracks into Mode 7,\n"
             "automatically build the final 24-bit WAV + 3000px Clean Cover Staged Release Pack & copy folder path"
         )
-        self.chk_auto_stage_mode7.setProperty("modernChip", True)
         self.chk_auto_stage_mode7.toggled.connect(
             lambda v: (
                 config_manager.set("master_auto_stage_mode7", bool(v)),
@@ -1288,7 +520,7 @@ class AudioMasteringView(QWidget):
 
         nv_row = QHBoxLayout()
         nv_row.setSpacing(6)
-        self.chk_auto_replace_voice_auto_all = QCheckBox("🎙️ New Voice")
+        self.chk_auto_replace_voice_auto_all = QCheckBox("New voice")
         self.chk_auto_replace_voice_auto_all.setChecked(bool(config_manager.get("master_auto_replace_voice_auto_all", True)))
         self.chk_auto_replace_voice_auto_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_replace_voice_auto_all.setToolTip(
@@ -1296,14 +528,13 @@ class AudioMasteringView(QWidget):
             "• Smart Auto-Decide: automatically adds New Voice on solo AI vocals, and SKIPS Instrumentals, Clean Human recordings & Duets\n"
             "• Always Replace Vocal: forces Tab 7 New Voice on every track in the queue"
         )
-        self.chk_auto_replace_voice_auto_all.setProperty("modernChip", True)
         self.chk_auto_replace_voice_auto_all.toggled.connect(
             lambda v: (
                 config_manager.set("master_auto_replace_voice_auto_all", bool(v)),
                 self.combo_nv_auto_gate.setEnabled(bool(v)) if hasattr(self, "combo_nv_auto_gate") else None,
             )
         )
-        self.combo_nv_auto_gate = QComboBox()
+        self.combo_nv_auto_gate = PlainCombo()
         self.combo_nv_auto_gate.addItems(["Smart Auto-Decide", "Always Replace"])
         self.combo_nv_auto_gate.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_nv_auto_gate.setMinimumContentsLength(6)
@@ -1338,52 +569,34 @@ class AudioMasteringView(QWidget):
         self.btn_1click_big.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_1click_big.setFixedHeight(36)
         self.btn_1click_big.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.btn_1click_big.setStyleSheet(
-            "QPushButton { background: #16a34a; color: #ffffff; font-weight: 900; font-size: 12px;"
-            " border-top-left-radius: 8px; border-bottom-left-radius: 8px;"
-            " border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 5px 10px; }"
-            "QPushButton:disabled { background: #15803d; color: #dcfce7; }"
-        )
         self.btn_1click_big.clicked.connect(self._start_1click_auto_all)
 
         self.btn_master_all_more = QPushButton("▾")
         self.btn_master_all_more.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_master_all_more.setFixedSize(28, 36)
+        self.btn_master_all_more.setProperty("square", True)
         self.btn_master_all_more.setToolTip("More ways to start")
-        self.btn_master_all_more.setStyleSheet(
-            "QPushButton { background: #15803d; color: #ffffff; font-weight: 900; font-size: 12px;"
-            " border-top-right-radius: 8px; border-bottom-right-radius: 8px;"
-            " border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0; }"
-            "QPushButton::menu-indicator { image: none; width: 0; }"
-        )
         self.master_all_menu = QMenu(self.btn_master_all_more)
         self.master_all_menu.addAction(
-            "⚡ Master All selected (Analyze → Master → QC)", self._start_1click_auto_all
+            "Master all selected (analyze, master, check)", self._start_1click_auto_all
         )
         self.master_all_menu.addAction(
-            "🔍 Auto-detect distributor, then Master All", self._start_1click_detect_and_master_all
+            "Detect distributor, then master all", self._start_1click_detect_and_master_all
         )
         self.btn_master_all_more.setMenu(self.master_all_menu)
 
-        self.btn_stop_auto = QPushButton("STOP")
+        self.btn_stop_auto = QPushButton("Stop")
         self.btn_stop_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_stop_auto.setFixedWidth(58)
         self.btn_stop_auto.setFixedHeight(36)
-        self.btn_stop_auto.setStyleSheet(
-            "QPushButton { background: #dc2626; color: #ffffff; font-weight: 900; font-size: 11px; border-radius: 8px; }"
-            "QPushButton:disabled { background: #334155; color: #94a3b8; }"
-        )
         self.btn_stop_auto.setToolTip("Stop the running batch")
         self.btn_stop_auto.setEnabled(False)
         self.btn_stop_auto.clicked.connect(self._stop_batch)
 
         # Kept for scripts/tests; reachable from the Master All ▾ menu instead of a second big button
-        self.btn_detect_master_all = QPushButton("🔍⚡ Auto-Detect Distro + Master All + Safe YouTube", self._ribbon_holder)
+        self.btn_detect_master_all = QPushButton("Auto-Detect Distro + Master All + Safe YouTube", self._ribbon_holder)
         self.btn_detect_master_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detect_master_all.setFixedHeight(30)
-        self.btn_detect_master_all.setStyleSheet(
-            "background: #0284c7; color: #ffffff; font-weight: 800; font-size: 11px; border-radius: 7px; padding: 3px 10px;"
-        )
         self.btn_detect_master_all.setToolTip(
             "Full 1-Click Pipeline:\n"
             "1. Auto-Detect best Distributor (DistroKid / TuneCore / All 25) from track audio DNA\n"
@@ -1394,7 +607,7 @@ class AudioMasteringView(QWidget):
         self.btn_detect_master_all.clicked.connect(self._start_1click_detect_and_master_all)
         self.btn_detect_master_all.hide()
 
-        auto_row.setSpacing(0)
+        auto_row.setSpacing(2)
         auto_row.addWidget(self.btn_1click_big, stretch=1)
         auto_row.addWidget(self.btn_master_all_more)
         auto_row.addSpacing(6)
@@ -1407,80 +620,73 @@ class AudioMasteringView(QWidget):
         right_panel = QFrame()
         right_panel.setObjectName("masterRightPanel")
         r_layout = QVBoxLayout(right_panel)
-        r_layout.setContentsMargins(6, 5, 6, 5)
-        r_layout.setSpacing(4)
+        r_layout.setContentsMargins(0, 0, 0, 0)
+        r_layout.setSpacing(8)
 
-        wf_group = QGroupBox("Waveform Editor, Auto-Trim Silence && Live A/B Monitor")
-        wf_group.setStyleSheet("font-size: 10px; font-weight: 800;")
+        wf_group = QFrame()
+        wf_group.setProperty("modernCard", True)
         wfg_layout = QVBoxLayout(wf_group)
-        wfg_layout.setContentsMargins(6, 6, 6, 4)
-        wfg_layout.setSpacing(4)
+        wfg_layout.setContentsMargins(12, 10, 12, 10)
+        wfg_layout.setSpacing(8)
 
         # Transport & Live A/B Header Bar (Clean 2-Row Layout — Zero Horizontal Scroll)
         wf_head_w = QWidget()
+        wf_head_w.setObjectName("masterPlain")
         wf_head_vbox = QVBoxLayout(wf_head_w)
         wf_head_vbox.setContentsMargins(0, 0, 0, 0)
-        wf_head_vbox.setSpacing(3)
+        wf_head_vbox.setSpacing(6)
         wf_head = QHBoxLayout()
         wf_head.setContentsMargins(0, 0, 0, 0)
-        wf_head.setSpacing(4)
+        wf_head.setSpacing(6)
         wf_head_row2 = QHBoxLayout()
         wf_head_row2.setContentsMargins(0, 0, 0, 0)
-        wf_head_row2.setSpacing(4)
+        wf_head_row2.setSpacing(6)
         wf_head_vbox.addLayout(wf_head)
         wf_head_vbox.addLayout(wf_head_row2)
 
-        self.btn_play_pause = QPushButton("▶ Play")
+        self.btn_play_pause = QPushButton("Play")
         self.btn_play_pause.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play_pause.setFixedHeight(24)
-        self.btn_play_pause.setStyleSheet(
-            "background: #2563eb; color: #ffffff; font-weight: 800; font-size: 11px; padding: 2px 8px; border-radius: 4px;"
-        )
+        self.btn_play_pause.setFixedHeight(28)
         self.btn_play_pause.clicked.connect(self._toggle_playback)
         wf_head.addWidget(self.btn_play_pause)
 
-        self.btn_stop = QPushButton("■ Stop")
+        self.btn_stop = QPushButton("Stop")
         self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_stop.setFixedHeight(24)
-        self.btn_stop.setStyleSheet("font-weight: 800; font-size: 11px; padding: 2px 7px;")
+        self.btn_stop.setFixedHeight(28)
         self.btn_stop.clicked.connect(self._stop_playback)
         wf_head.addWidget(self.btn_stop)
 
-        self.btn_ab_original = QPushButton("A: Orig")
+        self.btn_ab_original = QPushButton("Original")
         self.btn_ab_original.setCheckable(True)
+        self.btn_ab_original.setChecked(True)
         self.btn_ab_original.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ab_original.setFixedHeight(24)
-        self.btn_ab_original.setStyleSheet("font-weight: 800; font-size: 11px; padding: 2px 7px;")
+        self.btn_ab_original.setFixedHeight(28)
         self.btn_ab_original.clicked.connect(lambda: self._set_ab_mode(False))
         wf_head.addWidget(self.btn_ab_original)
 
-        self.btn_ab_master = QPushButton("B: Pro")
+        self.btn_ab_master = QPushButton("Master")
         self.btn_ab_master.setCheckable(True)
         self.btn_ab_master.setChecked(False)
         self.btn_ab_master.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ab_master.setFixedHeight(24)
-        self.btn_ab_master.setStyleSheet("font-weight: 800; font-size: 11px; padding: 2px 7px;")
+        self.btn_ab_master.setFixedHeight(28)
         self.btn_ab_master.clicked.connect(self._on_ab_master_clicked)
         wf_head.addWidget(self.btn_ab_master)
 
-        self.btn_render_b_global = QPushButton("⚡ Render B")
+        self.btn_render_b_global = QPushButton("Render master")
         self.btn_render_b_global.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_render_b_global.setFixedHeight(24)
+        self.btn_render_b_global.setFixedHeight(28)
         self.btn_render_b_global.setToolTip("Apply all active rack settings (EQ 2, Maximus, Stereo/IR, Limiter, FL Chain) & render Master B")
-        self.btn_render_b_global.setStyleSheet(
-            "background: #16a34a; color: #ffffff; border: 1px solid #22c55e; border-radius: 4px; font-weight: 900; font-size: 11px; padding: 1px 7px;"
-        )
         self.btn_render_b_global.clicked.connect(self._render_master_b)
         wf_head.addWidget(self.btn_render_b_global)
 
-        self.combo_monitor_mode = QComboBox()
+        self.combo_monitor_mode = PlainCombo()
         self.combo_monitor_mode.addItems([
             "Stereo", "Mid (Vocal)", "Side", "Mono (Sum)",
             "📱 Phone / NS-10", "🚗 Car Sub", "Delta (B-A)",
             *[p.monitor_mode for p in platform_preview.PLATFORMS],
         ])
-        self.combo_monitor_mode.setFixedHeight(24)
-        self.combo_monitor_mode.setFixedWidth(112)
+        self.combo_monitor_mode.setFixedHeight(28)
+        self.combo_monitor_mode.setFixedWidth(132)
         self.combo_monitor_mode.setToolTip(
             "Listen as: Stereo · Mid · Side · Mono · Phone/NS-10 · Car Sub · Delta (B-A)\n"
             "Platform modes play the track the way that platform does: its codec plus its loudness rule\n"
@@ -1488,62 +694,54 @@ class AudioMasteringView(QWidget):
             "Tools ▾ → Platform Loudness Preview shows the numbers."
         )
         self.combo_monitor_mode.currentTextChanged.connect(self._on_monitor_mode_changed)
-        wf_head.addWidget(self.combo_monitor_mode)
+        wf_head_row2.addWidget(self.combo_monitor_mode)
 
         self.lbl_timecode = QLabel("00:11.18 / 06:02.60")
+        self.lbl_timecode.setObjectName("masterTimecode")
         self.lbl_timecode.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_timecode.setFixedHeight(24)
-        self.lbl_timecode.setStyleSheet(
-            "background: rgba(56, 189, 248, 0.12); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.35); "
-            "border-radius: 4px; font-family: 'Consolas', monospace; font-size: 11px; font-weight: 800; padding: 1px 5px;"
-        )
         wf_head.addWidget(self.lbl_timecode)
 
-        lbl_vol = QLabel("Vol:")
-        lbl_vol.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_vol = QLabel("Volume")
+        self.lbl_volume = lbl_vol
         wf_head_row2.addWidget(lbl_vol)
 
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
         self.slider_vol.setValue(85)
-        self.slider_vol.setFixedWidth(68)
+        self.slider_vol.setFixedWidth(84)
         self.slider_vol.valueChanged.connect(self._on_vol_changed)
         wf_head_row2.addWidget(self.slider_vol)
 
         btn_zoom_in = QPushButton("+")
-        btn_zoom_in.setFixedSize(22, 22)
+        btn_zoom_in.setFixedSize(28, 28)
+        btn_zoom_in.setProperty("square", True)
         btn_zoom_in.clicked.connect(lambda: self.waveform_pane.canvas.set_zoom(self.waveform_pane.canvas.zoom + 0.5))
         btn_zoom_out = QPushButton("-")
-        btn_zoom_out.setFixedSize(22, 22)
+        btn_zoom_out.setFixedSize(28, 28)
+        btn_zoom_out.setProperty("square", True)
         btn_zoom_out.clicked.connect(lambda: self.waveform_pane.canvas.set_zoom(self.waveform_pane.canvas.zoom - 0.5))
         btn_zoom_fit = QPushButton("Fit")
-        btn_zoom_fit.setFixedSize(30, 22)
+        btn_zoom_fit.setFixedSize(36, 28)
+        btn_zoom_fit.setProperty("square", True)
         btn_zoom_fit.clicked.connect(lambda: self.waveform_pane.canvas.set_zoom(1.0))
         for zb in [btn_zoom_in, btn_zoom_out, btn_zoom_fit]:
-            zb.setStyleSheet("font-weight: 800; font-size: 11px; padding: 0px 2px;")
             wf_head_row2.addWidget(zb)
 
-        self.btn_chorus_15s_preview = QPushButton("⚡ 15s Hook")
-        self.btn_chorus_15s_preview.setFixedHeight(22)
+        self.btn_chorus_15s_preview = QPushButton("15s hook")
+        self.btn_chorus_15s_preview.setFixedHeight(28)
         self.btn_chorus_15s_preview.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_chorus_15s_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_chorus_15s_preview.setToolTip(
             "Fast 15-second Chorus Loop Preview: renders ONLY the loudest 15s chorus hook through your current EQ, 4-Stem Balance & Mastering chain in ~1-2s"
         )
-        self.btn_chorus_15s_preview.setStyleSheet(
-            "background: #0284c7; color: #ffffff; border: 1px solid #38bdf8; border-radius: 4px; font-weight: 800; font-size: 11px; padding: 1px 10px;"
-        )
         self.btn_chorus_15s_preview.clicked.connect(self._render_chorus_15s_preview)
         wf_head_row2.addWidget(self.btn_chorus_15s_preview)
 
-        self.btn_make_music_video = QPushButton("🎬 Video")
-        self.btn_make_music_video.setFixedHeight(22)
+        self.btn_make_music_video = QPushButton("Video")
+        self.btn_make_music_video.setFixedHeight(28)
         self.btn_make_music_video.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_make_music_video.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_make_music_video.setToolTip("Open 1-Click Music Video (16:9 YouTube) & 30s TikTok/Reels (9:16) Visualizer Studio")
-        self.btn_make_music_video.setStyleSheet(
-            "background: #7c3aed; color: #ffffff; border: 1px solid #a78bfa; border-radius: 4px; font-weight: 800; font-size: 11px; padding: 1px 10px;"
-        )
         self.btn_make_music_video.clicked.connect(self._open_music_video_studio)
         wf_head_row2.addWidget(self.btn_make_music_video)
 
@@ -1571,21 +769,25 @@ class AudioMasteringView(QWidget):
         chain_bar = QFrame()
         self.chain_bar = chain_bar
         chain_bar.setObjectName("masterHeaderCard")
-        chain_bar.setFixedHeight(26)
-        cb_lay = QHBoxLayout(chain_bar)
-        cb_lay.setContentsMargins(6, 1, 6, 1)
+        # One line, or two when the window is narrow (see _fit_layout)
+        self._chain_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, chain_bar)
+        cb_lay = QHBoxLayout()
+        cb_end = QHBoxLayout()
+        self._chain_layout.addLayout(cb_lay, stretch=1)
+        self._chain_layout.addLayout(cb_end)
+        self._chain_layout.setContentsMargins(12, 4, 6, 4)
+        self._chain_layout.setSpacing(4)
         cb_lay.setSpacing(4)
 
-        lbl_chain = QLabel("Signal:")
-        lbl_chain.setStyleSheet("font-size: 11px; font-weight: 800; color: #38bdf8;")
+        lbl_chain = QLabel("Signal")
         cb_lay.addWidget(lbl_chain)
+        self._wide_only = [lbl_chain]
 
         def _make_chain_chk(text: str, tip: str, tab_idx: int) -> QCheckBox:
             chk = QCheckBox(text)
             chk.setChecked(True)
             chk.setCursor(Qt.CursorShape.PointingHandCursor)
             chk.setToolTip(f"{tip} (Uncheck to bypass in DSP render)")
-            chk.setStyleSheet("font-size: 11px; font-weight: 800;")
 
             def _on_chk_clicked(checked: bool, t_i=tab_idx):
                 self.tabs.setCurrentIndex(t_i)
@@ -1596,15 +798,15 @@ class AudioMasteringView(QWidget):
                 if hasattr(self, "btn_bypass_all") and checked and self.btn_bypass_all.isChecked():
                     self.btn_bypass_all.blockSignals(True)
                     self.btn_bypass_all.setChecked(False)
-                    self.btn_bypass_all.setText("🔇 Bypass All")
+                    self.btn_bypass_all.setText("Bypass")
                     self.btn_bypass_all.blockSignals(False)
                     self._pre_bypass_all_states = None
                 if hasattr(self, "lbl_status"):
-                    state = f"🔊 Enabled {name} module" if checked else f"🔇 Bypassed {name} module"
+                    state = f"Enabled {name} module" if checked else f"Bypassed {name} module"
                     if getattr(self, "chk_auto_bypass_render", None) and self.chk_auto_bypass_render.isChecked() and self.current_master_path:
                         self.lbl_status.setText(f"{state} — auto-auditioning B...")
                     else:
-                        self.lbl_status.setText(f"{state} (click Render B to audition)")
+                        self.lbl_status.setText(f"{state} (press Render master to hear it)")
                 self._schedule_bypass_auto_render()
 
             chk.clicked.connect(_on_chk_clicked)
@@ -1626,8 +828,8 @@ class AudioMasteringView(QWidget):
         for idx_m, m_chk in enumerate(self.chain_module_chks):
             if idx_m > 0:
                 arr = QLabel("›")
-                arr.setStyleSheet("font-size: 10px; font-weight: 900; color: #64748b;")
                 cb_lay.addWidget(arr)
+                self._wide_only.append(arr)
             cb_lay.addWidget(m_chk)
         cb_lay.addStretch(1)
 
@@ -1637,21 +839,18 @@ class AudioMasteringView(QWidget):
         self.chk_auto_bypass_render.setToolTip(
             "Live Auto-Audition: when checked, toggling any Signal Flow bypass module automatically re-renders B for instant comparison"
         )
-        self.chk_auto_bypass_render.setStyleSheet("font-size: 11px; font-weight: 700;")
-        cb_lay.addWidget(self.chk_auto_bypass_render)
+        cb_end.addWidget(self.chk_auto_bypass_render)
 
-        self.btn_bypass_all = QPushButton("🔇 Bypass")
+        self.btn_bypass_all = QPushButton("Bypass")
         self.btn_bypass_all.setCheckable(True)
         self.btn_bypass_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_bypass_all.setFixedHeight(20)
+        self.btn_bypass_all.setFixedHeight(28)
         self.btn_bypass_all.setToolTip(
             "Toggle Master Rack Bypass: disables all 7 DSP modules (preserving your prior module states) for instant raw vs mastered audition"
         )
-        self.btn_bypass_all.setStyleSheet(
-            "font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 4px;"
-        )
         self.btn_bypass_all.toggled.connect(self._on_bypass_all_toggled)
-        cb_lay.addWidget(self.btn_bypass_all)
+        cb_end.addWidget(self.btn_bypass_all)
+        cb_end.addStretch(1)
 
         r_layout.addWidget(chain_bar)
 
@@ -1660,7 +859,6 @@ class AudioMasteringView(QWidget):
         self.tabs.setObjectName("masterRackTabs")
         self.tabs.setUsesScrollButtons(True)
         self.tabs.tabBar().setExpanding(False)
-        self.tabs.setStyleSheet("QTabBar::tab { padding: 6px 10px; }")
 
         # Signal-flow order: Analyze → EQ → Dynamics → Vocal → Stereo & Space → Limiter & Output → Release
         for _title, _page in zip(self.RACK_TAB_TITLES, (
@@ -1686,47 +884,35 @@ class AudioMasteringView(QWidget):
         self.main_splitter.addWidget(right_panel)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes([430, 990])
+        self.main_splitter.setSizes([400, 1020])
 
+        self.main_splitter.splitterMoved.connect(lambda *_: self._fit_layout())
         root.addWidget(self.main_splitter, stretch=1)
 
         # ── 3. Bottom Full-Width Status Footer ──
         status_footer = QFrame()
         status_footer.setObjectName("masterStatusFooter")
-        status_footer.setFixedHeight(26)
+        status_footer.setFixedHeight(30)
         sf_layout = QHBoxLayout(status_footer)
         sf_layout.setContentsMargins(8, 2, 8, 2)
         sf_layout.setSpacing(8)
 
         self.lbl_status = QLabel("AI Analysis & Auto-Mastering complete!")
-        self.lbl_status.setStyleSheet("font-size: 10px; font-weight: 700;")
         self.lbl_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sf_layout.addWidget(self.lbl_status, stretch=1)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedWidth(155)
-        self.progress_bar.setFixedHeight(16)
+        self.progress_bar.setFixedHeight(6)
         self.progress_bar.setValue(100)
-        self.progress_bar.setTextVisible(True)
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { border: 1px solid #3b82f6; border-radius: 3px; text-align: center; font-size: 11px; font-weight: 800; } "
-            "QProgressBar::chunk { background-color: #2563eb; }"
-        )
+        self.progress_bar.setTextVisible(False)
         sf_layout.addWidget(self.progress_bar)
 
         ok_ff = AudioMasteringEngine.is_ffmpeg_available()
-        self.lbl_ffmpeg_badge = QLabel("FFmpeg: OK" if ok_ff else "FFmpeg: Built-in WAV")
-        self.lbl_ffmpeg_badge.setStyleSheet(
-            "background: rgba(22, 163, 74, 0.16); color: #16a34a; border: 1px solid rgba(22, 163, 74, 0.4); "
-            "border-radius: 3px; font-size: 11px; font-weight: 800; padding: 1px 7px;"
-        )
+        self.lbl_ffmpeg_badge = QLabel("FFmpeg ready" if ok_ff else "Built-in WAV only")
         sf_layout.addWidget(self.lbl_ffmpeg_badge)
 
         self.lbl_q_count = QLabel("Tracks: 0")
-        self.lbl_q_count.setStyleSheet(
-            "background: rgba(22, 163, 74, 0.16); color: #16a34a; border: 1px solid rgba(22, 163, 74, 0.4); "
-            "border-radius: 3px; font-size: 11px; font-weight: 800; padding: 1px 7px;"
-        )
         sf_layout.addWidget(self.lbl_q_count)
 
         root.addWidget(status_footer)
@@ -1772,16 +958,18 @@ class AudioMasteringView(QWidget):
             b.setParent(self._ribbon_holder)
             b.hide()
 
-        lay.addWidget(QLabel("Chain:"))
-        self.combo_daw_chain_preset = QComboBox()
+        lbl_chain = QLabel("Chain")
+        lay.addWidget(lbl_chain)
+        self.combo_daw_chain_preset = PlainCombo()
         self.combo_daw_chain_preset.addItems(list(FL_EDITION_PROFILES.keys()))
         self.combo_daw_chain_preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_daw_chain_preset.setMinimumContentsLength(14)
         self.combo_daw_chain_preset.currentIndexChanged.connect(self._on_daw_chain_preset_changed)
         lay.addWidget(self.combo_daw_chain_preset, stretch=2)
 
-        lay.addWidget(QLabel("Vocal:"))
-        self.combo_vocal_focus = QComboBox()
+        lbl_vocal = QLabel("Vocal")
+        lay.addWidget(lbl_vocal)
+        self.combo_vocal_focus = PlainCombo()
         self.combo_vocal_focus.addItems([
             "Full Mix (Standard)",
             "Vocal Boost (+2.5 dB Lead Presence)",
@@ -1792,22 +980,23 @@ class AudioMasteringView(QWidget):
         lay.addWidget(self.combo_vocal_focus, stretch=1)
 
         lay.addSpacing(6)
-        lay.addWidget(QLabel("Snap:"))
+        lbl_snapshot = QLabel("Snapshot")
+        lay.addWidget(lbl_snapshot)
         self._mastering_snapshots: Dict[str, Dict] = {}
         self._active_snapshot_slot: str = "A"
         self.snapshot_buttons: Dict[str, QPushButton] = {}
         for slot in ("A", "B", "C", "D"):
             sb = QPushButton(slot)
-            sb.setFixedSize(22, 22)
-            sb.setStyleSheet("padding: 0px 1px; font-weight: 700; font-size: 11px; border-radius: 4px;")
+            sb.setFixedSize(28, 28)
+            sb.setProperty("square", True)
             sb.setCursor(Qt.CursorShape.PointingHandCursor)
             sb.setToolTip(f"Mastering Snapshot {slot}: Click to store (if empty) or recall full mastering rack")
             sb.clicked.connect(lambda _c=False, s=slot: self._on_snapshot_clicked(s))
             lay.addWidget(sb)
             self.snapshot_buttons[slot] = sb
-        self.btn_save_snapshot = QPushButton("💾")
-        self.btn_save_snapshot.setFixedSize(24, 22)
-        self.btn_save_snapshot.setStyleSheet("padding: 0px 1px; font-size: 11px; border-radius: 4px;")
+        self.btn_save_snapshot = QPushButton()
+        self.btn_save_snapshot.setFixedSize(28, 28)
+        self.btn_save_snapshot.setProperty("square", True)
         self.btn_save_snapshot.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_snapshot.setToolTip("Overwrite active Mastering Snapshot slot (A/B/C/D) with current rack settings")
         self.btn_save_snapshot.clicked.connect(self._save_active_snapshot)
@@ -1819,21 +1008,20 @@ class AudioMasteringView(QWidget):
         self.chk_loudness_match_ab.toggled.connect(self._on_loudness_match_toggled)
         lay.addWidget(self.chk_loudness_match_ab)
 
-        btn_reset_dsp = QPushButton("↺ Reset")
-        btn_reset_dsp.setFixedHeight(24)
-        btn_reset_dsp.setStyleSheet("padding: 1px 8px; font-size: 11px; font-weight: 700;")
+        btn_reset_dsp = self.btn_reset_dsp = QPushButton("Reset")
+        btn_reset_dsp.setFixedHeight(28)
         btn_reset_dsp.setToolTip("Reset all DSP rack controls to flat/default FL Chain")
         btn_reset_dsp.clicked.connect(self._reset_all_dsp_controls)
         lay.addWidget(btn_reset_dsp)
+        self._toolbar_wide_only = [lbl_chain, lbl_vocal, lbl_snapshot, btn_reset_dsp]
         return w
 
     def _create_master_toolbar(self) -> QWidget:
         bar = QFrame()
-        bar.setObjectName("masterHeaderCard")
-        bar.setFixedHeight(36)
+        bar.setObjectName("masterToolbar")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(6)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(4)
 
         # Simple / Pro segmented switch
         self.btn_ui_simple = QPushButton("Simple")
@@ -1845,13 +1033,9 @@ class AudioMasteringView(QWidget):
             (self.btn_ui_pro, "pro", "Pro: full signal-flow rack with every module and control"),
         ):
             btn.setCheckable(True)
-            btn.setFixedSize(58, 26)
+            btn.setFixedSize(64, 30)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(tip)
-            btn.setStyleSheet(
-                "QPushButton { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 5px; }"
-                "QPushButton:checked { background: #2563eb; color: #ffffff; border: 1px solid #2563eb; }"
-            )
             btn.clicked.connect(lambda _c=False, m=mode: self._set_master_ui_mode(m))
             self._ui_mode_group.addButton(btn)
             lay.addWidget(btn)
@@ -1860,12 +1044,12 @@ class AudioMasteringView(QWidget):
         self.toolbar_pro_segment = self._create_ribbon_auto_studio()
         lay.addWidget(self.toolbar_pro_segment, stretch=1)
 
-        self.lbl_toolbar_hint = QLabel("Pick where you release, a sound and a vocal style, then press Master.")
+        self.lbl_toolbar_hint = QLabel("")
         self.lbl_toolbar_hint.setProperty("modernHint", True)
         lay.addWidget(self.lbl_toolbar_hint, stretch=1)
 
-        self.btn_master_tools = QPushButton("🧰 Tools ▾")
-        self.btn_master_tools.setFixedHeight(26)
+        self.btn_master_tools = QPushButton("Tools ▾")
+        self.btn_master_tools.setFixedHeight(28)
         self.btn_master_tools.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_master_tools.setToolTip("One-off tools: analyze, titles, trim, reference match, stems, album, reports")
         self.master_tools_menu = QMenu(self)
@@ -1874,7 +1058,11 @@ class AudioMasteringView(QWidget):
         tm.addAction("Generate AI Titles", self._generate_ai_titles)
         tm.addAction("Auto Trim Silence", self._auto_trim_current)
         tm.addAction("Match Reference Song…", self._match_reference_track)
-        tm.addAction("📡 Platform Loudness Preview…", self._open_platform_preview)
+        tm.addAction("Platform Loudness Preview…", self._open_platform_preview)
+        tm.addSeparator()
+        tm.addAction("Reset All Controls", self._reset_all_dsp_controls)
+        tm.addAction("Preview 15s Hook", self._render_chorus_15s_preview)
+        tm.addAction("Make Music Video…", self._open_music_video_studio)
         tm.addSeparator()
         tm.addAction("4-Stem Mixer", self._open_4stem_mixer_panel)
         tm.addAction("New Voice Studio", self._open_new_voice_window)
@@ -1885,15 +1073,15 @@ class AudioMasteringView(QWidget):
         tm.addAction("Export Mastering Report (.csv)", self._export_batch_quality_report)
         tm.addAction("Open Output Folder", self._open_output_folder)
         tm.addSeparator()
-        tm.addAction("🎯 Sync Lyrics to This Track…", self._open_lyric_sync_for_track)
+        tm.addAction("Sync Lyrics to This Track…", self._open_lyric_sync_for_track)
         tm.addAction("Pull Lyrics / Theme from Editor", self._pull_theme_from_studio_editor)
         tm.addAction("Send Master to Editor Player", self._send_to_lyric_editor)
         tm.addAction("Open Suno Browser", self.switch_to_suno_requested.emit)
         self.btn_master_tools.setMenu(tm)
         lay.addWidget(self.btn_master_tools)
 
-        self.btn_master_options = QPushButton("⚙ Options ▾")
-        self.btn_master_options.setFixedHeight(26)
+        self.btn_master_options = QPushButton("Options ▾")
+        self.btn_master_options.setFixedHeight(28)
         self.btn_master_options.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_master_options.setToolTip("Import behaviour, album loudness, file naming, AI engine, language")
         self.master_options_menu = QMenu(self)
@@ -1940,7 +1128,7 @@ class AudioMasteringView(QWidget):
         outer.setSpacing(10)
 
         title = QLabel("Master this track")
-        title.setStyleSheet("font-size: 15px; font-weight: 800;")
+        title.setProperty("modernSection", True)
         outer.addWidget(title)
 
         grid = QGridLayout()
@@ -1954,11 +1142,10 @@ class AudioMasteringView(QWidget):
         )
         for r, (label, real, tip) in enumerate(rows):
             lbl = QLabel(label)
-            lbl.setStyleSheet("font-size: 12px; font-weight: 700;")
             grid.addWidget(lbl, r, 0)
-            proxy = QComboBox()
+            proxy = PlainCombo()
             proxy.setToolTip(tip)
-            proxy.setMinimumHeight(28)
+            proxy.setMinimumHeight(32)
             proxy.addItems([real.itemText(i) for i in range(real.count())])
             proxy.setCurrentIndex(real.currentIndex())
             proxy.currentIndexChanged.connect(lambda i, rc=real: rc.setCurrentIndex(i) if rc.currentIndex() != i else None)
@@ -1972,10 +1159,8 @@ class AudioMasteringView(QWidget):
         self._simple_proxy_timer.timeout.connect(self._refresh_simple_proxies)
 
         lbl_l = QLabel("Loudness")
-        lbl_l.setStyleSheet("font-size: 12px; font-weight: 700;")
         grid.addWidget(lbl_l, 3, 0)
         self.lbl_simple_loudness = QLabel("")
-        self.lbl_simple_loudness.setStyleSheet("font-size: 12px;")
         grid.addWidget(self.lbl_simple_loudness, 3, 1)
         grid.setColumnStretch(1, 1)
         outer.addLayout(grid)
@@ -1985,15 +1170,11 @@ class AudioMasteringView(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.btn_simple_master = QPushButton("⚡ Master")
+        self.btn_simple_master = QPushButton("Master")
         self.btn_simple_master.setFixedHeight(34)
         self.btn_simple_master.setMinimumWidth(150)
         self.btn_simple_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_simple_master.setToolTip("Render the mastered version (B) of the selected track")
-        self.btn_simple_master.setStyleSheet(
-            "QPushButton { background: #2563eb; color: #ffffff; font-size: 13px; font-weight: 800; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background: #1d4ed8; }"
-        )
         self.btn_simple_master.clicked.connect(self._render_master_b)
         btn_row.addWidget(self.btn_simple_master)
 
@@ -2005,7 +1186,7 @@ class AudioMasteringView(QWidget):
             self.btn_simple_export.setMenu(self.export_more_menu)
         btn_row.addWidget(self.btn_simple_export)
 
-        self.btn_simple_platforms = QPushButton("📡 How it plays")
+        self.btn_simple_platforms = QPushButton("Loudness on each platform")
         self.btn_simple_platforms.setFixedHeight(34)
         self.btn_simple_platforms.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_simple_platforms.setToolTip("See and hear what Spotify, Apple Music, YouTube, Amazon, Tidal and TikTok do to this master's loudness")
@@ -2013,21 +1194,38 @@ class AudioMasteringView(QWidget):
         btn_row.addWidget(self.btn_simple_platforms)
         btn_row.addStretch(1)
 
-        btn_more = QPushButton("All controls in Pro ›")
+        btn_more = self.btn_simple_more = QPushButton("All controls in Pro")
         btn_more.setFlat(True)
         btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_more.setStyleSheet("font-size: 11px; font-weight: 700; color: #2563eb; border: none; background: transparent;")
         btn_more.clicked.connect(lambda: self._set_master_ui_mode("pro"))
         btn_row.addWidget(btn_more)
         outer.addLayout(btn_row)
 
-        hint = QLabel("Use A / B above the waveform to compare the original with the master. "
-                      "⚡ Master All on the left masters every checked track with these settings.")
+        hint = QLabel("Compare Original and Master above the waveform. "
+                      "Master all, on the left, uses these settings for every checked track.")
         hint.setWordWrap(True)
         hint.setProperty("modernHint", True)
         outer.addWidget(hint)
         outer.addStretch(1)
         return panel
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._fit_layout)
+
+    def _fit_layout(self):
+        """In a narrow window, hide controls that Tools or the Pro switch also offer."""
+        left, right = self.main_splitter.sizes()
+        roomy = right >= 660
+        for w in (self.btn_chorus_15s_preview, self.btn_make_music_video, self.horiz_meter, self.lbl_volume,
+                  self.btn_simple_platforms, self.btn_simple_more, *self._wide_only):
+            w.setVisible(roomy)
+        for w in self._toolbar_wide_only:
+            w.setVisible(self.width() >= 1000)
+        self._chain_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if roomy else QBoxLayout.Direction.TopToBottom)
+        self.lbl_timecode.setVisible(roomy or self.master_ui_mode == "simple")
+        self.table_queue.setColumnHidden(2, left < 380)
 
     def _refresh_simple_proxies(self):
         if not hasattr(self, "simple_panel") or not self.simple_panel.isVisible():
@@ -2065,6 +1263,8 @@ class AudioMasteringView(QWidget):
                 self._simple_proxy_timer.start()
                 for proxy, real in getattr(self, "_simple_proxies", []):
                     self._sync_simple_proxy(proxy, real.currentIndex())
+        self.btn_render_b_global.setVisible(pro)
+        self._fit_layout()
         if hasattr(self, "lbl_toolbar_hint"):
             self.lbl_toolbar_hint.setVisible(not pro)
         if hasattr(self, "btn_ui_pro"):
@@ -2082,7 +1282,7 @@ class AudioMasteringView(QWidget):
         "Stereo width, mid-side shaper and convolver room",
         "Limiter, emphasis, trim & fades, reference and export",
     )
-    MASTER_ALL_LABEL = "⚡ Master All"
+    MASTER_ALL_LABEL = "Master all"
     DEFAULT_HUMAN_VOICE_PRESET = "Natural Studio Vocal (Clean Repair)"
 
     def _apply_default_human_voice_preset(self):
@@ -2186,48 +1386,41 @@ class AudioMasteringView(QWidget):
         lay.setContentsMargins(8, 2, 8, 2)
         lay.setSpacing(6)
 
-        self.btn_ribbon_trim = QPushButton("✂️ Auto Trim Silence")
+        self.btn_ribbon_trim = QPushButton("Auto Trim Silence")
         self.btn_ribbon_trim.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_trim.setStyleSheet("padding: 4px 10px; font-size: 10px; font-weight: 700;")
         self.btn_ribbon_trim.clicked.connect(self._auto_trim_current)
         lay.addWidget(self.btn_ribbon_trim)
 
-        self.btn_ribbon_out_dir = QPushButton("📂 Open Output Folder")
+        self.btn_ribbon_out_dir = QPushButton("Open Output Folder")
         self.btn_ribbon_out_dir.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_out_dir.setStyleSheet("padding: 4px 10px; font-size: 10px; font-weight: 700;")
         self.btn_ribbon_out_dir.clicked.connect(self._open_output_folder)
         lay.addWidget(self.btn_ribbon_out_dir)
 
-        btn_match_top = QPushButton("🎯 Match Reference Song")
+        btn_match_top = QPushButton("Match Reference Song")
         btn_match_top.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_match_top.setStyleSheet("padding: 4px 10px; font-size: 10px; font-weight: 700;")
         btn_match_top.setToolTip("Load a commercial reference .mp3/.wav track and auto-match EQ & LUFS")
         btn_match_top.clicked.connect(self._match_reference_track)
         lay.addWidget(btn_match_top)
 
-        btn_jump_vox = QPushButton("🎙️ New Voice Studio")
+        btn_jump_vox = QPushButton("New Voice Studio")
         btn_jump_vox.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_jump_vox.setStyleSheet("padding: 4px 10px; font-size: 11px; font-weight: 700;")
         btn_jump_vox.clicked.connect(self._open_new_voice_window)
         lay.addWidget(btn_jump_vox)
 
-        self.btn_jump_stem_mixer = QPushButton("🎛️ 4-Stem Mixer")
+        self.btn_jump_stem_mixer = QPushButton("4-Stem Mixer")
         self.btn_jump_stem_mixer.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_jump_stem_mixer.setStyleSheet("padding: 4px 10px; font-size: 11px; font-weight: 700;")
         self.btn_jump_stem_mixer.setToolTip("Open Interactive 4-Stem Pro Mixer (Vocals / Drums / Bass / Other)")
         self.btn_jump_stem_mixer.clicked.connect(self._open_4stem_mixer_panel)
         lay.addWidget(self.btn_jump_stem_mixer)
 
-        self.btn_album_cohesion = QPushButton("💿 Album Cohesion")
+        self.btn_album_cohesion = QPushButton("Album Cohesion")
         self.btn_album_cohesion.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_album_cohesion.setStyleSheet("padding: 4px 10px; font-size: 11px; font-weight: 700;")
         self.btn_album_cohesion.setToolTip("Analyze EP/Album queue loudness spread, brightness drift & apply cohesive track targets")
         self.btn_album_cohesion.clicked.connect(self._run_album_cohesion_check)
         lay.addWidget(self.btn_album_cohesion)
 
-        btn_jump_dist = QPushButton("🌍 25-Distro QC")
+        btn_jump_dist = QPushButton("25-Distro QC")
         btn_jump_dist.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_jump_dist.setStyleSheet("padding: 4px 10px; font-size: 10px; font-weight: 700;")
         btn_jump_dist.clicked.connect(self._open_release_panel)
         lay.addWidget(btn_jump_dist)
 
@@ -2242,7 +1435,7 @@ class AudioMasteringView(QWidget):
         lay.setVerticalSpacing(2)
 
         lay.addWidget(QLabel("AI Engine:"), 0, 0)
-        self.combo_ai_engine_mode = QComboBox()
+        self.combo_ai_engine_mode = PlainCombo()
         self.combo_ai_engine_mode.addItems([
             "Local Studio AI (Offline 64-bit DSP + Spectral Intelligence)",
             "Hybrid Local DSP + Gemini Pro Mastering Critic",
@@ -2258,7 +1451,7 @@ class AudioMasteringView(QWidget):
         self.chk_auto_analyze_import.setChecked(True)
         lay.addWidget(self.chk_auto_analyze_import, 0, 2)
 
-        self.chk_auto_detect_all_7_on_add = QCheckBox("⚡ Auto-Feed 7 Tabs on Add")
+        self.chk_auto_detect_all_7_on_add = QCheckBox("Auto-Feed 7 Tabs on Add")
         self.chk_auto_detect_all_7_on_add.setChecked(bool(config_manager.get("master_auto_detect_all_7_on_add", True)))
         self.chk_auto_detect_all_7_on_add.setToolTip(
             "Automatically detects BPM, Key, LUFS, Phase, Suno Artifacts & Vocal Register "
@@ -2271,14 +1464,12 @@ class AudioMasteringView(QWidget):
 
         r2 = QHBoxLayout()
         r2.setSpacing(6)
-        btn_pull_lyrics = QPushButton("📥 Pull Lyrics / Theme from Editor")
-        btn_pull_lyrics.setStyleSheet("padding: 1px 8px; font-size: 11px; font-weight: 700;")
+        btn_pull_lyrics = QPushButton("Pull Lyrics / Theme from Editor")
         btn_pull_lyrics.setToolTip("Import active song lyrics and genre from Lyric Editor to guide Auto Title AI")
         btn_pull_lyrics.clicked.connect(self._pull_theme_from_studio_editor)
         r2.addWidget(btn_pull_lyrics)
 
-        btn_send_ed = QPushButton("🎧 Send Master to Editor Player")
-        btn_send_ed.setStyleSheet("padding: 1px 8px; font-size: 11px; font-weight: 700;")
+        btn_send_ed = QPushButton("Send Master to Editor Player")
         btn_send_ed.clicked.connect(self._send_to_lyric_editor)
         r2.addWidget(btn_send_ed)
         r2.addStretch(1)
@@ -2294,7 +1485,7 @@ class AudioMasteringView(QWidget):
         lay.setVerticalSpacing(2)
 
         lay.addWidget(QLabel("Naming:"), 0, 0)
-        self.combo_naming_pattern = QComboBox()
+        self.combo_naming_pattern = PlainCombo()
         self.combo_naming_pattern.addItems([
             "{Title}_Mastered_Pro",
             "{Title} [{BPM}BPM {Key}]",
@@ -2313,21 +1504,19 @@ class AudioMasteringView(QWidget):
         )
         self.chk_album_consistency.toggled.connect(
             lambda on: self.lbl_status.setText(
-                "🔒 Album Loudness Consistency Locked (uniform target LUFS)"
-                if on else "🔓 Dynamic Per-Track Loudness Adaptation enabled"
+                "Album Loudness Consistency Locked (uniform target LUFS)"
+                if on else "Dynamic Per-Track Loudness Adaptation enabled"
             )
         )
         lay.addWidget(self.chk_album_consistency, 0, 2)
 
         r2 = QHBoxLayout()
         r2.setSpacing(6)
-        btn_export_report = QPushButton("📊 Export Mastering Report (.csv)")
-        btn_export_report.setStyleSheet("padding: 1px 8px; font-size: 11px; font-weight: 700;")
+        btn_export_report = QPushButton("Export Mastering Report (.csv)")
         btn_export_report.clicked.connect(self._export_batch_quality_report)
         r2.addWidget(btn_export_report)
 
-        btn_suno_bridge = QPushButton("🌐 Open Suno Browser")
-        btn_suno_bridge.setStyleSheet("padding: 1px 8px; font-size: 11px; font-weight: 700;")
+        btn_suno_bridge = QPushButton("Open Suno Browser")
         btn_suno_bridge.clicked.connect(self.switch_to_suno_requested.emit)
         r2.addWidget(btn_suno_bridge)
         r2.addStretch(1)
@@ -2347,12 +1536,12 @@ class AudioMasteringView(QWidget):
         cards_row = QGridLayout()
         cards_row.setSpacing(6)
 
-        self.card_score = self._create_stat_card("Studio Score", "68 -> 91/100", "#16a34a")
-        self.card_lufs = self._create_stat_card("Loudness (LUFS)", "-13.6 -> -13.0", "#2563eb")
+        self.card_score = self._create_stat_card("Studio score", "68 → 91/100", "#16a34a")
+        self.card_lufs = self._create_stat_card("Loudness (LUFS)", "-13.6 → -13.0", "#2563eb")
         self.card_tp = self._create_stat_card("True Peak", "-0.2 dBTP", "#0284c7")
         self.card_bpm = self._create_stat_card("BPM / Key", "128 BPM | C# Major", "#7c3aed")
-        self.card_artifact = self._create_stat_card("Suno Artifact Idx", "30 / 100", "#d97706")
-        self.card_silence = self._create_stat_card("Silence Head / Tail", "0.12s / 0.00s", "#0d9488")
+        self.card_artifact = self._create_stat_card("Artifacts", "30 / 100", "#d97706")
+        self.card_silence = self._create_stat_card("Silence start / end", "0.12s / 0.00s", "#0d9488")
 
         for idx_c, c in enumerate([self.card_score, self.card_lufs, self.card_tp, self.card_bpm, self.card_artifact, self.card_silence]):
             cards_row.addWidget(c, idx_c // 3, idx_c % 3)
@@ -2367,14 +1556,12 @@ class AudioMasteringView(QWidget):
         left_col = QVBoxLayout()
         left_col.setSpacing(6)
 
-        issues_group = QGroupBox("Suno Artifacts && Issues")
-        issues_group.setStyleSheet("font-size: 10px; font-weight: 800;")
+        issues_group = QGroupBox("Issues found")
         ig_lay = QVBoxLayout(issues_group)
         ig_lay.setContentsMargins(6, 6, 6, 4)
         self.txt_issues = QTextEdit()
         self.txt_issues.setReadOnly(True)
-        self.txt_issues.setFixedHeight(46)
-        self.txt_issues.setStyleSheet("font-size: 11px; font-weight: 700; color: #d97706;")
+        self.txt_issues.setFixedHeight(84)
         self.txt_issues.setText(
             "[!] Inter-Sample Clipping / Hot Peaks (-0.2 dBTP, 0 clipped samples) --> Apply 4x True-Peak Brickwall Limiter\n"
             "[*] Muddy / Boxy Low-Mid Buildup 200-500Hz (Index 46/100) --> Surgical Parametric EQ cut around 250Hz & 500Hz"
@@ -2382,15 +1569,13 @@ class AudioMasteringView(QWidget):
         ig_lay.addWidget(self.txt_issues)
         left_col.addWidget(issues_group)
 
-        crit_group = QGroupBox("AI Mastering Engineer Critique")
-        crit_group.setStyleSheet("font-size: 10px; font-weight: 800;")
+        crit_group = QGroupBox("Engineer notes")
         cg_lay = QVBoxLayout(crit_group)
         cg_lay.setContentsMargins(6, 6, 6, 5)
         cg_lay.setSpacing(4)
 
         self.txt_critique = QTextEdit()
         self.txt_critique.setReadOnly(True)
-        self.txt_critique.setStyleSheet("font-size: 11px;")
         self.txt_critique.setText(
             "[Local Studio AI (Offline DSP + Music Intelligence)]\n"
             "• Track Profile: EDM / Dance Pop | 128 BPM | Key of C# Major | Mood: Vibrant, Euphoric & High-Energy.\n"
@@ -2403,12 +1588,9 @@ class AudioMasteringView(QWidget):
 
         act_btns = QHBoxLayout()
         act_btns.setSpacing(6)
-        self.btn_analyze_now = QPushButton("🤖 AI Analyze")
+        self.btn_analyze_now = QPushButton("Analyze again")
         self.btn_analyze_now.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_analyze_now.setFixedHeight(28)
-        self.btn_analyze_now.setStyleSheet(
-            "background: #2563eb; color: #ffffff; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 5px;"
-        )
         self.btn_analyze_now.clicked.connect(self._analyze_current_track)
         act_btns.addWidget(self.btn_analyze_now, stretch=1)
         cg_lay.addLayout(act_btns)
@@ -2417,28 +1599,22 @@ class AudioMasteringView(QWidget):
         mid_split.addLayout(left_col, stretch=3)
 
         # Right Column: Auto Title AI (Meaningful Song Title Generator)
-        title_group = QGroupBox("Auto Title AI")
-        title_group.setStyleSheet("font-size: 10px; font-weight: 800;")
+        title_group = QGroupBox("Title ideas")
         tg_lay = QVBoxLayout(title_group)
         tg_lay.setContentsMargins(8, 8, 8, 6)
         tg_lay.setSpacing(5)
 
         active_row = QHBoxLayout()
         active_row.setSpacing(5)
-        lbl_act = QLabel("Active Title:")
-        lbl_act.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_act = QLabel("Title")
         active_row.addWidget(lbl_act)
 
         self.txt_active_title = QLineEdit("Skyline Fever")
         self.txt_active_title.setMinimumWidth(60)
-        self.txt_active_title.setStyleSheet("font-size: 10px; font-weight: 700;")
         active_row.addWidget(self.txt_active_title, stretch=1)
 
-        self.btn_apply_title = QPushButton("Apply Title")
+        self.btn_apply_title = QPushButton("Apply")
         self.btn_apply_title.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_apply_title.setStyleSheet(
-            "background: #2563eb; color: #ffffff; font-weight: 800; font-size: 11px; padding: 3px 8px; border-radius: 5px;"
-        )
         self.btn_apply_title.clicked.connect(self._apply_active_title_to_track)
         active_row.addWidget(self.btn_apply_title)
         tg_lay.addLayout(active_row)
@@ -2447,20 +1623,16 @@ class AudioMasteringView(QWidget):
             "Crafted from musical key (C# Major), tempo (128 BPM), and vibrant, euphoric & high-energy atmosphere."
         )
         self.lbl_title_craft_desc.setWordWrap(True)
+        self.lbl_title_craft_desc.setProperty("modernHint", True)
         self.lbl_title_craft_desc.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_title_craft_desc.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 600;")
         tg_lay.addWidget(self.lbl_title_craft_desc)
 
         # 5-Item Visible Clickable ListWidget (All 5 titles visible at once with zero scrollbar!)
         self.list_ai_titles = QListWidget()
-        self.list_ai_titles.setFixedHeight(86)
+        self.list_ai_titles.setFixedHeight(166)
         self.list_ai_titles.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_ai_titles.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_ai_titles.setSpacing(0)
-        self.list_ai_titles.setStyleSheet(
-            "QListWidget { font-size: 11px; font-weight: 600; padding: 1px; } "
-            "QListWidget::item { height: 16px; padding: 0px 4px; margin: 0px; }"
-        )
         default_titles = [
             "★ [Best AI Pick] Skyline Fever",
             "2. Electric Paradise",
@@ -2480,14 +1652,12 @@ class AudioMasteringView(QWidget):
         self.list_ai_titles.itemDoubleClicked.connect(lambda _: self._apply_active_title_to_track())
         tg_lay.addWidget(self.list_ai_titles)
 
-        lbl_heard = QLabel("Heard Lyrics / Musical Theme:")
-        lbl_heard.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_heard = QLabel("Lyrics or theme heard")
         tg_lay.addWidget(lbl_heard)
 
         self.txt_musical_theme = QTextEdit()
-        self.txt_musical_theme.setFixedHeight(34)
+        self.txt_musical_theme.setFixedHeight(56)
         self.txt_musical_theme.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.txt_musical_theme.setStyleSheet("font-size: 11px;")
         self.txt_musical_theme.setText("Genre: EDM / Dance Pop | Mood: Vibrant, Euphoric & High-Energy")
         tg_lay.addWidget(self.txt_musical_theme)
 
@@ -2499,16 +1669,14 @@ class AudioMasteringView(QWidget):
         card = QFrame()
         card.setObjectName("masterStatCard")
         c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(8, 5, 8, 5)
+        c_layout.setContentsMargins(12, 8, 12, 8)
         c_layout.setSpacing(2)
 
         lbl_t = QLabel(title)
         lbl_t.setObjectName("statTitleLabel")
-        lbl_t.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
 
         lbl_v = QLabel(val)
         lbl_v.setObjectName("valLabel")
-        lbl_v.setStyleSheet(f"font-size: 12px; font-weight: 900; color: {color_hex};")
 
         c_layout.addWidget(lbl_t)
         c_layout.addWidget(lbl_v)
@@ -2526,7 +1694,6 @@ class AudioMasteringView(QWidget):
         top_row.setHorizontalSpacing(5)
         top_row.setVerticalSpacing(2)
         lbl_eq_title = QLabel("PEQ2 — 7-Band Curve")
-        lbl_eq_title.setStyleSheet("font-size: 11px; font-weight: 800; color: #0284c7;")
 
         r1 = QHBoxLayout()
         r1.setSpacing(6)
@@ -2543,7 +1710,7 @@ class AudioMasteringView(QWidget):
         top_row.addLayout(r1, 0, 0, 1, 4)
 
         top_row.addWidget(QLabel("Mode:"), 1, 0)
-        self.combo_eq_mode = QComboBox()
+        self.combo_eq_mode = PlainCombo()
         self.combo_eq_mode.addItems([
             "Stereo (L+R)",
             "Dual M/S (Vocal M + Wide S)",
@@ -2556,7 +1723,7 @@ class AudioMasteringView(QWidget):
         top_row.addWidget(self.combo_eq_mode, 1, 1)
 
         top_row.addWidget(QLabel("Preset:"), 1, 2)
-        self.combo_eq_preset = QComboBox()
+        self.combo_eq_preset = PlainCombo()
         self.combo_eq_preset.addItems([
             "Suno AI De-Box & Air (Default)",
             "Vocal Forward & Presence",
@@ -2573,20 +1740,20 @@ class AudioMasteringView(QWidget):
         ref_bar = QHBoxLayout()
         ref_bar.setContentsMargins(0, 0, 0, 0)
         ref_bar.setSpacing(5)
-        self.combo_comm_ref_target = QComboBox()
+        self.combo_comm_ref_target = PlainCombo()
         self.combo_comm_ref_target.addItems(list(COMMERCIAL_REFERENCE_TARGETS.keys()))
         self.combo_comm_ref_target.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_comm_ref_target.setMinimumContentsLength(10)
         self.combo_comm_ref_target.setToolTip("Commercial Studio Reference Spectral Target (7-Band EQ + Tilt + Stereo Width)")
         ref_bar.addWidget(self.combo_comm_ref_target, stretch=1)
 
-        self.btn_match_comm_ref = QPushButton("🎯 Match Genre Ref")
+        self.btn_match_comm_ref = QPushButton("Match Genre Ref")
         self.btn_match_comm_ref.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_match_comm_ref.setToolTip("Analyze current track against selected commercial genre reference curve and auto-set EQ, Tilt & Width")
         self.btn_match_comm_ref.clicked.connect(self._match_commercial_genre_reference)
         ref_bar.addWidget(self.btn_match_comm_ref)
 
-        self.btn_match_ref_file = QPushButton("📂 Match Song")
+        self.btn_match_ref_file = QPushButton("Match Song")
         self.btn_match_ref_file.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_match_ref_file.setToolTip("Load any commercial .mp3/.wav hit song as a custom reference track")
         self.btn_match_ref_file.clicked.connect(self._match_reference_track)
@@ -2640,7 +1807,7 @@ class AudioMasteringView(QWidget):
         fl26_eq.addWidget(self.lbl_tilt_eq)
 
         fl26_eq.addWidget(QLabel("M/S EQ:"))
-        self.combo_ms_eq_preset = QComboBox()
+        self.combo_ms_eq_preset = PlainCombo()
         self.combo_ms_eq_preset.addItems(list(MS_EQ_PRESETS))
         self.combo_ms_eq_preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_ms_eq_preset.setMinimumContentsLength(12)
@@ -2749,7 +1916,6 @@ class AudioMasteringView(QWidget):
         vlayout.setContentsMargins(8, 6, 8, 6)
         vlayout.setSpacing(8)
         g_vox = QGroupBox("Human Voice Chain")
-        g_vox.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_vox = QGridLayout(g_vox)
         l_vox.setContentsMargins(6, 5, 6, 4)
         l_vox.setVerticalSpacing(4)
@@ -2761,7 +1927,6 @@ class AudioMasteringView(QWidget):
 
         # Left Group: Surgical Suno De-AI Processors
         g_deai = QGroupBox("Cleanup && Tone")
-        g_deai.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_deai = QGridLayout(g_deai)
         l_deai.setContentsMargins(6, 4, 6, 4)
         l_deai.setVerticalSpacing(1)
@@ -2814,9 +1979,9 @@ class AudioMasteringView(QWidget):
         l_deai.addWidget(QLabel("FL Soundgoodizer:"), 5, 0)
         sg_row = QHBoxLayout()
         sg_row.setSpacing(4)
-        self.combo_soundgoodizer_mode = QComboBox()
+        self.combo_soundgoodizer_mode = PlainCombo()
         self.combo_soundgoodizer_mode.addItems(["A (Pop Bright)", "B (Warm Punch)", "C (Club Slam)", "D (Vocal Air)"])
-        self.combo_soundgoodizer_mode.setFixedWidth(96)
+        self.combo_soundgoodizer_mode.setFixedWidth(140)
         self.slider_soundgoodizer = QSlider(Qt.Orientation.Horizontal)
         self.slider_soundgoodizer.setRange(0, 100)
         self.slider_soundgoodizer.setValue(22)
@@ -2833,9 +1998,6 @@ class AudioMasteringView(QWidget):
         self.btn_toggle_adv_deai.setCheckable(True)
         self.btn_toggle_adv_deai.setChecked(False)
         self.btn_toggle_adv_deai.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_adv_deai.setStyleSheet(
-            "text-align: left; border: none; background: transparent; font-size: 11px; font-weight: 800; padding: 4px 2px;"
-        )
         l_deai.addWidget(self.btn_toggle_adv_deai, 6, 0, 1, 3)
 
         self.adv_deai_drawer = QWidget()
@@ -2951,7 +2113,6 @@ class AudioMasteringView(QWidget):
 
         # Right Group: FL Studio Maximus 3-Band Dynamics & Human Voice Naturalizer
         g_mb = QGroupBox("Maximus 3-Band Dynamics")
-        g_mb.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_mb = QGridLayout(g_mb)
         l_mb.setContentsMargins(6, 5, 6, 4)
         l_mb.setVerticalSpacing(1)
@@ -2962,7 +2123,7 @@ class AudioMasteringView(QWidget):
         l_mb.addWidget(self.maximus_widget, 0, 0, 1, 3)
 
         l_vox.addWidget(QLabel("Human Voice Preset:"), 0, 0)
-        self.combo_human_voice_preset = QComboBox()
+        self.combo_human_voice_preset = PlainCombo()
         # Default preset first in the list, then the rest in their usual order
         _hv_names = list(HUMAN_VOICE_BYPASS_PRESETS.keys())
         if self.DEFAULT_HUMAN_VOICE_PRESET in _hv_names:
@@ -3002,7 +2163,7 @@ class AudioMasteringView(QWidget):
         l_vox.addWidget(QLabel("Studio Mic / Air:"), 2, 0)
         mic_row = QHBoxLayout()
         mic_row.setSpacing(5)
-        self.combo_mic_profile = QComboBox()
+        self.combo_mic_profile = PlainCombo()
         self.combo_mic_profile.addItems(list(MIC_VOICE_PROFILES.keys()))
         self.combo_mic_profile.setToolTip("Classic studio condenser / dynamic / ribbon mic & tube coloration curve")
         self.slider_breath_air = QSlider(Qt.Orientation.Horizontal)
@@ -3044,9 +2205,9 @@ class AudioMasteringView(QWidget):
         self.slider_maximus_sat.setMinimumWidth(58)
         self.slider_maximus_sat.setValue(25)
         self.slider_maximus_sat.setToolTip("Maximus Tape/Soft Band Saturation %")
-        self.combo_maximus_solo = QComboBox()
+        self.combo_maximus_solo = PlainCombo()
         self.combo_maximus_solo.addItems(["Full", "LOW", "MID", "HIGH"])
-        self.combo_maximus_solo.setFixedWidth(56)
+        self.combo_maximus_solo.setFixedWidth(84)
         for sp in (self.spin_max_low_th, self.spin_max_mid_th, self.spin_max_high_th):
             sp.valueChanged.connect(self._sync_maximus_widget)
         self.combo_maximus_solo.currentTextChanged.connect(self._sync_maximus_widget)
@@ -3110,9 +2271,8 @@ class AudioMasteringView(QWidget):
             sp.setSuffix("dB")
             sp.setToolTip(tip_s)
             stem_row.addWidget(sp, s_idx // 2, s_idx % 2)
-        btn_stem_reset = QPushButton("0dB")
-        btn_stem_reset.setFixedWidth(40)
-        btn_stem_reset.setStyleSheet("padding: 2px 4px; font-size: 11px; font-weight: 800;")
+        btn_stem_reset = QPushButton("Reset")
+        btn_stem_reset.setMaximumWidth(80)
         btn_stem_reset.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_stem_reset.setToolTip("Reset all 4 stem balance faders to 0.0 dB")
         btn_stem_reset.clicked.connect(self._reset_4stem_faders)
@@ -3124,9 +2284,6 @@ class AudioMasteringView(QWidget):
         self.btn_toggle_adv_mb.setCheckable(True)
         self.btn_toggle_adv_mb.setChecked(False)
         self.btn_toggle_adv_mb.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_adv_mb.setStyleSheet(
-            "text-align: left; border: none; background: transparent; font-size: 11px; font-weight: 800; padding: 4px 2px;"
-        )
         l_mb.addWidget(self.btn_toggle_adv_mb, 7, 0, 1, 3)
 
         self.adv_mb_drawer = QWidget()
@@ -3161,7 +2318,7 @@ class AudioMasteringView(QWidget):
         adv_vox_lay.addWidget(QLabel("Persona / Guide:"), 1, 0)
         vp_row = QHBoxLayout()
         vp_row.setSpacing(4)
-        self.combo_voice_character = QComboBox()
+        self.combo_voice_character = PlainCombo()
         self.combo_voice_character.addItems(list(VOICE_BYPASS_PROFILES.keys()))
         self.combo_voice_character.setCurrentText("Natural (No Shift)")
         self.combo_voice_character.setToolTip("Transform AI vocal-tract resonance & larynx grit into an organic studio voice persona")
@@ -3170,10 +2327,9 @@ class AudioMasteringView(QWidget):
         self.slider_vocal_formant.setValue(0)
         self.slider_vocal_formant.setMaximumWidth(62)
         self.slider_vocal_formant.setToolTip("Vocal-Tract Formant Shift (-40 darker chest <-> +40 brighter air)")
-        self.btn_voice_guide = QPushButton("🎤 Guide")
+        self.btn_voice_guide = QPushButton("Guide")
         self.btn_voice_guide.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_voice_guide.setFixedHeight(24)
-        self.btn_voice_guide.setStyleSheet("font-size: 11px; font-weight: 800; padding: 1px 6px;")
+        self.btn_voice_guide.setFixedHeight(28)
         self.btn_voice_guide.setToolTip("Load a recorded human or RVC vocal .wav stem to transfer real envelope & voice timbre (click when loaded to clear)")
         self.btn_voice_guide.clicked.connect(self._toggle_human_voice_guide)
         self.slider_voice_guide_blend = QSlider(Qt.Orientation.Horizontal)
@@ -3244,9 +2400,6 @@ class AudioMasteringView(QWidget):
         self.btn_toggle_adv_vox = QPushButton("▸  Advanced: Texture, Persona && Formant")
         self.btn_toggle_adv_vox.setCheckable(True)
         self.btn_toggle_adv_vox.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_adv_vox.setStyleSheet(
-            "text-align: left; border: none; background: transparent; font-size: 11px; font-weight: 800; padding: 4px 2px;"
-        )
         l_vox.addWidget(self.btn_toggle_adv_vox, 5, 0, 1, 3)
         adv_vox_lay.setColumnStretch(1, 1)
         self.adv_vox_drawer.setVisible(False)
@@ -3265,8 +2418,7 @@ class AudioMasteringView(QWidget):
         nv_row = QHBoxLayout()
         lbl_nv = QLabel("Replace or record the lead vocal, split stems and remix in New Voice Studio.")
         lbl_nv.setWordWrap(True)
-        lbl_nv.setStyleSheet("font-size: 11px; color: #94a3b8;")
-        btn_nv = QPushButton("🎙️ Open New Voice Studio")
+        btn_nv = QPushButton("Open New Voice Studio")
         btn_nv.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_nv.clicked.connect(self._open_new_voice_window)
         nv_row.addWidget(lbl_nv, stretch=1)
@@ -3317,10 +2469,10 @@ class AudioMasteringView(QWidget):
         master = self.current_master_path if (self.current_master_path and Path(self.current_master_path).is_file()) else ""
         original = self.current_input_path if (self.current_input_path and Path(self.current_input_path).is_file()) else ""
         if not (master or original):
-            self.lbl_status.setText("📡 Load a track first, then open Platform Loudness Preview.")
+            self.lbl_status.setText("Load a track first, then open Platform Loudness Preview.")
             return
         if not master:
-            self.lbl_status.setText("📡 No master yet: showing how the original plays. Press ⚡ Master to compare.")
+            self.lbl_status.setText("No master yet: showing how the original plays. Press Master to compare.")
         tr = self.tracks[self.current_track_idx] if 0 <= self.current_track_idx < len(self.tracks) else {}
         self.platform_preview_dialog = PlatformPreviewDialog(
             self, master_path=master or original, original_path=original if master else None,
@@ -3336,12 +2488,12 @@ class AudioMasteringView(QWidget):
         self.combo_monitor_mode.blockSignals(True)
         self.combo_monitor_mode.setCurrentText(plat.monitor_mode)
         self.combo_monitor_mode.blockSignals(False)
-        self.lbl_status.setText(f"🎧 Preparing {('master' if mastered else 'original')} as heard on {plat.name}…")
+        self.lbl_status.setText(f"Preparing {('master' if mastered else 'original')} as heard on {plat.name}…")
         QApplication.processEvents()
         self._set_ab_mode(mastered)
         self.player.play()
         self.lbl_status.setText(
-            f"🎧 {('B: Master' if self.is_ab_mastered else 'A: Original')} as heard on {plat.name} "
+            f"{('B: Master' if self.is_ab_mastered else 'A: Original')} as heard on {plat.name} "
             f"({plat.codec_label}, {platform_preview.RULE_TEXT[plat.rule]}). Monitor ▾ → Stereo to go back."
         )
 
@@ -3378,7 +2530,6 @@ class AudioMasteringView(QWidget):
 
         # Left Group: Stereo Imaging, Fruity Convolver IR & Wave Candy Vectorscope
         g_st = QGroupBox("Mid-Side Imager, Fruity Convolver IR && Wave Candy")
-        g_st.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_st = QGridLayout(g_st)
         l_st.setContentsMargins(8, 10, 8, 8)
         l_st.setVerticalSpacing(5)
@@ -3394,12 +2545,10 @@ class AudioMasteringView(QWidget):
 
         l_st.addWidget(QLabel("Convolver IR Preset:"), 1, 0)
         conv_row = QHBoxLayout()
-        self.combo_convolver_preset = QComboBox()
+        self.combo_convolver_preset = PlainCombo()
         self.combo_convolver_preset.addItems(CONVOLVER_PRESETS)
         self.combo_convolver_preset.currentTextChanged.connect(self._on_convolver_preset_changed)
         self.btn_browse_ir = QPushButton("IR...")
-        self.btn_browse_ir.setFixedWidth(44)
-        self.btn_browse_ir.setStyleSheet("padding: 2px 6px; font-size: 11px; font-weight: 700;")
         self.btn_browse_ir.setToolTip("Load custom stereo .WAV Impulse Response for Fruity Convolver")
         self.btn_browse_ir.clicked.connect(self._browse_custom_ir)
         conv_row.addWidget(self.combo_convolver_preset, stretch=1)
@@ -3492,7 +2641,6 @@ class AudioMasteringView(QWidget):
 
         # Right Group: Precision Auto-Trim Silence & Fade Designer
         g_tr = QGroupBox("Precision Auto-Trim Silence && Fade Designer")
-        g_tr.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_tr = QGridLayout(g_tr)
         l_tr.setContentsMargins(8, 10, 8, 8)
         l_tr.setVerticalSpacing(6)
@@ -3593,7 +2741,6 @@ class AudioMasteringView(QWidget):
 
         # Left Group: 4x Lookahead Fruity Limiter + Transient Processor
         g_lim = QGroupBox("Fruity 4x Lookahead Limiter && Transient Processor")
-        g_lim.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_lim = QGridLayout(g_lim)
         l_lim.setContentsMargins(8, 10, 8, 8)
         l_lim.setVerticalSpacing(5)
@@ -3602,7 +2749,7 @@ class AudioMasteringView(QWidget):
         l_lim.addWidget(self.limiter_graph, 0, 0, 1, 2)
 
         l_lim.addWidget(QLabel("Platform Target:"), 1, 0)
-        self.combo_target_preset = QComboBox()
+        self.combo_target_preset = PlainCombo()
         self.combo_target_preset.addItems(list(MASTERING_TARGETS.keys()))
         self.combo_target_preset.currentTextChanged.connect(self._on_target_preset_changed)
         l_lim.addWidget(self.combo_target_preset, 1, 1)
@@ -3610,7 +2757,7 @@ class AudioMasteringView(QWidget):
         l_lim.addWidget(QLabel("Ceiling & Envelope:"), 2, 0)
         lim_row = QHBoxLayout()
         lim_row.setSpacing(5)
-        self.combo_ceiling = QComboBox()
+        self.combo_ceiling = PlainCombo()
         self.combo_ceiling.addItems([
             "-1.2 dBTP (YouTube Opus / Apple AAC Safe)",
             "-1.0 dBTP (Spotify / Apple / Suno Pro)",
@@ -3715,7 +2862,7 @@ class AudioMasteringView(QWidget):
         emp_row = QGridLayout()
         emp_row.setHorizontalSpacing(5)
         emp_row.setVerticalSpacing(2)
-        self.combo_emphasis_mode = QComboBox()
+        self.combo_emphasis_mode = PlainCombo()
         self.combo_emphasis_mode.addItems(["Off (Classic Lookahead)"] + list(EMPHASIS_LIMITER_MODES.keys()))
         self.combo_emphasis_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_emphasis_mode.setMinimumContentsLength(12)
@@ -3749,33 +2896,24 @@ class AudioMasteringView(QWidget):
 
         # Right Group: Direct Export & Ecosystem Bridges
         g_exp = QGroupBox("Reference Track Matcher && Studio Export Bridges")
-        g_exp.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_exp = QVBoxLayout(g_exp)
         l_exp.setContentsMargins(8, 10, 8, 8)
         l_exp.setSpacing(5)
 
         ref_row = QHBoxLayout()
-        self.btn_load_ref_track = QPushButton("🎯 Match Reference (.mp3/.wav)")
+        self.btn_load_ref_track = QPushButton("Match Reference (.mp3/.wav)")
         self.btn_load_ref_track.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_load_ref_track.setStyleSheet(
-            "background: #7c3aed; color: white; font-weight: 800; font-size: 11px; padding: 4px 8px; border-radius: 4px;"
-        )
         self.btn_load_ref_track.clicked.connect(self._match_reference_track)
         ref_row.addWidget(self.btn_load_ref_track, stretch=1)
-        self.btn_clear_ref_track = QPushButton("✕ Clear")
-        self.btn_clear_ref_track.setFixedWidth(56)
+        self.btn_clear_ref_track = QPushButton("Clear")
         self.btn_clear_ref_track.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear_ref_track.setToolTip("Clear loaded reference track EQ/LUFS curve overlay")
-        self.btn_clear_ref_track.setStyleSheet(
-            "font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 4px;"
-        )
         self.btn_clear_ref_track.clicked.connect(self._clear_reference_track)
         ref_row.addWidget(self.btn_clear_ref_track)
         l_exp.addLayout(ref_row)
 
         self.lbl_ref_match_status = QLabel("Reference Target: Built-in Suno Pro Curve (-13.0 LUFS / -1.0 dBTP)")
         self.lbl_ref_match_status.setWordWrap(True)
-        self.lbl_ref_match_status.setStyleSheet("font-size: 11px; color: #0284c7; font-weight: 700;")
         l_exp.addWidget(self.lbl_ref_match_status)
 
         meta_row = QHBoxLayout()
@@ -3791,35 +2929,29 @@ class AudioMasteringView(QWidget):
 
         exp_row1 = QHBoxLayout()
         exp_row1.setSpacing(6)
-        self.btn_exp_wav = QPushButton("💾 Export 24b WAV")
+        self.btn_exp_wav = QPushButton("Export 24b WAV")
         self.btn_exp_wav.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_exp_wav.setFixedHeight(28)
-        self.btn_exp_wav.setStyleSheet(
-            "background: #16a34a; color: white; font-weight: 800; font-size: 11px; padding: 4px 10px; border-radius: 5px;"
-        )
         self.btn_exp_wav.clicked.connect(lambda: self._export_format("wav"))
         exp_row1.addWidget(self.btn_exp_wav, stretch=1)
 
-        self.btn_export_more = QPushButton("📦 Export More ▾")
+        self.btn_export_more = QPushButton("Export More ▾")
         self.btn_export_more.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_more.setFixedHeight(28)
         self.btn_export_more.setToolTip("Export 320k MP3, Instrumental Backing WAV, 4 Stems, MIDI Pack, 30s Hook, or Quality CSV")
-        self.btn_export_more.setStyleSheet(
-            "background: #2563eb; color: white; font-weight: 800; font-size: 11px; padding: 4px 10px; border-radius: 5px;"
-        )
         exp_menu = QMenu(self)
         self.export_more_menu = exp_menu
-        act_mp3 = QAction("🎵 Export 320k MP3 (Streaming)", self)
+        act_mp3 = QAction("Export 320k MP3 (Streaming)", self)
         act_mp3.triggered.connect(lambda: self._export_format("mp3"))
-        act_inst = QAction("🎤 Export Instrumental Backing WAV", self)
+        act_inst = QAction("Export Instrumental Backing WAV", self)
         act_inst.triggered.connect(self._export_instrumental_backing_wav)
-        self._act_sep_stems = QAction("🎛️ Separate 4 Stems (Vocals / Drums / Bass / Other)", self)
+        self._act_sep_stems = QAction("Separate 4 Stems (Vocals / Drums / Bass / Other)", self)
         self._act_sep_stems.triggered.connect(self._isolate_4_stems)
-        self._act_stems_midi = QAction("🎹 Extract MIDI Stems Pack (.mid)", self)
+        self._act_stems_midi = QAction("Extract MIDI Stems Pack (.mid)", self)
         self._act_stems_midi.triggered.connect(self._export_stems_to_midi_pack)
-        act_hook = QAction("🎬 Export 30s Social Hook (.wav)", self)
+        act_hook = QAction("Export 30s Social Hook (.wav)", self)
         act_hook.triggered.connect(self._export_30s_social_hook_clip)
-        act_csv = QAction("📊 Export Batch Quality Report (.csv)", self)
+        act_csv = QAction("Export Batch Quality Report (.csv)", self)
         act_csv.triggered.connect(self._export_batch_quality_report)
         for act in (act_mp3, act_inst):
             exp_menu.addAction(act)
@@ -3833,9 +2965,8 @@ class AudioMasteringView(QWidget):
         exp_row1.addWidget(self.btn_export_more, stretch=1)
         l_exp.addLayout(exp_row1)
 
-        lbl_vox_hint = QLabel("💡 Need to record live vocals, overdub guitar, or 1-click Cover? See Tab 7 → 🎙️ New Voice Studio.")
+        lbl_vox_hint = QLabel("Need to record live vocals, overdub guitar, or 1-click Cover? See Tab 7 → New Voice Studio.")
         lbl_vox_hint.setWordWrap(True)
-        lbl_vox_hint.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 600;")
         l_exp.addWidget(lbl_vox_hint)
 
         l_exp.addStretch(1)
@@ -3852,14 +2983,13 @@ class AudioMasteringView(QWidget):
 
         # Left Group: Target Distributor Selector & Live Automated QC Compliance Matrix
         g_qc = QGroupBox("All-25 Music Distribution Target && Automated QC Check")
-        g_qc.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_qc = QVBoxLayout(g_qc)
         l_qc.setContentsMargins(8, 10, 8, 8)
         l_qc.setSpacing(5)
 
         dist_row = QHBoxLayout()
         dist_row.addWidget(QLabel("Target Distributor:"))
-        self.combo_distributor = QComboBox()
+        self.combo_distributor = PlainCombo()
         self.combo_distributor.addItems(list(DISTRIBUTOR_SPECS.keys()))
         self.combo_distributor.currentTextChanged.connect(self._on_distributor_changed)
         dist_row.addWidget(self.combo_distributor, stretch=1)
@@ -3869,7 +2999,6 @@ class AudioMasteringView(QWidget):
             "Spec: -14.0 LUFS | <= -1.0 dBTP | 44.1kHz 24-bit WAV | Art: 3000x3000 RGB JPG/PNG"
         )
         self.lbl_distro_spec.setWordWrap(True)
-        self.lbl_distro_spec.setStyleSheet("font-size: 11px; color: #0284c7; font-weight: 700;")
         l_qc.addWidget(self.lbl_distro_spec)
 
         self.txt_distro_qc = QTextEdit()
@@ -3883,36 +3012,31 @@ class AudioMasteringView(QWidget):
         )
         l_qc.addWidget(self.txt_distro_qc, stretch=1)
 
-        btn_qc = QPushButton("🛡️ Run 25-Distro Compliance QC")
+        btn_qc = QPushButton("Run 25-Distro Compliance QC")
         btn_qc.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_qc.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: 800; font-size: 11px; padding: 4px 8px; border-radius: 4px;")
         btn_qc.clicked.connect(self._run_distro_qc_check)
         l_qc.addWidget(btn_qc)
 
         pro_row = QHBoxLayout()
         pro_row.setSpacing(4)
-        self.btn_codec_stress = QPushButton("🎧 Codec")
+        self.btn_codec_stress = QPushButton("Codec")
         self.btn_codec_stress.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_codec_stress.setToolTip("Round-trip test rendered master through Spotify 160k Ogg, Apple 256k AAC & TikTok 128k AAC for Post-Codec True-Peak overshoot")
-        self.btn_codec_stress.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: 800; font-size: 11px; padding: 4px 4px; border-radius: 4px;")
         self.btn_codec_stress.clicked.connect(self._run_streaming_codec_stress_test)
 
-        self.btn_album_continuity = QPushButton("💿 Glue")
+        self.btn_album_continuity = QPushButton("Glue")
         self.btn_album_continuity.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_album_continuity.setToolTip("Compute Perceived Album Loudness Curve (ballads vs peaks) + 25% Cross-Track Tonal Glue across the queue")
-        self.btn_album_continuity.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: 800; font-size: 11px; padding: 4px 4px; border-radius: 4px;")
         self.btn_album_continuity.clicked.connect(self._apply_album_continuity_plan)
 
-        self.btn_export_30s_hook = QPushButton("🎬 30s Hook")
+        self.btn_export_30s_hook = QPushButton("30s Hook")
         self.btn_export_30s_hook.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_30s_hook.setToolTip("Auto-detect peak 30-second RMS Chorus/Drop and export clean 24-bit WAV clip for TikTok/Reels/Shorts")
-        self.btn_export_30s_hook.setStyleSheet("background: #b45309; color: #ffffff; font-weight: 800; font-size: 11px; padding: 4px 4px; border-radius: 4px;")
         self.btn_export_30s_hook.clicked.connect(self._export_30s_social_hook_clip)
 
-        self.btn_export_qc_cert = QPushButton("📄 Cert")
+        self.btn_export_qc_cert = QPushButton("Cert")
         self.btn_export_qc_cert.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_qc_cert.setToolTip("Export Visual Before -> After Mastering QC Certificate (.html, printable to PDF)")
-        self.btn_export_qc_cert.setStyleSheet("background: #7c3aed; color: #ffffff; font-weight: 800; font-size: 11px; padding: 4px 5px; border-radius: 4px;")
         self.btn_export_qc_cert.clicked.connect(self._export_mastering_qc_certificate)
 
         pro_row.addWidget(self.btn_codec_stress)
@@ -3925,7 +3049,6 @@ class AudioMasteringView(QWidget):
 
         # Right Group: DDEX Release Credits & 1-Click Distribution Pack Builder
         g_rel = QGroupBox("DDEX Release Metadata && 1-Click Delivery Pack")
-        g_rel.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_rel = QGridLayout(g_rel)
         l_rel.setContentsMargins(6, 5, 6, 4)
         l_rel.setVerticalSpacing(2)
@@ -3951,12 +3074,12 @@ class AudioMasteringView(QWidget):
         l_rel.addLayout(code_row, 1, 1)
 
         l_rel.addWidget(QLabel("Advisory & Sync:"), 2, 0)
-        self.combo_dist_explicit = QComboBox()
+        self.combo_dist_explicit = PlainCombo()
         self.combo_dist_explicit.addItems(["Clean (Radio / All Stores)", "Explicit (Parental Advisory)", "Instrumental (Sync Ready)"])
         l_rel.addWidget(self.combo_dist_explicit, 2, 1)
 
         l_rel.addWidget(QLabel("AI Disclosure / Rights:"), 3, 0)
-        self.combo_dist_ai_disclosure = QComboBox()
+        self.combo_dist_ai_disclosure = PlainCombo()
         self.combo_dist_ai_disclosure.addItems([
             "AI-Assisted (Paid Commercial License)",
             "Human Vocal + AI Instrumental (Hybrid)",
@@ -3978,13 +3101,10 @@ class AudioMasteringView(QWidget):
         )
         l_rel.addWidget(self.txt_dist_license_ref, 4, 1)
 
-        self.btn_build_distro_pack = QPushButton("🚀 Master && Export Pack (24b/16b/Sync)")
+        self.btn_build_distro_pack = QPushButton("Master && Export Pack (24b/16b/Sync)")
         self.btn_build_distro_pack.setToolTip("Master and export full distribution pack (24-bit + 16-bit WAV + Sync + DDEX)")
         self.btn_build_distro_pack.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_build_distro_pack.setFixedHeight(24)
-        self.btn_build_distro_pack.setStyleSheet(
-            "background: #16a34a; color: #ffffff; font-weight: 900; font-size: 11px; padding: 2px 8px; border-radius: 5px;"
-        )
+        self.btn_build_distro_pack.setFixedHeight(28)
         self.btn_build_distro_pack.clicked.connect(self._build_distribution_release_pack)
         l_rel.addWidget(self.btn_build_distro_pack, 5, 0, 1, 2)
 
@@ -3992,23 +3112,20 @@ class AudioMasteringView(QWidget):
         distro_send_row = QHBoxLayout()
         distro_send_row.setSpacing(5)
 
-        self.btn_send_distro_menu = QPushButton("🚀 Send to Mode 7 Distro ▾")
+        self.btn_send_distro_menu = QPushButton("Send to Mode 7 Distro ▾")
         self.btn_send_distro_menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_send_distro_menu.setFixedHeight(25)
-        self.btn_send_distro_menu.setStyleSheet(
-            "background: #0284c7; color: #ffffff; font-weight: 900; font-size: 11px; padding: 2px 8px; border-radius: 5px;"
-        )
+        self.btn_send_distro_menu.setFixedHeight(28)
         self.btn_send_distro_menu.setToolTip(
             "Send Single, Album/EP, Append Track, or Keep Silently in Persistent Upload Vault"
         )
         distro_menu = QMenu(self)
-        act_d_single = QAction("🎵 Send Active Track as Single ➔ Mode 7", self)
+        act_d_single = QAction("Send Active Track as Single → Mode 7", self)
         act_d_single.triggered.connect(lambda: self._send_queue_to_distro_tab(release_mode="single", append=False))
-        act_d_album = QAction("💿 Send Checked Tracks as Album / EP ➔ Mode 7", self)
+        act_d_album = QAction("Send Checked Tracks as Album / EP → Mode 7", self)
         act_d_album.triggered.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=False))
-        act_d_append = QAction("➕ Add Active Track to Mode 7 Album", self)
+        act_d_append = QAction("Add Active Track to Mode 7 Album", self)
         act_d_append.triggered.connect(lambda: self._send_queue_to_distro_tab(release_mode="album", append=True))
-        act_d_keep = QAction("📌 Keep Silently && Queue in Vault", self)
+        act_d_keep = QAction("Keep Silently && Queue in Vault", self)
         act_d_keep.triggered.connect(lambda: self.keep_active_for_upload(queue_mode7=True))
         distro_menu.addAction(act_d_single)
         distro_menu.addAction(act_d_album)
@@ -4018,18 +3135,16 @@ class AudioMasteringView(QWidget):
         self.btn_send_distro_menu.setMenu(distro_menu)
         distro_send_row.addWidget(self.btn_send_distro_menu, stretch=2)
 
-        self.btn_open_kept_vault = QPushButton("📂 Vault")
+        self.btn_open_kept_vault = QPushButton("Vault")
         self.btn_open_kept_vault.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_open_kept_vault.setFixedHeight(25)
-        self.btn_open_kept_vault.setStyleSheet("font-weight: 800; font-size: 11px; padding: 2px 8px; border-radius: 5px;")
+        self.btn_open_kept_vault.setFixedHeight(28)
         self.btn_open_kept_vault.setToolTip("Open ~/.lyric_ai_writer/upload_ready containing all kept upload-ready masters")
         self.btn_open_kept_vault.clicked.connect(lambda: self._open_kept_track_folder(self.current_track_idx))
         distro_send_row.addWidget(self.btn_open_kept_vault, stretch=1)
         l_rel.addLayout(distro_send_row, 6, 0, 1, 2)
 
-        self.lbl_vault_summary = QLabel("📦 Upload-Ready Vault: 0 Ready • 0 Staged • 0 Uploaded")
+        self.lbl_vault_summary = QLabel("Upload-Ready Vault: 0 Ready • 0 Staged • 0 Uploaded")
         self.lbl_vault_summary.setWordWrap(True)
-        self.lbl_vault_summary.setStyleSheet("font-size: 11px; font-weight: 700; color: #10b981;")
         l_rel.addWidget(self.lbl_vault_summary, 7, 0, 1, 2)
 
         layout.addWidget(g_rel)
@@ -4053,7 +3168,7 @@ class AudioMasteringView(QWidget):
         l_cfg.setVerticalSpacing(4)
 
         l_cfg.addWidget(QLabel("Voice Engine:"), 0, 0)
-        self.combo_nv_backend = QComboBox()
+        self.combo_nv_backend = PlainCombo()
         self.combo_nv_backend.addItems([
             "Offline Studio Voice Morph (Built-In • Free)",
             "Local RVC v2 / Applio (.pth Model)",
@@ -4066,11 +3181,11 @@ class AudioMasteringView(QWidget):
         l_cfg.addWidget(QLabel("New Singer Voice:"), 1, 0)
         nv_prof_row = QHBoxLayout()
         nv_prof_row.setSpacing(5)
-        self.combo_nv_profile = QComboBox()
+        self.combo_nv_profile = PlainCombo()
         self.combo_nv_profile.addItems(list(NEW_VOICE_PROFILES.keys()))
         self.combo_nv_profile.currentTextChanged.connect(self._on_nv_profile_changed)
         nv_prof_row.addWidget(self.combo_nv_profile, stretch=2)
-        self.combo_nv_gender_mode = QComboBox()
+        self.combo_nv_gender_mode = PlainCombo()
         self.combo_nv_gender_mode.addItems([
             "🧠 Auto-Detect Gender",
             "👩 Force Female",
@@ -4179,8 +3294,6 @@ class AudioMasteringView(QWidget):
         self.txt_nv_ext_path = QLineEdit(str(config_manager.get("nv_ext_path", "") or ""))
         self.txt_nv_ext_path.setPlaceholderText("Optional: RVC .pth model / Custom Vocal WAV / ElevenLabs API Key")
         self.btn_nv_browse = QPushButton("Browse")
-        self.btn_nv_browse.setFixedWidth(58)
-        self.btn_nv_browse.setStyleSheet("padding: 2px 6px; font-size: 11px; font-weight: 700;")
         self.btn_nv_browse.clicked.connect(self._browse_nv_ext_path)
         ext_row.addWidget(self.txt_nv_ext_path, stretch=1)
         ext_row.addWidget(self.btn_nv_browse)
@@ -4191,7 +3304,57 @@ class AudioMasteringView(QWidget):
         self.txt_nv_ext_arg = QLineEdit(str(config_manager.get("nv_ext_arg", "") or ""))
         self.txt_nv_ext_arg.setPlaceholderText("Optional: RVC/Applio CLI path OR ElevenLabs Voice ID")
         l_cfg.addWidget(self.txt_nv_ext_arg, 7, 1, 1, 2)
-        nv_left_tabs.addTab(tab_morph, "🤖 AI Voice Morph")
+
+        l_cfg.addWidget(QLabel("Harmony / Scope:"), 8, 0)
+        pro_row = QHBoxLayout()
+        pro_row.setSpacing(5)
+        self.slider_nv_chorus_harmony = QSlider(Qt.Orientation.Horizontal)
+        self.slider_nv_chorus_harmony.setRange(0, 100)
+        self.slider_nv_chorus_harmony.setValue(28)
+        self.slider_nv_chorus_harmony.setToolTip(
+            "Auto Chorus Harmony & Wide Backing Stack (%): activates de-essed stereo doubles + chest warmth ONLY on high-energy choruses"
+        )
+        self.lbl_nv_chorus_harmony = QLabel("28%")
+        self.slider_nv_chorus_harmony.valueChanged.connect(lambda v: self.lbl_nv_chorus_harmony.setText(f"{v}%"))
+        self.combo_nv_range_mode = PlainCombo()
+        self.combo_nv_range_mode.addItems([
+            "Full Song",
+            "Chorus Only (~20s)",
+            "Waveform IN–OUT",
+        ])
+        self.combo_nv_range_mode.setMaximumWidth(134)
+        self.combo_nv_range_mode.setToolTip(
+            "Choose how much of the song to replace (with smooth 80ms equal-power crossfades on regions)"
+        )
+        self.chk_nv_stem_cache = QCheckBox("Cache")
+        self.chk_nv_stem_cache.setChecked(True)
+        self.chk_nv_stem_cache.setToolTip("Reuse cached Vocal + Instrumental stems on disk (3x-5x faster re-morph when tweaking sliders)")
+        pro_row.addWidget(QLabel("Stack"))
+        pro_row.addWidget(self.slider_nv_chorus_harmony, stretch=1)
+        pro_row.addWidget(self.lbl_nv_chorus_harmony)
+        pro_row.addWidget(self.combo_nv_range_mode)
+        pro_row.addWidget(self.chk_nv_stem_cache)
+        l_cfg.addLayout(pro_row, 8, 1, 1, 2)
+
+        l_cfg.addWidget(QLabel("Ref Timbre:"), 9, 0)
+        ref_row = QHBoxLayout()
+        ref_row.setSpacing(4)
+        self.txt_nv_ref_timbre = QLineEdit("")
+        self.txt_nv_ref_timbre.setPlaceholderText("Optional: Reference singer vocal clip (.wav/.mp3) to match tone/formant offline")
+        self.btn_nv_ref_browse = QPushButton("Ref")
+        self.btn_nv_ref_browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nv_ref_browse.clicked.connect(self._browse_nv_ref_timbre)
+        self.btn_nv_ref_clear = QPushButton("")
+        self.btn_nv_ref_clear.setFixedWidth(30)
+        self.btn_nv_ref_clear.setProperty("square", True)
+        self.btn_nv_ref_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nv_ref_clear.setToolTip("Clear Reference Singer Timbre clip")
+        self.btn_nv_ref_clear.clicked.connect(lambda: self.txt_nv_ref_timbre.clear())
+        ref_row.addWidget(self.txt_nv_ref_timbre, stretch=1)
+        ref_row.addWidget(self.btn_nv_ref_browse)
+        ref_row.addWidget(self.btn_nv_ref_clear)
+        l_cfg.addLayout(ref_row, 9, 1, 1, 2)
+        nv_left_tabs.addTab(tab_morph, "AI Voice Morph")
 
         tab_live = QWidget()
         l_live = QVBoxLayout(tab_live)
@@ -4200,30 +3363,26 @@ class AudioMasteringView(QWidget):
 
         vox_row1 = QHBoxLayout()
         vox_row1.setSpacing(4)
-        self.btn_rec_live_vocal = QPushButton("🎙️ Rec Vocal")
+        self.btn_rec_live_vocal = QPushButton("Rec Vocal")
         self.btn_rec_live_vocal.setCheckable(True)
         self.btn_rec_live_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_rec_live_vocal.setToolTip("Record your own live vocal via microphone while monitoring the backing track on headphones")
-        self.btn_rec_live_vocal.setStyleSheet("background: #dc2626; color: white; font-weight: 800; font-size: 11px; padding: 4px 6px; border-radius: 4px;")
         self.btn_rec_live_vocal.clicked.connect(self._toggle_record_live_vocal)
 
-        self.btn_load_vocal_stem = QPushButton("📂 Vocal")
+        self.btn_load_vocal_stem = QPushButton("Vocal")
         self.btn_load_vocal_stem.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_vocal_stem.setToolTip("Import a recorded human vocal .wav/.mp3 stem from your DAW or phone")
-        self.btn_load_vocal_stem.setStyleSheet("font-weight: 800; font-size: 11px; padding: 4px 6px;")
         self.btn_load_vocal_stem.clicked.connect(self._load_human_vocal_stem)
 
-        self.btn_load_overdub_stem = QPushButton("🎸 +Overdub")
+        self.btn_load_overdub_stem = QPushButton("+Overdub")
         self.btn_load_overdub_stem.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_overdub_stem.setToolTip("Optionally load a live recorded guitar, synth, bass, or percussion overdub stem")
-        self.btn_load_overdub_stem.setStyleSheet("font-weight: 800; font-size: 11px; padding: 4px 6px;")
         self.btn_load_overdub_stem.clicked.connect(self._load_overdub_stem)
 
-        self.btn_mix_human_vocal = QPushButton("🎛️ Mix -> Master")
+        self.btn_mix_human_vocal = QPushButton("Mix -> Master")
         self.btn_mix_human_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mix_human_vocal.setEnabled(False)
         self.btn_mix_human_vocal.setToolTip("Mix your recorded/imported human vocal + overdub over backing with U47/LA-2A chain & console glue")
-        self.btn_mix_human_vocal.setStyleSheet("background: #0f766e; color: white; font-weight: 800; font-size: 11px; padding: 4px 6px; border-radius: 4px;")
         self.btn_mix_human_vocal.clicked.connect(self._mix_human_vocal_and_load)
 
         vox_row1.addWidget(self.btn_rec_live_vocal)
@@ -4250,11 +3409,10 @@ class AudioMasteringView(QWidget):
         self.spin_vocal_offset_ms.setFixedWidth(56)
         vox_row2.addWidget(self.spin_vocal_offset_ms)
 
-        self.btn_auto_align_vocal = QPushButton("⚡ Align")
+        self.btn_auto_align_vocal = QPushButton("Align")
         self.btn_auto_align_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_auto_align_vocal.setFixedHeight(22)
+        self.btn_auto_align_vocal.setFixedHeight(28)
         self.btn_auto_align_vocal.setToolTip("Auto-estimate microphone/monitoring latency via envelope cross-correlation")
-        self.btn_auto_align_vocal.setStyleSheet("font-weight: 800; font-size: 11px; padding: 2px 5px;")
         self.btn_auto_align_vocal.clicked.connect(self._auto_align_vocal_offset)
         vox_row2.addWidget(self.btn_auto_align_vocal)
 
@@ -4274,11 +3432,8 @@ class AudioMasteringView(QWidget):
         vox_row2.addStretch(1)
         l_live.addLayout(vox_row2)
 
-        self.btn_cover_your_song = QPushButton("🎤 1-Click Cover (Strip Vocal + Align + Mix)")
+        self.btn_cover_your_song = QPushButton("1-Click Cover (Strip Vocal + Align + Mix)")
         self.btn_cover_your_song.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cover_your_song.setStyleSheet(
-            "background: #0284c7; color: white; font-weight: 900; font-size: 11px; padding: 5px 8px; border-radius: 5px;"
-        )
         self.btn_cover_your_song.setToolTip(
             "Guided human replacement: isolates clean No-Vocal backing, aligns latency on your human take, applies Mic Profile & Chorus Doubler, and tags Hybrid Rights"
         )
@@ -4287,12 +3442,11 @@ class AudioMasteringView(QWidget):
 
         room_row = QHBoxLayout()
         room_row.setSpacing(4)
-        self.btn_room_loopback = QPushButton("🔊 Room Mic Loopback")
+        self.btn_room_loopback = QPushButton("Room Mic Loopback")
         self.btn_room_loopback.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_room_loopback.setToolTip(
             "Load a physical speaker-to-microphone room recording (re-amped ambience, auto latency-aligned & blended into the master)"
         )
-        self.btn_room_loopback.setStyleSheet("font-weight: 800; font-size: 11px; padding: 4px 6px;")
         self.btn_room_loopback.clicked.connect(self._load_room_loopback_wav)
         room_row.addWidget(self.btn_room_loopback, stretch=1)
 
@@ -4306,11 +3460,10 @@ class AudioMasteringView(QWidget):
 
         self.lbl_human_vocal_status = QLabel("Hybrid Human Vocal: No live vocal stem loaded yet")
         self.lbl_human_vocal_status.setWordWrap(True)
-        self.lbl_human_vocal_status.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 600;")
         l_live.addWidget(self.lbl_human_vocal_status)
         l_live.addStretch(1)
 
-        nv_left_tabs.addTab(tab_live, "🎤 Live Vocal && Cover")
+        nv_left_tabs.addTab(tab_live, "Live Vocal && Cover")
 
         # Sub-tab 3: Interactive 4-Stem Pro Mixer Console (Vocals / Drums / Bass / Other)
         tab_stems = QWidget()
@@ -4318,7 +3471,7 @@ class AudioMasteringView(QWidget):
         l_stems.setContentsMargins(6, 6, 6, 6)
         l_stems.setSpacing(6)
 
-        lbl_st_hdr = QLabel("🎛️ 4-Stem Pro Balance Console (Vocals / Drums / Bass / Other)")
+        lbl_st_hdr = QLabel("4-Stem Pro Balance Console (Vocals / Drums / Bass / Other)")
         lbl_st_hdr.setProperty("modernSection", True)
         l_stems.addWidget(lbl_st_hdr)
 
@@ -4337,10 +3490,10 @@ class AudioMasteringView(QWidget):
         self._stem_solo_btns: Dict[str, QPushButton] = {}
 
         stem_meta = [
-            ("vocals", "🎤 Vocals"),
-            ("drums", "🥁 Drums"),
-            ("bass", "🎸 Bass"),
-            ("other", "🎹 Other"),
+            ("vocals", "Vocals"),
+            ("drums", "Drums"),
+            ("bass", "Bass"),
+            ("other", "Other"),
         ]
         for r_i, (s_key, s_lbl) in enumerate(stem_meta, start=1):
             st_grid.addWidget(QLabel(s_lbl), r_i, 0)
@@ -4368,12 +3521,14 @@ class AudioMasteringView(QWidget):
             ms_row.setSpacing(3)
             btn_m = QPushButton("M")
             btn_m.setCheckable(True)
-            btn_m.setFixedSize(26, 22)
+            btn_m.setFixedSize(28, 28)
+            btn_m.setProperty("square", True)
             btn_m.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_m.setToolTip(f"Mute {s_lbl}")
             btn_s = QPushButton("S")
             btn_s.setCheckable(True)
-            btn_s.setFixedSize(26, 22)
+            btn_s.setFixedSize(28, 28)
+            btn_s.setProperty("square", True)
             btn_s.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_s.setToolTip(f"Solo {s_lbl}")
             self._stem_mute_btns[s_key] = btn_m
@@ -4398,14 +3553,14 @@ class AudioMasteringView(QWidget):
 
         st_act_row = QHBoxLayout()
         st_act_row.setSpacing(5)
-        self.btn_bounce_stem_mix = QPushButton("🎛️ Bounce Mix -> Master")
+        self.btn_bounce_stem_mix = QPushButton("Bounce Mix -> Master")
         self.btn_bounce_stem_mix.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_bounce_stem_mix.setProperty("modernPrimary", True)
         self.btn_bounce_stem_mix.setToolTip("Bounce balanced 4-stem 24-bit WAV mix and load it into the Mastering rack")
         self.btn_bounce_stem_mix.clicked.connect(self._bounce_4stem_mix_to_master)
         st_act_row.addWidget(self.btn_bounce_stem_mix, stretch=1)
 
-        self.btn_export_stem_bundle = QPushButton("📦 Export 4 Stems + Acapella + Karaoke")
+        self.btn_export_stem_bundle = QPushButton("Export 4 Stems + Acapella + Karaoke")
         self.btn_export_stem_bundle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_stem_bundle.setProperty("modernSuccess", True)
         self.btn_export_stem_bundle.setToolTip("Export Balanced Mix, Acapella Vocals, Drums, Bass, Other & Karaoke Instrumental (24-bit WAV)")
@@ -4426,58 +3581,74 @@ class AudioMasteringView(QWidget):
         l_stems.addWidget(self.lbl_stem_mixer_status)
         l_stems.addStretch(1)
 
-        nv_left_tabs.addTab(tab_stems, "🎛️ 4-Stem Pro Mixer")
+        nv_left_tabs.addTab(tab_stems, "4-Stem Pro Mixer")
         self.nv_left_tabs = nv_left_tabs
         layout.addWidget(nv_left_tabs)
 
         # Right Group: 1-Click Actions & Before/After Telemetry
         g_act = QGroupBox("Step 3 — 1-Click Replace Suno Voice && Auto-Master")
-        g_act.setStyleSheet("font-size: 10px; font-weight: 800;")
         l_act = QVBoxLayout(g_act)
         l_act.setContentsMargins(8, 10, 8, 8)
         l_act.setSpacing(5)
 
-        self.lbl_nv_recommend_badge = QLabel("🔍 Add or select a track to detect whether New Voice singing is recommended.")
+        self.lbl_nv_recommend_badge = QLabel("Add or select a track to detect whether New Voice singing is recommended.")
         self.lbl_nv_recommend_badge.setWordWrap(True)
-        self.lbl_nv_recommend_badge.setStyleSheet(
-            "font-size: 11px; font-weight: 800; color: #cbd5e1; background: rgba(30, 41, 59, 0.72); "
-            "border: 1px solid #475569; border-radius: 5px; padding: 5px 8px;"
-        )
         l_act.addWidget(self.lbl_nv_recommend_badge)
 
         top_btns = QHBoxLayout()
         top_btns.setSpacing(6)
-        self.btn_nv_split_only = QPushButton("✂️ 1. Split Stems")
+        self.btn_nv_split_only = QPushButton("1. Split Stems")
         self.btn_nv_split_only.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_nv_split_only.setFixedHeight(26)
-        self.btn_nv_split_only.setStyleSheet("background: #0284c7; color: #ffffff; font-weight: 800; font-size: 11px; border-radius: 5px; padding: 2px 6px;")
+        self.btn_nv_split_only.setFixedHeight(28)
         self.btn_nv_split_only.clicked.connect(lambda: self._start_new_voice_replace(split_only=True, chain_auto_all=False))
 
-        self.btn_nv_open_stems = QPushButton("📂 Stems")
+        self.btn_nv_open_stems = QPushButton("Stems")
         self.btn_nv_open_stems.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_nv_open_stems.setFixedHeight(26)
-        self.btn_nv_open_stems.setStyleSheet("font-weight: 800; font-size: 11px; border-radius: 5px; padding: 2px 6px;")
+        self.btn_nv_open_stems.setFixedHeight(28)
         self.btn_nv_open_stems.clicked.connect(self._open_nv_stems_folder)
         top_btns.addWidget(self.btn_nv_split_only, stretch=2)
         top_btns.addWidget(self.btn_nv_open_stems, stretch=1)
         l_act.addLayout(top_btns)
 
-        self.btn_nv_replace_remix = QPushButton("🎙️ 2. Replace Voice && Re-Mix")
+        prev_row = QHBoxLayout()
+        prev_row.setSpacing(4)
+        self.btn_nv_preview_10s = QPushButton("10s Chorus Preview")
+        self.btn_nv_preview_10s.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nv_preview_10s.setFixedHeight(28)
+        self.btn_nv_preview_10s.setToolTip("Audition a fast 10-second loudest chorus clip (loudness-matched A Original vs B New Voice) before rendering the full track")
+        self.btn_nv_preview_10s.clicked.connect(lambda: self._start_new_voice_replace(split_only=False, chain_auto_all=False, preview_only=True))
+
+        self.btn_nv_play_a = QPushButton("Original")
+        self.btn_nv_play_a.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nv_play_a.setFixedHeight(28)
+        self.btn_nv_play_a.setEnabled(False)
+        self.btn_nv_play_a.setToolTip("Play loudness-matched 10s Original Chorus (A)")
+        self.btn_nv_play_a.clicked.connect(lambda: self._play_nv_preview_ab("a"))
+
+        self.btn_nv_play_b = QPushButton("B: New")
+        self.btn_nv_play_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_nv_play_b.setFixedHeight(28)
+        self.btn_nv_play_b.setEnabled(False)
+        self.btn_nv_play_b.setToolTip("Play loudness-matched 10s New Voice Chorus (B)")
+        self.btn_nv_play_b.clicked.connect(lambda: self._play_nv_preview_ab("b"))
+
+        prev_row.addWidget(self.btn_nv_preview_10s, stretch=2)
+        prev_row.addWidget(self.btn_nv_play_a, stretch=1)
+        prev_row.addWidget(self.btn_nv_play_b, stretch=1)
+        l_act.addLayout(prev_row)
+        self._nv_preview_orig_path = ""
+        self._nv_preview_new_path = ""
+
+        self.btn_nv_replace_remix = QPushButton("2. Replace Voice && Re-Mix")
         self.btn_nv_replace_remix.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nv_replace_remix.setFixedHeight(28)
-        self.btn_nv_replace_remix.setStyleSheet(
-            "background: #db2777; color: #ffffff; font-weight: 900; font-size: 10px; border-radius: 5px; padding: 3px 8px;"
-        )
         self.btn_nv_replace_remix.clicked.connect(lambda: self._start_new_voice_replace(split_only=False, chain_auto_all=False))
         l_act.addWidget(self.btn_nv_replace_remix)
 
-        self.btn_nv_replace_and_distro = QPushButton("🚀 3. Voice ➔ Auto-All ➔ Distro")
+        self.btn_nv_replace_and_distro = QPushButton("3. Voice → Auto-All → Distro")
         self.btn_nv_replace_and_distro.setToolTip("Replace Voice, run 1-Click Auto-All mastering & QC, and send to Mode 7 Distro")
         self.btn_nv_replace_and_distro.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_nv_replace_and_distro.setFixedHeight(27)
-        self.btn_nv_replace_and_distro.setStyleSheet(
-            "background: #7c3aed; color: #ffffff; font-weight: 900; font-size: 11px; border-radius: 5px; padding: 3px 8px;"
-        )
+        self.btn_nv_replace_and_distro.setFixedHeight(28)
         self.btn_nv_replace_and_distro.clicked.connect(lambda: self._start_new_voice_replace(split_only=False, chain_auto_all=True))
         l_act.addWidget(self.btn_nv_replace_and_distro)
 
@@ -4485,7 +3656,7 @@ class AudioMasteringView(QWidget):
         self.txt_nv_log.setReadOnly(True)
         self.txt_nv_log.setStyleSheet("font-size: 11px; font-family: 'Consolas', monospace;")
         self.txt_nv_log.setText(
-            "🎙️ NEW VOICE STUDIO — Destroy Suno Vocal Codec Fingerprint:\n"
+            "NEW VOICE STUDIO — Destroy Suno Vocal Codec Fingerprint:\n"
             "• Step 1: Splits Suno song into vocals.wav + instrumental.wav (Demucs or STFT-HPSS)\n"
             "• Step 2: Re-synthesizes a brand-new singer vocal tract (Offline Cepstral Formant + Breath/Fry/Jitter,\n"
             "          or Local RVC .pth model, or ElevenLabs Speech-to-Speech, or your recorded Vocal WAV)\n"
@@ -4514,17 +3685,8 @@ class AudioMasteringView(QWidget):
         badge = str(dec.get("badge") or "🎙️ YES Add New Voice — Solo Vocal")
         reason = str(dec.get("reason") or "")
         txt = f"{badge}\n{reason}" if reason else badge
-        self.lbl_nv_recommend_badge.setText(txt)
-        if should_rep:
-            self.lbl_nv_recommend_badge.setStyleSheet(
-                "font-size: 11px; font-weight: 800; color: #fbcfe8; background: rgba(157, 23, 77, 0.36); "
-                "border: 1px solid #db2777; border-radius: 5px; padding: 5px 8px;"
-            )
-        else:
-            self.lbl_nv_recommend_badge.setStyleSheet(
-                "font-size: 11px; font-weight: 800; color: #a7f3d0; background: rgba(6, 78, 59, 0.42); "
-                "border: 1px solid #10b981; border-radius: 5px; padding: 5px 8px;"
-            )
+        self.lbl_nv_recommend_badge.setText(strip_emoji(txt))
+        self.lbl_nv_recommend_badge.setStyleSheet(badge_qss(self.theme, "accent" if should_rep else "ok"))
 
     def _on_nv_profile_changed(self, profile_name: str):
         prof = NEW_VOICE_PROFILES.get(profile_name)
@@ -4585,15 +3747,53 @@ class AudioMasteringView(QWidget):
         except Exception:
             pass
 
-    def _start_new_voice_replace(self, split_only: bool = False, chain_auto_all: bool = False):
+    def _browse_nv_ref_timbre(self):
+        fp, _ = QFileDialog.getOpenFileName(
+            self, "Select Reference Singer Vocal Clip", "", "Audio Files (*.wav *.mp3 *.flac *.m4a)"
+        )
+        if fp:
+            self.txt_nv_ref_timbre.setText(fp)
+            try:
+                prof = VoiceReplacerEngine.analyze_reference_singer_timbre(fp)
+                self.lbl_status.setText(
+                    f"Reference Singer loaded: {prof['ref_name']} (Centroid {prof['centroid_hz']} Hz)"
+                )
+            except Exception as e:
+                self.lbl_status.setText(f"Reference timbre read warning: {e}")
+
+    def _play_nv_preview_ab(self, which: str = "b"):
+        target = self._nv_preview_orig_path if str(which).lower() == "a" else self._nv_preview_new_path
+        if not target or not Path(target).exists():
+            self.lbl_status.setText("Click ' 10s Chorus Preview' first to generate A/B audition clips.")
+            return
+        try:
+            self.player.stop()
+            self.player.setSource(QUrl.fromLocalFile(target))
+            self.player.play()
+            tag = "A: Original 10s Chorus" if str(which).lower() == "a" else "B: New Voice 10s Chorus"
+            self.lbl_status.setText(f"Auditioning {tag} (loudness-matched)")
+        except Exception as e:
+            self.lbl_status.setText(f"Preview playback error: {e}")
+
+    def _get_nv_range_mode_key(self) -> str:
+        if not hasattr(self, "combo_nv_range_mode"):
+            return "full"
+        txt = self.combo_nv_range_mode.currentText().lower()
+        if "chorus" in txt:
+            return "chorus"
+        if "in" in txt and "out" in txt:
+            return "inout"
+        return "full"
+
+    def _start_new_voice_replace(self, split_only: bool = False, chain_auto_all: bool = False, preview_only: bool = False):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or select a Suno audio track first.")
+            self.lbl_status.setText("Please add or select a Suno audio track first.")
             return
         if self.batch_pool_worker and self.batch_pool_worker.isRunning():
-            self.lbl_status.setText("⏳ Parallel batch mastering already running...")
+            self.lbl_status.setText("Parallel batch mastering already running...")
             return
         if self.voice_replace_worker and self.voice_replace_worker.isRunning():
-            self.lbl_status.setText("⏳ New Voice replacement already running...")
+            self.lbl_status.setText("New Voice replacement already running...")
             return
 
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
@@ -4656,17 +3856,30 @@ class AudioMasteringView(QWidget):
             "eleven_api_key": ext1 if "eleven" in b_low else "",
             "eleven_voice_id": ext2 if "eleven" in b_low else "",
             "custom_vocal_path": ext1 if "custom" in b_low else "",
+            "chorus_harmony_pct": float(self.slider_nv_chorus_harmony.value()) if hasattr(self, "slider_nv_chorus_harmony") else 28.0,
+            "ref_timbre_path": self.txt_nv_ref_timbre.text().strip() if hasattr(self, "txt_nv_ref_timbre") else "",
+            "ref_timbre_pct": 65.0,
+            "replace_range_mode": self._get_nv_range_mode_key(),
+            "region_start_sec": float(self.spin_trim_in.value()) if hasattr(self, "spin_trim_in") else 0.0,
+            "region_end_sec": float(self.spin_trim_out.value()) if hasattr(self, "spin_trim_out") else 0.0,
+            "use_stem_cache": bool(not hasattr(self, "chk_nv_stem_cache") or self.chk_nv_stem_cache.isChecked()),
         }
 
-        self._chain_auto_all_after_voice_replace = bool(chain_auto_all and not split_only)
+        self._chain_auto_all_after_voice_replace = bool(chain_auto_all and not split_only and not preview_only)
         self.btn_nv_split_only.setEnabled(False)
         self.btn_nv_replace_remix.setEnabled(False)
         self.btn_nv_replace_and_distro.setEnabled(False)
+        if hasattr(self, "btn_nv_preview_10s"):
+            self.btn_nv_preview_10s.setEnabled(False)
         self.progress_bar.setValue(8)
-        self.lbl_status.setText("🎙️ Starting New Voice Studio pipeline...")
+        self.lbl_status.setText(
+            "Rendering instant 10s Chorus A/B Voice Preview..." if preview_only else "Starting New Voice Studio pipeline..."
+        )
         self._release_player_source()
 
-        self.voice_replace_worker = VoiceReplaceWorker(self.current_input_path, str(out_dir), cfg, split_only=split_only)
+        self.voice_replace_worker = VoiceReplaceWorker(
+            self.current_input_path, str(out_dir), cfg, split_only=split_only, preview_only=preview_only
+        )
         self.voice_replace_worker.progress_updated.connect(self._on_master_progress)
         self.voice_replace_worker.completed.connect(self._on_new_voice_completed)
         self.voice_replace_worker.failed.connect(self._on_new_voice_failed)
@@ -4676,24 +3889,52 @@ class AudioMasteringView(QWidget):
         self.btn_nv_split_only.setEnabled(True)
         self.btn_nv_replace_remix.setEnabled(True)
         self.btn_nv_replace_and_distro.setEnabled(True)
+        if hasattr(self, "btn_nv_preview_10s"):
+            self.btn_nv_preview_10s.setEnabled(True)
         self.progress_bar.setValue(100)
         self._last_voice_replace_res = res
 
+        if res.get("preview_only"):
+            self._nv_preview_orig_path = str(res.get("preview_orig_path") or "")
+            self._nv_preview_new_path = str(res.get("preview_new_path") or "")
+            if hasattr(self, "btn_nv_play_a"):
+                self.btn_nv_play_a.setEnabled(bool(self._nv_preview_orig_path and Path(self._nv_preview_orig_path).exists()))
+            if hasattr(self, "btn_nv_play_b"):
+                self.btn_nv_play_b.setEnabled(bool(self._nv_preview_new_path and Path(self._nv_preview_new_path).exists()))
+            t0 = float(res.get("window_start_sec", 0.0))
+            t1 = float(res.get("window_end_sec", 10.0))
+            self.txt_nv_log.setText(
+                f"10s CHORUS A/B VOICE PREVIEW READY ({t0:.1f}s – {t1:.1f}s)\n"
+                f"• Profile          : {res.get('profile_name', '')}\n"
+                f"• Stem Cache       : {' Reused cached stems' if res.get('stem_cached') else 'Fresh split'}\n"
+                f"• Ref Timbre Match : {res.get('ref_timbre_name') or 'Off'}\n"
+                f"• Telemetry        : Human Voice {res.get('human_voice_score', 86)}% | AI Risk {res.get('ai_risk_score', 24)}/100\n"
+                f"• Click 'A: Orig' vs 'B: New' above to compare loudness-matched clips before full render!"
+            )
+            self._play_nv_preview_ab("b")
+            return
+
         if res.get("split_only"):
             self.txt_nv_log.setText(
-                f"✂️ STEM SEPARATION COMPLETE ({res.get('method', 'stft_center_hpss')})\n"
+                f"STEM SEPARATION COMPLETE ({res.get('method', 'stft_center_hpss')}"
+                f"{' • Cached' if res.get('cached') else ''})\n"
                 f"• Vocals Stem      : {res.get('vocals_path', '')}\n"
                 f"• Instrumental Stem: {res.get('instrumental_path', '')}\n\n"
                 f"Tip: You can now record your own voice or convert vocals.wav in RVC/Kits.AI/Audimee,\n"
                 f"or click '2. 1-CLICK REPLACE VOICE & RE-MIX' to transform it right here!"
             )
-            self.lbl_status.setText("✂️ Split Vocal & Instrumental stems ready!")
+            self.lbl_status.setText("Split Vocal & Instrumental stems ready!")
             return
 
         out_mix = str(res.get("output_path", ""))
+        reg = res.get("replace_region")
+        reg_str = f"Region {reg[0]:.1f}s–{reg[1]:.1f}s (80ms xfade)" if reg else "Full Song"
         self.txt_nv_log.setText(
-            f"✅ NEW VOICE REPLACEMENT COMPLETE ({res.get('backend', 'offline')} • {res.get('profile_name', '')})\n"
-            f"• Separator        : {res.get('sep_method', '')} | Silk {int(round(float(res.get('smoothness_pct', 86))))}% | Blend {int(round(float(res.get('voice_blend_pct', 88))))}%\n"
+            f"NEW VOICE REPLACEMENT COMPLETE ({res.get('backend', 'offline')} • {res.get('profile_name', '')})\n"
+            f"• Separator        : {res.get('sep_method', '')}{' ( Cached)' if res.get('stem_cached') else ''} | "
+            f"Silk {int(round(float(res.get('smoothness_pct', 86))))}% | Blend {int(round(float(res.get('voice_blend_pct', 88))))}%\n"
+            f"• Harmony / Scope  : Chorus Stack {int(round(float(res.get('chorus_harmony_pct', 0))))}% | {reg_str} | "
+            f"Ref: {res.get('ref_timbre_name') or 'Off'}\n"
             f"• Isolated Vocals  : {res.get('vocals_path', '')}\n"
             f"• Backing Stem     : {res.get('instrumental_path', '')}\n"
             f"• New Voice Stem   : {res.get('new_voice_path', '')}\n"
@@ -4720,9 +3961,10 @@ class AudioMasteringView(QWidget):
                 self.waveform_pane.set_audio_data(samples, sr, is_mastered=False, preserve_trim=False)
             except Exception:
                 pass
+            self._apply_post_replace_master_chain()
 
         self.lbl_status.setText(
-            f"🎙️ New Voice Mix Ready! Human {res.get('human_voice_score', 86)}% | AI Risk {res.get('ai_risk_score', 24)}/100"
+            f"New Voice Mix Ready! Human {res.get('human_voice_score', 86)}% | AI Risk {res.get('ai_risk_score', 24)}/100"
         )
 
         if self.batch_running and getattr(self, "_batch_pending_voice_idx", None) is not None:
@@ -4742,8 +3984,10 @@ class AudioMasteringView(QWidget):
         self.btn_nv_split_only.setEnabled(True)
         self.btn_nv_replace_remix.setEnabled(True)
         self.btn_nv_replace_and_distro.setEnabled(True)
-        self.txt_nv_log.setText(f"⚠️ New Voice Replacement Error:\n{err}")
-        self.lbl_status.setText(f"⚠️ New Voice error: {err}")
+        if hasattr(self, "btn_nv_preview_10s"):
+            self.btn_nv_preview_10s.setEnabled(True)
+        self.txt_nv_log.setText(f"New Voice Replacement Error:\n{err}")
+        self.lbl_status.setText(f"New Voice error: {err}")
         if self.batch_running and getattr(self, "_batch_pending_voice_idx", None) is not None:
             b_idx = self._batch_pending_voice_idx
             self._batch_pending_voice_idx = None
@@ -4796,7 +4040,7 @@ class AudioMasteringView(QWidget):
                     selected_tracks = [active_tr]
 
         if not selected_tracks:
-            self.lbl_status.setText("⚠️ Please add or select a track in Mastering Queue before sending to Upload.")
+            self.lbl_status.setText("Please add or select a track in Mastering Queue before sending to Upload.")
             return
 
         from app.distro_packager import find_sibling_cover_art
@@ -4959,7 +4203,7 @@ class AudioMasteringView(QWidget):
         """Imports all official WAV/MP3 songs saved in suno_downloads into Mastering Queue."""
         root_d = Path(source_dir) if source_dir else self._suno_downloads_dir()
         if not root_d.exists():
-            self.lbl_status.setText("⚠️ No official Suno downloads folder found yet.")
+            self.lbl_status.setText("No official Suno downloads folder found yet.")
             return 0
 
         raw_files: List[Path] = []
@@ -5001,9 +4245,9 @@ class AudioMasteringView(QWidget):
         if added > 0 and self.tracks:
             self._select_track(min(first_new_idx, len(self.tracks) - 1))
             self._start_background_queue_scan()
-            self.lbl_status.setText(f"📥 Imported {added} official Suno track(s) into 7-Tab Mastering Queue!")
+            self.lbl_status.setText(f"Imported {added} official Suno track(s) into 7-Tab Mastering Queue!")
         else:
-            self.lbl_status.setText("📥 All official Suno downloads are already in the queue.")
+            self.lbl_status.setText("All official Suno downloads are already in the queue.")
         return added
 
     def import_recent_browser_downloads(
@@ -5012,7 +4256,7 @@ class AudioMasteringView(QWidget):
         """Imports recent audio downloads (last 24h by default) from the system Downloads folder."""
         dl_dir = Path(source_dir) if source_dir else (Path.home() / "Downloads")
         if not dl_dir.exists():
-            self.lbl_status.setText("⚠️ System Downloads folder not found.")
+            self.lbl_status.setText("System Downloads folder not found.")
             return 0
 
         cutoff = time.time() - (float(max_age_hours) * 3600.0)
@@ -5041,9 +4285,9 @@ class AudioMasteringView(QWidget):
         if added > 0 and self.tracks:
             self._select_track(min(first_new_idx, len(self.tracks) - 1))
             self._start_background_queue_scan()
-            self.lbl_status.setText(f"📂 Imported {added} recent download(s) into 7-Tab Mastering Queue!")
+            self.lbl_status.setText(f"Imported {added} recent download(s) into 7-Tab Mastering Queue!")
         else:
-            self.lbl_status.setText(f"📂 No new audio downloads found in last {int(max_age_hours)}h.")
+            self.lbl_status.setText(f"No new audio downloads found in last {int(max_age_hours)}h.")
         return added
 
     def _sync_suno_downloads_watcher(self):
@@ -5060,8 +4304,8 @@ class AudioMasteringView(QWidget):
         config_manager.set("master_watch_suno_downloads", bool(checked))
         self._sync_suno_downloads_watcher()
         self.lbl_status.setText(
-            "👁️ Auto-Watch ON: new official Suno downloads will queue automatically."
-            if checked else "👁️ Auto-Watch paused."
+            "Auto-Watch ON: new official Suno downloads will queue automatically."
+            if checked else "Auto-Watch paused."
         )
 
     def _on_watched_suno_dir_debounced(self):
@@ -5073,7 +4317,7 @@ class AudioMasteringView(QWidget):
             if p.is_file() and self.queue_track_quietly(p):
                 added += 1
         if added > 0:
-            self.lbl_status.setText(f"👁️ Auto-Watch queued {added} new official Suno track(s)!")
+            self.lbl_status.setText(f"Auto-Watch queued {added} new official Suno track(s)!")
 
     def _browse_audio_file(self):
         files, _ = QFileDialog.getOpenFileNames(
@@ -5142,7 +4386,7 @@ class AudioMasteringView(QWidget):
     def _on_queue_scan_all_done(self, count: int):
         if count > 0:
             self.save_queue_state()
-            self.lbl_status.setText(f"✅ Background 7-Tab Scan complete: {count} queued track(s) detected & ready!")
+            self.lbl_status.setText(f"Background 7-Tab Scan complete: {count} queued track(s) detected & ready!")
 
     def _set_tabs_detected_state(self, detected: bool):
         if not hasattr(self, "tabs") or self.tabs.count() < len(self.RACK_TAB_TITLES):
@@ -5196,7 +4440,7 @@ class AudioMasteringView(QWidget):
         self._refresh_table()
         self.save_queue_state()
         suffix = f" ({reason})" if reason else ""
-        self.lbl_status.setText(f"🗑️ Removed {len(valid)} track(s) from queue{suffix}. Remaining: {len(self.tracks)}")
+        self.lbl_status.setText(f"Removed {len(valid)} track(s) from queue{suffix}. Remaining: {len(self.tracks)}")
         return len(valid)
 
     def _remove_selected_queue(self):
@@ -5228,7 +4472,7 @@ class AudioMasteringView(QWidget):
             or str(tr.get("upload_status", "")) in ("Uploaded", "Staged")
         ]
         if not done_rows:
-            self.lbl_status.setText("ℹ️ No finished (Kept / Mastered) tracks to clear.")
+            self.lbl_status.setText("ℹ No finished (Kept / Mastered) tracks to clear.")
             return 0
         return self._remove_indices_from_queue(done_rows, reason="finished")
 
@@ -5266,17 +4510,17 @@ class AudioMasteringView(QWidget):
     def _show_remove_button_menu(self, pos):
         menu = QMenu(self)
         checked_n = sum(1 for tr in self.tracks if tr.get("checked", False))
-        act_rem_chk = QAction(f"🗑️ Remove Checked Tracks ({checked_n})", self)
+        act_rem_chk = QAction(f"Remove Checked Tracks ({checked_n})", self)
         act_rem_chk.setEnabled(checked_n > 0)
         act_rem_chk.triggered.connect(self._remove_selected_queue)
 
-        act_rem_done = QAction("🧹 Clear Finished (Kept / Mastered)", self)
+        act_rem_done = QAction("Clear Finished (Kept / Mastered)", self)
         act_rem_done.triggered.connect(self.remove_finished_tracks)
 
-        act_rem_dup = QAction("✨ Remove Duplicate Tracks", self)
+        act_rem_dup = QAction("Remove Duplicate Tracks", self)
         act_rem_dup.triggered.connect(self.remove_duplicate_tracks)
 
-        act_clear_all = QAction(f"💣 Clear Entire Queue (All {len(self.tracks)})", self)
+        act_clear_all = QAction(f"Clear Entire Queue (All {len(self.tracks)})", self)
         act_clear_all.setEnabled(bool(self.tracks))
         act_clear_all.triggered.connect(self.clear_all_queue)
 
@@ -5289,17 +4533,17 @@ class AudioMasteringView(QWidget):
         menu = QMenu(self)
         if 0 <= row < len(self.tracks):
             self._select_track(row)
-            act_play = QAction("▶ Play / Audition Track", self)
+            act_play = QAction("Play / Audition Track", self)
             act_play.triggered.connect(self._toggle_playback)
-            act_an = QAction("🤖 AI Analyze Track", self)
+            act_an = QAction("AI Analyze Track", self)
             act_an.triggered.connect(self._analyze_current_track)
-            act_master = QAction("⚡ Render Mastered Pro (B)", self)
+            act_master = QAction("Render Mastered Pro (B)", self)
             act_master.triggered.connect(self._render_master_b)
-            act_keep = QAction("📌 Keep Master for Upload (Stay Here)", self)
+            act_keep = QAction("Keep Master for Upload (Stay Here)", self)
             act_keep.triggered.connect(lambda: self.keep_track_for_upload(row, queue_mode7=True))
-            act_open_kept = QAction("📂 Open Kept Upload-Ready Folder", self)
+            act_open_kept = QAction("Open Kept Upload-Ready Folder", self)
             act_open_kept.triggered.connect(lambda: self._open_kept_track_folder(row))
-            act_editor = QAction("✍️ Send to Lyric Editor Stem Player", self)
+            act_editor = QAction("Send to Lyric Editor Stem Player", self)
             act_editor.triggered.connect(self._send_to_lyric_editor)
             act_up = QAction("⬆ Move Track Up", self)
             act_up.setEnabled(row > 0)
@@ -5307,7 +4551,7 @@ class AudioMasteringView(QWidget):
             act_dn = QAction("⬇ Move Track Down", self)
             act_dn.setEnabled(row < len(self.tracks) - 1)
             act_dn.triggered.connect(lambda: self.move_queue_track(row, 1))
-            act_rem_one = QAction("🗑️ Remove This Track Only", self)
+            act_rem_one = QAction("Remove This Track Only", self)
             act_rem_one.triggered.connect(lambda: self._remove_indices_from_queue([row]))
             for a in [act_play, act_an, act_master, act_keep, act_open_kept, act_editor, act_up, act_dn, act_rem_one]:
                 menu.addAction(a)
@@ -5316,14 +4560,14 @@ class AudioMasteringView(QWidget):
         checked_n = sum(1 for tr in self.tracks if tr.get("checked", False))
         act_sel_all = QAction("☑ Select All / Unselect All", self)
         act_sel_all.triggered.connect(self._check_all_queue)
-        act_rem_chk = QAction(f"🗑️ Remove All Checked ({checked_n})", self)
+        act_rem_chk = QAction(f"Remove All Checked ({checked_n})", self)
         act_rem_chk.setEnabled(checked_n > 0)
         act_rem_chk.triggered.connect(self._remove_selected_queue)
-        act_rem_done = QAction("🧹 Clear Finished (Kept / Mastered)", self)
+        act_rem_done = QAction("Clear Finished (Kept / Mastered)", self)
         act_rem_done.triggered.connect(self.remove_finished_tracks)
-        act_rem_dup = QAction("✨ Remove Duplicates", self)
+        act_rem_dup = QAction("Remove Duplicates", self)
         act_rem_dup.triggered.connect(self.remove_duplicate_tracks)
-        act_clear_all = QAction(f"💣 Clear Entire Queue ({len(self.tracks)})", self)
+        act_clear_all = QAction(f"Clear Entire Queue ({len(self.tracks)})", self)
         act_clear_all.setEnabled(bool(self.tracks))
         act_clear_all.triggered.connect(self.clear_all_queue)
         for a in [act_sel_all, act_rem_chk, act_rem_done, act_rem_dup, act_clear_all]:
@@ -5346,6 +4590,7 @@ class AudioMasteringView(QWidget):
         if hasattr(self, "btn_q_remove"):
             self.btn_q_remove.setText(f"Remove ({checked_n})" if checked_n > 0 else "Remove")
 
+        ok_color = QColor(tone_colors(self.theme, "ok")[0])
         for idx, tr in enumerate(self.tracks):
             full_path = str(tr.get("path", "") or "")
             full_title = str(tr.get("title", "") or Path(full_path).stem)
@@ -5385,30 +4630,27 @@ class AudioMasteringView(QWidget):
 
             up_st = str(tr.get("upload_status", "") or "")
             if up_st == "Uploaded":
-                st_label = "Upload✅"
-                st_color = QColor("#0ea5e9")
+                st_label = "Uploaded"
+                st_color = ok_color
             elif up_st == "Staged":
                 st_label = "Staged"
-                st_color = QColor("#8b5cf6")
+                st_color = QColor(self.theme["text_accent"])
             elif tr.get("kept_vault_id"):
                 st_label = "Kept ✓"
-                st_color = QColor("#10b981")
+                st_color = ok_color
             elif raw_status == "Mastered":
                 st_label = "Mastered"
-                st_color = QColor("#16a34a")
+                st_color = ok_color
             elif raw_status == "✓ 7-Tab Ready":
                 st_label = "✓ Ready"
-                st_color = QColor("#22c55e")
+                st_color = ok_color
             else:
-                st_label = raw_status
+                st_label = strip_emoji(raw_status)
                 st_color = None
 
             st_item = QTableWidgetItem(st_label)
             st_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             st_item.setToolTip(row_tip)
-            f = st_item.font()
-            f.setBold(True)
-            st_item.setFont(f)
             if st_color is not None:
                 st_item.setForeground(st_color)
             self.table_queue.setItem(idx, 5, st_item)
@@ -5480,7 +4722,7 @@ class AudioMasteringView(QWidget):
 
     def _analyze_current_track(self, use_cached: bool = False):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or select an audio track to analyze.")
+            self.lbl_status.setText("Please add or select an audio track to analyze.")
             return
 
         tr = self.tracks[self.current_track_idx] if (0 <= self.current_track_idx < len(self.tracks)) else None
@@ -5521,8 +4763,8 @@ class AudioMasteringView(QWidget):
                 self._refresh_table()
 
             # Update 6 Stat Cards (Tab 1)
-            self.card_score.findChild(QLabel, "valLabel").setText(f"{res['score']} -> {res['target_score']}/100")
-            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{res['lufs']:.1f} -> {tgt_lufs:.1f}")
+            self.card_score.findChild(QLabel, "valLabel").setText(f"{res['score']} → {res['target_score']}/100")
+            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{res['lufs']:.1f} → {tgt_lufs:.1f}")
             self.card_tp.findChild(QLabel, "valLabel").setText(f"{res['true_peak']:.1f} dBTP")
             self.card_bpm.findChild(QLabel, "valLabel").setText(f"{res['bpm']} BPM | {res['key']}")
             pre_ai_score = int((res.get("ai_risk_before") or {}).get("ai_risk_score", res["artifacts"]["artifact_index"]))
@@ -5623,7 +4865,7 @@ class AudioMasteringView(QWidget):
                     v_cf = int(rec.get("vocal_confidence") or res.get("vocal_confidence") or 70)
                     f0_txt = f"F0 {v_f0:.0f} Hz ({v_cf}% conf)" if v_f0 > 0 else f"Centroid {v_hz:.0f} Hz"
                     self.txt_nv_log.setText(
-                        f"🎙️ AUTO-DETECTED VOCAL PROFILE & SMART GATE:\n"
+                        f"AUTO-DETECTED VOCAL PROFILE & SMART GATE:\n"
                         f"• Track             : {tr.get('title', Path(self.current_input_path).stem)}\n"
                         f"• New Voice Verdict : {nv_dec.get('badge', '')}\n"
                         f"• Why               : {nv_dec.get('reason', '')}\n"
@@ -5635,7 +4877,7 @@ class AudioMasteringView(QWidget):
 
                 self._set_tabs_detected_state(True)
                 self.lbl_status.setText(
-                    f"✅ 7/7 Mastering Tabs Auto-Detected ({genre} • {res['bpm']} BPM • {v_reg} • Pre-AI {pre_ai_score}/100)"
+                    f"7/7 Mastering Tabs Auto-Detected ({genre} • {res['bpm']} BPM • {v_reg} • Pre-AI {pre_ai_score}/100)"
                 )
             else:
                 self.lbl_status.setText("AI Analysis & Auto-Mastering ready!")
@@ -5962,28 +5204,23 @@ class AudioMasteringView(QWidget):
             saved = slot in self._mastering_snapshots
             active = slot == self._active_snapshot_slot
             btn.setText(f"{slot}*" if saved else slot)
-            if active:
-                btn.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: 900; border-radius: 4px;")
-            elif saved:
-                btn.setStyleSheet("background: rgba(16,185,129,0.22); color: #10b981; font-weight: 800; border: 1px solid #10b981; border-radius: 4px;")
-            else:
-                btn.setStyleSheet("font-weight: 700; border-radius: 4px;")
+            set_kind(btn, "soft" if active else "")
 
     def _on_snapshot_clicked(self, slot: str):
         self._active_snapshot_slot = slot
         if slot in self._mastering_snapshots:
             self._apply_snapshot_state(self._mastering_snapshots[slot])
-            self.lbl_status.setText(f"🎛️ Recalled Mastering Snapshot {slot}")
+            self.lbl_status.setText(f"Recalled Mastering Snapshot {slot}")
         else:
             self._mastering_snapshots[slot] = self._capture_snapshot_state()
-            self.lbl_status.setText(f"💾 Stored current rack into Mastering Snapshot {slot}")
+            self.lbl_status.setText(f"Stored current rack into Mastering Snapshot {slot}")
         self._refresh_snapshot_buttons()
 
     def _save_active_snapshot(self):
         slot = self._active_snapshot_slot or "A"
         self._mastering_snapshots[slot] = self._capture_snapshot_state()
         self._refresh_snapshot_buttons()
-        self.lbl_status.setText(f"💾 Updated Mastering Snapshot {slot} with current rack settings")
+        self.lbl_status.setText(f"Updated Mastering Snapshot {slot} with current rack settings")
 
     def _reset_4stem_faders(self):
         for attr in ("spin_stem_vocals_db", "spin_stem_drums_db", "spin_stem_bass_db", "spin_stem_other_db"):
@@ -5993,10 +5230,10 @@ class AudioMasteringView(QWidget):
     def _render_chorus_15s_preview(self):
         """Fast 15-second Chorus Loop Preview: renders ONLY the peak 15s chorus window for instant audition."""
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please select or import an audio track first.")
+            self.lbl_status.setText("Please select or import an audio track first.")
             return
         if self.worker and self.worker.isRunning():
-            self.lbl_status.setText("⏳ Mastering render already in progress...")
+            self.lbl_status.setText("Mastering render already in progress...")
             return
         try:
             samples, sr = AudioMasteringEngine.load_audio(self.current_input_path)
@@ -6022,7 +5259,7 @@ class AudioMasteringView(QWidget):
 
         self._release_player_source()
         self.progress_bar.setValue(12)
-        self.lbl_status.setText(f"⚡ Fast Preview: Rendering 15s Chorus ({c_in:.1f}s – {c_out:.1f}s)...")
+        self.lbl_status.setText(f"Fast Preview: Rendering 15s Chorus ({c_in:.1f}s – {c_out:.1f}s)...")
         self.worker = MasterWorker(
             self.current_input_path,
             str(preview_file),
@@ -6048,7 +5285,7 @@ class AudioMasteringView(QWidget):
                 pass
             self._set_ab_mode(True)
             self.lbl_status.setText(
-                f"⚡ 15s Chorus Preview Ready ({res.get('final_lufs', -14.0):.1f} LUFS / {res.get('final_tp', -1.0):.2f} dBTP) — Press Play!"
+                f"15s Chorus Preview Ready ({res.get('final_lufs', -14.0):.1f} LUFS / {res.get('final_tp', -1.0):.2f} dBTP) — Press Play!"
             )
 
     def _open_music_video_studio(self):
@@ -6090,22 +5327,17 @@ class AudioMasteringView(QWidget):
                 self._pre_bypass_all_states = [c.isChecked() for c in chks]
                 for c in chks:
                     c.setChecked(False)
-                self.btn_bypass_all.setText("🔊 Restore FX")
-                self.btn_bypass_all.setStyleSheet(
-                    "background: rgba(245, 158, 11, 0.22); color: #f59e0b; border: 1px solid #f59e0b; "
-                    "font-size: 11px; font-weight: 900; padding: 1px 7px; border-radius: 4px;"
-                )
-                self.lbl_status.setText("🔇 MASTER BYPASS ALL: every processing stage off (loudness-matched original for A/B)")
+                self.btn_bypass_all.setText("Restore")
+                set_kind(self.btn_bypass_all, "warn")
+                self.lbl_status.setText("MASTER BYPASS ALL: every processing stage off (loudness-matched original for A/B)")
             else:
                 prev = self._pre_bypass_all_states
                 for i, c in enumerate(chks):
                     c.setChecked(prev[i] if (prev and i < len(prev)) else True)
                 self._pre_bypass_all_states = None
-                self.btn_bypass_all.setText("🔇 Bypass All")
-                self.btn_bypass_all.setStyleSheet(
-                    "font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 4px;"
-                )
-                self.lbl_status.setText("🔊 Restored FL Signal Flow DSP modules")
+                self.btn_bypass_all.setText("Bypass")
+                set_kind(self.btn_bypass_all, "ghost")
+                self.lbl_status.setText("Restored FL Signal Flow DSP modules")
         finally:
             self._suppress_auto_render = False
         self._schedule_bypass_auto_render()
@@ -6127,10 +5359,10 @@ class AudioMasteringView(QWidget):
 
     def _render_master_b(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please select or import an audio track to master.")
+            self.lbl_status.setText("Please select or import an audio track to master.")
             return
         if self.worker and self.worker.isRunning():
-            self.lbl_status.setText("⏳ Mastering render already in progress...")
+            self.lbl_status.setText("Mastering render already in progress...")
             return
 
         if self.chk_auto_title.isChecked():
@@ -6149,7 +5381,10 @@ class AudioMasteringView(QWidget):
 
         tr = self.tracks[self.current_track_idx] if (0 <= self.current_track_idx < len(self.tracks)) else {}
         raw_title = tr.get("title") or Path(self.current_input_path).stem
-        safe_title = "".join(c if (c.isalnum() or c in " _-") else "_" for c in raw_title).strip().replace(" ", "_") or "Master_Track"
+        strict_ai_name = bool(getattr(self, "chk_bypass_gen_ai_auto", None) and self.chk_bypass_gen_ai_auto.isChecked())
+        safe_title = AudioMasteringEngine.sanitize_master_filename_stem(
+            raw_title, strip_generator_tags=strict_ai_name
+        ).replace(" ", "_") or "Master_Track"
         pattern = self.combo_naming_pattern.currentText() if hasattr(self, "combo_naming_pattern") else "{Title}_Mastered_Pro"
         bpm_str = str(tr.get("bpm", 120))
         key_str = "".join(c if (c.isalnum() or c in "#-") else "_" for c in str(tr.get("key", "C"))).strip("_")
@@ -6160,7 +5395,9 @@ class AudioMasteringView(QWidget):
             .replace("{Key}", key_str)
             .replace("{Index}", idx_str)
         )
-        safe_stem = "".join(c if (c.isalnum() or c in " _-[]#") else "_" for c in formatted_stem).strip() or f"{safe_title}_Mastered_Pro"
+        safe_stem = AudioMasteringEngine.sanitize_master_filename_stem(
+            formatted_stem, strip_generator_tags=strict_ai_name
+        ) or f"{safe_title}_Mastered_Pro"
         out_file = out_dir / f"{safe_stem}{ext}"
 
         params = self._collect_dsp_params()
@@ -6280,8 +5517,8 @@ class AudioMasteringView(QWidget):
                 })
             self._refresh_table()
 
-            self.card_score.findChild(QLabel, "valLabel").setText(f"{base_score} -> {tr['score']}/100")
-            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{res['orig_lufs']:.1f} -> {res['final_lufs']:.1f}")
+            self.card_score.findChild(QLabel, "valLabel").setText(f"{base_score} → {tr['score']}/100")
+            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{res['orig_lufs']:.1f} → {res['final_lufs']:.1f}")
             self.card_tp.findChild(QLabel, "valLabel").setText(f"{res['final_tp']:.1f} dBTP")
             if hasattr(self, "card_artifact"):
                 self.card_artifact.findChild(QLabel, "valLabel").setText(
@@ -6345,9 +5582,9 @@ class AudioMasteringView(QWidget):
                     artist=str(entry.get("artist", "")),
                 )
                 if dup:
-                    kept_msg = f" • 📌 Kept (Note: previously uploaded to {dup.get('uploaded_platform', 'store')})"
+                    kept_msg = f" • Kept (Note: previously uploaded to {dup.get('uploaded_platform', 'store')})"
                 else:
-                    kept_msg = " • 📌 Kept in Upload-Ready Vault"
+                    kept_msg = " • Kept in Upload-Ready Vault"
         else:
             self.save_queue_state()
 
@@ -6365,7 +5602,7 @@ class AudioMasteringView(QWidget):
         self.btn_1click_big.setEnabled(True)
         self.btn_1click_big.setText(self.MASTER_ALL_LABEL)
         self.btn_stop_auto.setEnabled(False)
-        self.lbl_status.setText(f"⚠️ Mastering error: {err}")
+        self.lbl_status.setText(f"Mastering error: {err}")
 
     # ── Live A/B Monitor & Playback Controls ──
 
@@ -6383,12 +5620,12 @@ class AudioMasteringView(QWidget):
             fl = tr.get("final_lufs")
             ftp = tr.get("final_tp")
             if fl is not None and ftp is not None:
-                return f"B: MASTER {fl:.1f} LUFS ({ftp:.1f} dBTP)"
-            return "B: MASTERED PRO"
+                return f"Master  {fl:.1f} LUFS  {ftp:.1f} dBTP"
+            return "Master"
         ol = tr.get("orig_lufs", tr.get("lufs"))
         if ol is not None and self.current_input_path:
-            return f"A: ORIGINAL {float(ol):.1f} LUFS"
-        return "A: ORIGINAL SUNO"
+            return f"Original  {float(ol):.1f} LUFS"
+        return "Original"
 
     def _compute_live_ab_levels(self, sec: Optional[float] = None):
         use_master = self.is_ab_mastered and self._master_audio_cache is not None
@@ -6425,19 +5662,6 @@ class AudioMasteringView(QWidget):
         self.is_ab_mastered = effective_mastered
         self.btn_ab_master.setChecked(effective_mastered)
         self.btn_ab_original.setChecked(not effective_mastered)
-
-        if effective_mastered:
-            self.btn_ab_master.setStyleSheet(
-                "background: rgba(37, 99, 235, 0.18); color: #2563eb; border: 1.5px solid #2563eb; "
-                "font-weight: 900; font-size: 10px; padding: 3px 10px; border-radius: 4px;"
-            )
-            self.btn_ab_original.setStyleSheet("font-weight: 800; font-size: 10px; padding: 3px 10px;")
-        else:
-            self.btn_ab_original.setStyleSheet(
-                "background: rgba(245, 158, 11, 0.2); color: #d97706; border: 1.5px solid #d97706; "
-                "font-weight: 900; font-size: 10px; padding: 3px 10px; border-radius: 4px;"
-            )
-            self.btn_ab_master.setStyleSheet("font-weight: 800; font-size: 10px; padding: 3px 10px;")
 
         # Swap real waveform audio buffer between A (Original) and B (Mastered Pro)
         if effective_mastered and self._master_audio_cache is not None:
@@ -6490,7 +5714,7 @@ class AudioMasteringView(QWidget):
 
     def _on_monitor_mode_changed(self, mode_txt: str):
         self._set_ab_mode(self.is_ab_mastered)
-        self.lbl_status.setText(f"🎧 Monitor Mode: {mode_txt}")
+        self.lbl_status.setText(f"Monitor Mode: {mode_txt}")
 
     def _on_loudness_match_toggled(self, checked: bool):
         self._apply_loudness_match_volume()
@@ -6566,9 +5790,11 @@ class AudioMasteringView(QWidget):
 
     def _on_playback_state_changed(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.btn_play_pause.setText("⏸ Pause")
+            self.btn_play_pause.setText("Pause")
+            set_icon(self.btn_play_pause, "pause", self.theme)
         else:
-            self.btn_play_pause.setText("▶ Play")
+            self.btn_play_pause.setText("Play")
+            set_icon(self.btn_play_pause, "play", self.theme)
             l_db, r_db = self._compute_live_ab_levels()
             self.waveform_pane.set_levels(l_db, r_db)
             self.horiz_meter.set_levels(l_db, r_db)
@@ -6612,7 +5838,7 @@ class AudioMasteringView(QWidget):
             self.chk_vocal_stem_isolate.setChecked(bool(prof["stem_isolate"]))
         if hasattr(self, "chk_per_stem_rooms") and "per_stem_rooms" in prof:
             self.chk_per_stem_rooms.setChecked(bool(prof["per_stem_rooms"]))
-        self.lbl_status.setText(f"🎤 Applied Deep Human Voice Preset: {name}")
+        self.lbl_status.setText(f"Applied Deep Human Voice Preset: {name}")
 
     def _get_active_target_distributor(self) -> str:
         if hasattr(self, "combo_auto_target_distro"):
@@ -6713,8 +5939,19 @@ class AudioMasteringView(QWidget):
 
         if hasattr(self, "lbl_status"):
             self.lbl_status.setText(
-                "🛡️ Locked DistroKid + TuneCore + YouTube Opus Safe (-14.0 LUFS / -1.2 dBTP / 48kHz 24-bit WAV) — Keep Content ID OFF in Mode 7 unless 100% human!"
+                "Locked DistroKid + TuneCore + YouTube Opus Safe (-14.0 LUFS / -1.2 dBTP / 48kHz 24-bit WAV) — Keep Content ID OFF in Mode 7 unless 100% human!"
             )
+
+    def _apply_post_replace_master_chain(self):
+        """Selects the gentle Vocal Silk master chain tuned for New Voice / Human Hybrid stems."""
+        prev_sup = getattr(self, "_suppress_auto_render", False)
+        self._suppress_auto_render = True
+        try:
+            if hasattr(self, "combo_daw_chain_preset") and self.combo_daw_chain_preset.findText(NEW_VOICE_REPLACE_CHAIN_NAME) >= 0:
+                self.combo_daw_chain_preset.setCurrentText(NEW_VOICE_REPLACE_CHAIN_NAME)
+                self._on_daw_chain_preset_changed(self.combo_daw_chain_preset.currentIndex())
+        finally:
+            self._suppress_auto_render = prev_sup
 
     def _on_auto_target_distro_changed(self, dist_name: str):
         if hasattr(self, "combo_distributor") and self.combo_distributor.currentText() != dist_name:
@@ -6822,10 +6059,10 @@ class AudioMasteringView(QWidget):
         self.target_distributor_changed.emit(best_dist, mode7_plat)
         reason_line = str(rec_dist.get("reason") or "")
         if hasattr(self, "lbl_auto_distro_spec"):
-            base_spec = self.lbl_auto_distro_spec.text().split(" | 🔍")[0]
-            self.lbl_auto_distro_spec.setText(f"{base_spec} | 🔍 {reason_line}")
+            base_spec = self.lbl_auto_distro_spec.text().split(" | Auto: ")[0]
+            self.lbl_auto_distro_spec.setText(f"{base_spec} | Auto: {reason_line}")
         self.lbl_status.setText(
-            f"🔍 Auto-Detected {best_dist} (Mode 7 → {mode7_plat}) • {reason_line}"
+            f"Auto-Detected {best_dist} (Mode 7 → {mode7_plat}) • {reason_line}"
         )
 
     def _on_distributor_changed(self, dist_name: str):
@@ -6915,13 +6152,15 @@ class AudioMasteringView(QWidget):
                 ("slider_exciter", "harmonic_exciter"),
             ]
             already_new_voice = (
-                str(tr.get("path", "")).endswith("_NewVoice_24bit.wav")
+                str(tr.get("path", "")).endswith(("_NewVoice_24bit.wav", "_HumanHybrid_Mix_24bit.wav"))
                 or bool(tr.get("_batch_voice_replaced", False))
             )
             eff_ai_p = {k: v for k, v in dict(ai_p).items() if k not in DETECTION_EVASION_PARAM_KEYS}
             if already_new_voice:
-                eff_ai_p["human_voice_de_metallic"] = max(int(eff_ai_p.get("human_voice_de_metallic", 55)), 58)
-                eff_ai_p["de_esser_amount"] = max(int(eff_ai_p.get("de_esser_amount", 52)), 56)
+                eff_ai_p["de_harsh_amount"] = min(int(eff_ai_p.get("de_harsh_amount", 46)), 50)
+                eff_ai_p["de_box_amount"] = min(int(eff_ai_p.get("de_box_amount", 42)), 46)
+                eff_ai_p["human_voice_de_metallic"] = max(54, min(int(eff_ai_p.get("human_voice_de_metallic", 58)), 62))
+                eff_ai_p["de_esser_amount"] = max(int(eff_ai_p.get("de_esser_amount", 52)), 58)
 
             for attr, key in slider_feed:
                 if hasattr(self, attr) and key in eff_ai_p:
@@ -7023,7 +6262,7 @@ class AudioMasteringView(QWidget):
     def _run_distro_qc_check(self):
         target_path = self.current_master_path if (self.current_master_path and Path(self.current_master_path).exists()) else self.current_input_path
         if not target_path or not Path(target_path).exists():
-            self.lbl_status.setText("⚠️ Please add or select an audio track to run Distribution QC.")
+            self.lbl_status.setText("Please add or select an audio track to run Distribution QC.")
             return
 
         dist_name = self.combo_distributor.currentText()
@@ -7081,11 +6320,11 @@ class AudioMasteringView(QWidget):
         for rec in mt.get("recommendations", [])[:3]:
             lines.append(f"  • Tip: {rec}")
         self.txt_distro_qc.setText("\n".join(lines))
-        self.lbl_status.setText(f"🛡️ QC Check ({dist_name}): {qc['qc_score']}/100 • Mix {mt['translation_grade']}")
+        self.lbl_status.setText(f"QC Check ({dist_name}): {qc['qc_score']}/100 • Mix {mt['translation_grade']}")
 
     def _build_distribution_release_pack(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or load a track before building the Distribution Pack.")
+            self.lbl_status.setText("Please add or load a track before building the Distribution Pack.")
             return
 
         out_root = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
@@ -7108,7 +6347,7 @@ class AudioMasteringView(QWidget):
 
         self.btn_build_distro_pack.setEnabled(False)
         self.progress_bar.setValue(10)
-        self.lbl_status.setText(f"🚀 Building All-25 Distribution Pack ({dist_name})...")
+        self.lbl_status.setText(f"Building All-25 Distribution Pack ({dist_name})...")
 
         self.distro_worker = DistroPackWorker(self.current_input_path, str(out_root), title, dist_name, meta, params)
         self.distro_worker.progress_updated.connect(self._on_master_progress)
@@ -7122,7 +6361,7 @@ class AudioMasteringView(QWidget):
         qc = res["qc"]
         self.current_master_path = res["wav_24"]
         lines = [
-            f"✅ EXPORTED ALL-25 DISTRIBUTION PACK: {Path(res['pack_dir']).name}",
+            f"EXPORTED ALL-25 DISTRIBUTION PACK: {Path(res['pack_dir']).name}",
             f"  • 24-bit Distributor Master : {Path(res['wav_24']).name} ({qc['lufs']:.1f} LUFS / {qc['true_peak']:.2f} dBTP)",
             f"  • 16-bit CD / Store WAV     : {Path(res['wav_16']).name}",
             f"  • Instrumental Sync Mix     : {Path(res['wav_inst']).name}",
@@ -7134,7 +6373,7 @@ class AudioMasteringView(QWidget):
         if entry:
             self.vault.mark_status(str(entry["vault_id"]), "Staged", stage_dir=str(res["pack_dir"]))
             self._refresh_vault_summary()
-        self.lbl_status.setText(f"✅ Distribution Pack Ready & Kept in Vault: {res['pack_dir']}")
+        self.lbl_status.setText(f"Distribution Pack Ready & Kept in Vault: {res['pack_dir']}")
 
     # ── Persistent Upload-Ready Vault Operations ──
 
@@ -7210,7 +6449,7 @@ class AudioMasteringView(QWidget):
         meta = self._gather_track_for_vault(idx)
         if not meta:
             if not silent_status:
-                self.lbl_status.setText("⚠️ Select or master a track before keeping it for upload.")
+                self.lbl_status.setText("Select or master a track before keeping it for upload.")
             return None
 
         target_status = status_override or ("Queued" if queue_mode7 else "Ready")
@@ -7269,7 +6508,7 @@ class AudioMasteringView(QWidget):
 
         if not silent_status:
             verb = "Kept & queued in Mode 7" if queue_mode7 else "Kept in Upload-Ready Vault"
-            self.lbl_status.setText(f"📌 {verb}: {entry['title']} ({Path(str(entry['bundle_dir'])).name})")
+            self.lbl_status.setText(f"{verb}: {entry['title']} ({Path(str(entry['bundle_dir'])).name})")
         return entry
 
     def _open_kept_track_folder(self, idx: int):
@@ -7281,24 +6520,24 @@ class AudioMasteringView(QWidget):
         target.mkdir(parents=True, exist_ok=True)
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
-        self.lbl_status.setText(f"📂 Opened Kept Vault folder: {target}")
+        self.lbl_status.setText(f"Opened Kept Vault folder: {target}")
 
     def _show_vault_picker_menu(self):
         menu = QMenu(self)
         entries = self.vault.list_entries(include_uploaded=True)
-        act_open_dir = QAction(f"📂 Open Upload-Ready Folder ({self.vault.base_dir.name})", self)
+        act_open_dir = QAction(f"Open Upload-Ready Folder ({self.vault.base_dir.name})", self)
         act_open_dir.triggered.connect(lambda: self._open_kept_track_folder(-1))
         menu.addAction(act_open_dir)
 
         ready_only = [e for e in entries if e.get("status") != "Uploaded"]
         if ready_only:
-            act_send_all = QAction(f"💿 Queue All {len(ready_only)} Ready Track(s) to Mode 7 Album", self)
+            act_send_all = QAction(f"Queue All {len(ready_only)} Ready Track(s) to Mode 7 Album", self)
             act_send_all.triggered.connect(lambda: self._queue_all_vault_ready(switch_tab=False))
             menu.addAction(act_send_all)
 
         menu.addSeparator()
         if not entries:
-            empty_act = QAction("(No masters kept yet — click 📌 Keep or master a track)", self)
+            empty_act = QAction("(No masters kept yet — click Keep or master a track)", self)
             empty_act.setEnabled(False)
             menu.addAction(empty_act)
         else:
@@ -7307,11 +6546,11 @@ class AudioMasteringView(QWidget):
                 icon = "✅" if st == "Uploaded" else ("📦" if st == "Staged" else ("🟡" if st == "Queued" else "🟢"))
                 label = f"{icon} {e.get('title', 'Untitled')} [{st} • {float(e.get('final_lufs', -14.0)):.1f} LUFS]"
                 sub = QMenu(label, menu)
-                a_load = QAction("🎛️ Load into Mastering Queue", sub)
+                a_load = QAction("Load into Mastering Queue", sub)
                 a_load.triggered.connect(lambda _chk=False, ent=e: self._load_vault_entry_into_master(ent))
-                a_q = QAction("➕ Queue to Mode 7 (Stay Here)", sub)
+                a_q = QAction("Queue to Mode 7 (Stay Here)", sub)
                 a_q.triggered.connect(lambda _chk=False, ent=e: self._queue_vault_entry_to_mode7(ent))
-                a_dir = QAction("📂 Open Bundle Folder", sub)
+                a_dir = QAction("Open Bundle Folder", sub)
                 a_dir.triggered.connect(
                     lambda _chk=False, bdir=str(e.get("bundle_dir", "")): (
                         QDesktopServices.openUrl(QUrl.fromLocalFile(bdir))
@@ -7330,7 +6569,7 @@ class AudioMasteringView(QWidget):
     def _load_vault_entry_into_master(self, entry: Dict[str, object]):
         best_p = UploadReadyVault.best_audio_path(entry)
         if not best_p or not Path(best_p).exists():
-            self.lbl_status.setText(f"⚠️ Audio file missing for kept entry '{entry.get('title', '')}'.")
+            self.lbl_status.setText(f"Audio file missing for kept entry '{entry.get('title', '')}'.")
             return
         src = str(entry.get("source_path") or best_p)
         use_src = src if Path(src).exists() else best_p
@@ -7351,12 +6590,12 @@ class AudioMasteringView(QWidget):
         self._refresh_table()
         self._select_track(len(self.tracks) - 1)
         self.save_queue_state()
-        self.lbl_status.setText(f"📦 Loaded kept master '{entry.get('title')}' into Mastering Queue.")
+        self.lbl_status.setText(f"Loaded kept master '{entry.get('title')}' into Mastering Queue.")
 
     def _queue_vault_entry_to_mode7(self, entry: Dict[str, object]):
         best_p = UploadReadyVault.best_audio_path(entry)
         if not best_p or not Path(best_p).exists():
-            self.lbl_status.setText(f"⚠️ Audio file missing for '{entry.get('title', '')}'.")
+            self.lbl_status.setText(f"Audio file missing for '{entry.get('title', '')}'.")
             return
         self.vault.mark_status(str(entry["vault_id"]), "Queued")
         self._refresh_vault_summary()
@@ -7374,7 +6613,7 @@ class AudioMasteringView(QWidget):
             "cover_path": str(entry.get("cover_path", "")),
         }]
         self.keep_to_distro_quietly.emit(payload, str(entry.get("artist") or "SMG Studio Artist"), str(entry.get("distributor") or "DistroKid"))
-        self.lbl_status.setText(f"➕ Queued '{entry.get('title')}' into Mode 7 Upload Queue (without leaving Mastering).")
+        self.lbl_status.setText(f"Queued '{entry.get('title')}' into Mode 7 Upload Queue (without leaving Mastering).")
 
     def _queue_all_vault_ready(self, switch_tab: bool = False):
         ready = [e for e in self.vault.list_entries(include_uploaded=False) if UploadReadyVault.best_audio_path(e)]
@@ -7404,7 +6643,7 @@ class AudioMasteringView(QWidget):
             self.send_to_distro_configured.emit(payload, artist, platform, "album", False)
         else:
             self.keep_to_distro_quietly.emit(payload, artist, platform)
-            self.lbl_status.setText(f"💿 Queued {len(payload)} Upload-Ready track(s) into Mode 7 Album Queue.")
+            self.lbl_status.setText(f"Queued {len(payload)} Upload-Ready track(s) into Mode 7 Album Queue.")
 
     def _refresh_vault_summary(self):
         if not hasattr(self, "vault"):
@@ -7412,10 +6651,10 @@ class AudioMasteringView(QWidget):
         s = self.vault.counts_summary()
         active_ready = s["ready"] + s["queued"] + s["staged"]
         if hasattr(self, "btn_q_vault"):
-            self.btn_q_vault.setText(f"📦 Vault ({active_ready})")
+            self.btn_q_vault.setText(f"Vault ({active_ready})")
         if hasattr(self, "lbl_vault_summary"):
             self.lbl_vault_summary.setText(
-                f"📦 Upload-Ready Vault: {s['ready']} Ready • {s['queued'] + s['staged']} Queued/Staged • {s['uploaded']} Uploaded"
+                f"Upload-Ready Vault: {s['ready']} Ready • {s['queued'] + s['staged']} Queued/Staged • {s['uploaded']} Uploaded"
             )
         # Sync queue status badges with latest Vault entries (e.g. if marked Uploaded in Mode 7)
         by_id = {str(e.get("vault_id", "")): e for e in self.vault.list_entries(include_uploaded=True)}
@@ -7682,10 +6921,7 @@ class AudioMasteringView(QWidget):
             if hasattr(self, "btn_bypass_all"):
                 self.btn_bypass_all.blockSignals(True)
                 self.btn_bypass_all.setChecked(False)
-                self.btn_bypass_all.setText("🔇 Bypass All")
-                self.btn_bypass_all.setStyleSheet(
-                    "font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 4px;"
-                )
+                self.btn_bypass_all.setText("Bypass")
                 self.btn_bypass_all.blockSignals(False)
             self._pre_bypass_all_states = None
             for chk_name in ["chk_mod_eq", "chk_mod_deai", "chk_mod_human_vocal", "chk_mod_maximus", "chk_mod_trans", "chk_mod_stereo", "chk_mod_limiter"]:
@@ -7750,11 +6986,11 @@ class AudioMasteringView(QWidget):
                 self.slider_voice_guide_blend.setValue(35)
             self.human_voice_guide_path = ""
             if hasattr(self, "btn_voice_guide"):
-                self.btn_voice_guide.setText("🎤 Guide")
+                self.btn_voice_guide.setText("Guide")
             self._matched_31band_deltas = []
             self.room_loopback_path = ""
             if hasattr(self, "btn_room_loopback"):
-                self.btn_room_loopback.setText("🔊 Room Mic Loopback")
+                self.btn_room_loopback.setText("Room Mic Loopback")
             self._manual_trim_edited = False
             self._apply_default_human_voice_preset()
         finally:
@@ -7767,13 +7003,13 @@ class AudioMasteringView(QWidget):
             tr = self.tracks[self.current_track_idx]
             tr["target_lufs"] = tgt["lufs"]
             cur_lufs = float(tr.get("lufs", (tr.get("analysis") or {}).get("lufs", -14.0)) or -14.0)
-            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{cur_lufs:.1f} -> {tgt['lufs']:.1f}")
+            self.card_lufs.findChild(QLabel, "valLabel").setText(f"{cur_lufs:.1f} → {tgt['lufs']:.1f}")
             self._refresh_table()
 
     def _start_1click_detect_and_master_all(self):
         """1-Click Deep Auto-Detect Distributor + Lock 48kHz/-1.2dBTP YT Safe Chain + Master All + Feed Mode 7."""
         if not [i for i, tr in enumerate(self.tracks) if tr.get("checked", True)]:
-            self.lbl_status.setText("⚠️ No tracks selected in queue. Please add audio or drag-and-drop tracks.")
+            self.lbl_status.setText("No tracks selected in queue. Please add audio or drag-and-drop tracks.")
             return
         self._on_1click_auto_detect_distro()
         for chk_attr in (
@@ -7790,7 +7026,7 @@ class AudioMasteringView(QWidget):
     def _start_1click_auto_all(self):
         self.batch_queue_indices = [i for i, tr in enumerate(self.tracks) if tr.get("checked", True)]
         if not self.batch_queue_indices:
-            self.lbl_status.setText("⚠️ No tracks selected in queue. Please add audio or drag-and-drop tracks.")
+            self.lbl_status.setText("No tracks selected in queue. Please add audio or drag-and-drop tracks.")
             return
 
         # Step 1: Lock Target Distribution Specs & Pre-Batch Deep Check Readiness Gate
@@ -7826,7 +7062,7 @@ class AudioMasteringView(QWidget):
 
         if hasattr(self, "btn_1click_big"):
             self.btn_1click_big.setText(
-                f"⏳ [1/6] {self._batch_target_distro} Auto-All (0/{self._batch_total_count})..."
+                f"[1/6] {self._batch_target_distro} Auto-All (0/{self._batch_total_count})..."
             )
         self._process_next_batch_track()
 
@@ -7870,6 +7106,11 @@ class AudioMasteringView(QWidget):
             "eleven_api_key": ext1 if "eleven" in b_low else "",
             "eleven_voice_id": ext2 if "eleven" in b_low else "",
             "custom_vocal_path": ext1 if "custom" in b_low else "",
+            "chorus_harmony_pct": float(self.slider_nv_chorus_harmony.value()) if hasattr(self, "slider_nv_chorus_harmony") else 28.0,
+            "ref_timbre_path": self.txt_nv_ref_timbre.text().strip() if hasattr(self, "txt_nv_ref_timbre") else "",
+            "ref_timbre_pct": 65.0,
+            "replace_range_mode": self._get_nv_range_mode_key(),
+            "use_stem_cache": bool(not hasattr(self, "chk_nv_stem_cache") or self.chk_nv_stem_cache.isChecked()),
         }
 
         jobs: List[Dict] = []
@@ -7882,7 +7123,9 @@ class AudioMasteringView(QWidget):
             if not in_p or not Path(in_p).exists():
                 continue
             raw_title = str(tr.get("title") or Path(in_p).stem)
-            safe_title = "".join(c if (c.isalnum() or c in " _-") else "_" for c in raw_title).strip().replace(" ", "_") or f"Master_Track_{idx + 1}"
+            safe_title = AudioMasteringEngine.sanitize_master_filename_stem(
+                raw_title, strip_generator_tags=strict_ai
+            ).replace(" ", "_") or f"Master_Track_{idx + 1}"
             bpm_str = str(tr.get("bpm", 120))
             key_str = "".join(c if (c.isalnum() or c in "#-") else "_" for c in str(tr.get("key", "C"))).strip("_")
             idx_str = f"{idx + 1:02d}"
@@ -7892,7 +7135,9 @@ class AudioMasteringView(QWidget):
                 .replace("{Key}", key_str)
                 .replace("{Index}", idx_str)
             )
-            safe_stem = "".join(c if (c.isalnum() or c in " _-[]#") else "_" for c in formatted_stem).strip() or f"{safe_title}_Mastered_Pro"
+            safe_stem = AudioMasteringEngine.sanitize_master_filename_stem(
+                formatted_stem, strip_generator_tags=strict_ai
+            ) or f"{safe_title}_Mastered_Pro"
             if safe_stem.lower() in used_out_names:
                 safe_stem = f"{safe_stem}_{idx + 1:02d}"
             used_out_names.add(safe_stem.lower())
@@ -7935,8 +7180,8 @@ class AudioMasteringView(QWidget):
         self.btn_1click_big.setEnabled(False)
         self.btn_stop_auto.setEnabled(True)
         self.progress_bar.setValue(4)
-        self.btn_1click_big.setText(f"⚡ Parallel Batch ({n_w} CPU Workers): 0/{len(jobs)}...")
-        self.lbl_status.setText(f"⚡ Mastering {len(jobs)} tracks in parallel ({n_w} CPU workers)...")
+        self.btn_1click_big.setText(f"Parallel Batch ({n_w} CPU Workers): 0/{len(jobs)}...")
+        self.lbl_status.setText(f"Mastering {len(jobs)} tracks in parallel ({n_w} CPU workers)...")
 
         self.batch_pool_worker.track_started.connect(self._on_batch_pool_track_started)
         self.batch_pool_worker.track_completed.connect(self._on_batch_pool_track_completed)
@@ -8041,14 +7286,14 @@ class AudioMasteringView(QWidget):
             self._refresh_table()
 
         n_w = self.batch_pool_worker.max_workers if self.batch_pool_worker else 2
-        self.btn_1click_big.setText(f"⚡ Parallel Batch ({n_w} CPU Workers): {self._batch_pool_done_count}/{total_n}...")
-        self.lbl_status.setText(f"⚡ Parallel Batch: {self._batch_pool_done_count}/{total_n} tracks mastered ({n_w} CPU workers active)...")
+        self.btn_1click_big.setText(f"Parallel Batch ({n_w} CPU Workers): {self._batch_pool_done_count}/{total_n}...")
+        self.lbl_status.setText(f"Parallel Batch: {self._batch_pool_done_count}/{total_n} tracks mastered ({n_w} CPU workers active)...")
 
     def _on_batch_pool_track_failed(self, idx: int, err: str):
         if 0 <= idx < len(self.tracks):
             self.tracks[idx]["status"] = "⚠️ Error"
             self._refresh_table()
-        self.lbl_status.setText(f"⚠️ Track #{idx + 1} error: {err}")
+        self.lbl_status.setText(f"Track #{idx + 1} error: {err}")
 
     def _on_batch_pool_finished(self, done_cnt: int, fail_cnt: int):
         self.batch_running = False
@@ -8078,7 +7323,7 @@ class AudioMasteringView(QWidget):
         results = list(getattr(self, "_batch_deep_results", []) or [])
         dist_name = str(getattr(self, "_batch_target_distro", "") or self._get_active_target_distributor())
         if not results:
-            return f"✅ {dist_name} 1-Click Auto-All Complete!"
+            return f"{dist_name} 1-Click Auto-All Complete!"
         total = len(results)
         passed = sum(1 for r in results if r.get("verdict") in ("PASS", "RESCUED"))
         rescued = sum(1 for r in results if r.get("verdict") == "RESCUED")
@@ -8087,12 +7332,12 @@ class AudioMasteringView(QWidget):
         srs = {int(r.get("sample_rate", 44100)) for r in results}
         avg_risk = int(round(sum(int(r.get("ai_risk", 25)) for r in results) / max(1, total)))
         avg_dqc = int(round(sum(int(r.get("distro_qc_score", 100)) for r in results) / max(1, total)))
-        sr_note = "SR OK" if len(srs) <= 1 else f"⚠️ Mixed SR {sorted(srs)}"
-        spread_note = f"Spread {spread:.1f} LU" + (" ⚠️" if spread > 1.2 else "")
+        sr_note = "SR OK" if len(srs) <= 1 else f"Mixed SR {sorted(srs)}"
+        spread_note = f"Spread {spread:.1f} LU" + (" (uneven)" if spread > 1.2 else "")
         res_note = f" ({rescued} rescued)" if rescued else ""
-        feed_note = " | 🚀 Auto-Fed → Mode 7" if fed_mode7 else ""
+        feed_note = " | Auto-Fed → Mode 7" if fed_mode7 else ""
         return (
-            f"🛡️ {dist_name}: {passed}/{total} PASSED{res_note} | QC {avg_dqc}/100 | "
+            f"{dist_name}: {passed}/{total} PASSED{res_note} | QC {avg_dqc}/100 | "
             f"AI Risk {avg_risk}/100 | {spread_note} | {sr_note}{feed_note}"
         )
 
@@ -8125,7 +7370,7 @@ class AudioMasteringView(QWidget):
         # Tab 1 Deep Detection FIRST so vocal register, genre, BPM, phase & artifacts guide Tab 7 + Tabs 2..6
         if 0 <= idx < len(self.tracks):
             if hasattr(self, "btn_1click_big"):
-                self.btn_1click_big.setText(f"⏳ [Tab 1/7] Deep Detect ({done_so_far + 1}/{total_n})...")
+                self.btn_1click_big.setText(f"[Tab 1/7] Deep Detect ({done_so_far + 1}/{total_n})...")
             if not self.tracks[idx].get("analysis"):
                 self._analyze_current_track()
 
@@ -8153,7 +7398,7 @@ class AudioMasteringView(QWidget):
             if self._get_nv_auto_gate_mode() == "smart" and not nv_dec.get("should_replace", True):
                 self.tracks[idx]["nv_skipped"] = True
                 if hasattr(self, "lbl_status"):
-                    self.lbl_status.setText(nv_dec.get("badge", "⏭️ Skipped New Voice (Smart Gate)"))
+                    self.lbl_status.setText(nv_dec.get("badge", "Skipped New Voice (Smart Gate)"))
             else:
                 if (
                     hasattr(self, "combo_nv_backend")
@@ -8167,7 +7412,7 @@ class AudioMasteringView(QWidget):
 
                 self._batch_pending_voice_idx = idx
                 if hasattr(self, "btn_1click_big"):
-                    self.btn_1click_big.setText(f"⏳ [Tab 7/7] New Voice ({done_so_far + 1}/{total_n})...")
+                    self.btn_1click_big.setText(f"[Tab 7/7] New Voice ({done_so_far + 1}/{total_n})...")
                 self.btn_ribbon_auto_all.setEnabled(False)
                 self.btn_1click_big.setEnabled(False)
                 self.btn_stop_auto.setEnabled(True)
@@ -8187,11 +7432,11 @@ class AudioMasteringView(QWidget):
         if 0 <= idx < len(self.tracks):
             if not self.tracks[idx].get("analysis"):
                 if hasattr(self, "btn_1click_big"):
-                    self.btn_1click_big.setText(f"⏳ [Tab 1/7] Re-Scan ({done_so_far + 1}/{total_n})...")
+                    self.btn_1click_big.setText(f"[Tab 1/7] Re-Scan ({done_so_far + 1}/{total_n})...")
                 self._analyze_current_track()
             if getattr(self, "chk_bypass_gen_ai_auto", None) and self.chk_bypass_gen_ai_auto.isChecked():
                 if hasattr(self, "btn_1click_big"):
-                    self.btn_1click_big.setText(f"⏳ [Tabs 2-6/7] Auto-Feed ({done_so_far + 1}/{total_n})...")
+                    self.btn_1click_big.setText(f"[Tabs 2-6/7] Auto-Feed ({done_so_far + 1}/{total_n})...")
                 rec = self._auto_feed_analyzed_bypass_chain(self.tracks[idx], dist_name)
                 # Preserve the user's chosen FL Edition Chain preset (including FL 2026.2 Emphasis Pro)
                 if hasattr(self, "combo_daw_chain_preset"):
@@ -8211,10 +7456,10 @@ class AudioMasteringView(QWidget):
                         self.combo_emphasis_mode.setCurrentText(auto_emp)
                         if hasattr(self, "chk_emphasis_4x"):
                             self.chk_emphasis_4x.setChecked(True)
-                self.lbl_status.setText(f"🎛️ [Auto-All + {self.combo_daw_chain_preset.currentText()}] {rec['step_summary']}")
+                self.lbl_status.setText(f"[Auto-All + {self.combo_daw_chain_preset.currentText()}] {rec['step_summary']}")
         # Master + Strict Deep Check Rescue + Tab 6 Distro QC
         if hasattr(self, "btn_1click_big"):
-            self.btn_1click_big.setText(f"⏳ [Tab 6/7] Master + QC ({done_so_far + 1}/{total_n})...")
+            self.btn_1click_big.setText(f"[Tab 6/7] Master + QC ({done_so_far + 1}/{total_n})...")
         self._render_master_b()
 
     def _stop_batch(self):
@@ -8287,9 +7532,9 @@ class AudioMasteringView(QWidget):
             else self.current_input_path
         )
         if not target_path or not Path(target_path).exists():
-            self.lbl_status.setText("⚠️ Load or master a track first to run Streaming Codec Stress Test.")
+            self.lbl_status.setText("Load or master a track first to run Streaming Codec Stress Test.")
             return None
-        self.lbl_status.setText("🎧 Running Spotify Ogg / Apple AAC / TikTok 128k Codec Stress Test...")
+        self.lbl_status.setText("Running Spotify Ogg / Apple AAC / TikTok 128k Codec Stress Test...")
         QApplication.processEvents()
         rep = MasteringProSuite.run_streaming_codec_stress_test(target_path)
         self._last_codec_stress_report = rep
@@ -8302,12 +7547,12 @@ class AudioMasteringView(QWidget):
             )
         if hasattr(self, "txt_distro_qc"):
             self.txt_distro_qc.setText("\n".join(lines))
-        self.lbl_status.setText(f"🎧 {rep['summary']}")
+        self.lbl_status.setText(f"{rep['summary']}")
         return rep
 
     def _apply_album_continuity_plan(self) -> Optional[Dict]:
         if not self.tracks:
-            self.lbl_status.setText("⚠️ Add tracks to the mastering queue first.")
+            self.lbl_status.setText("Add tracks to the mastering queue first.")
             return None
         dist = self._get_active_target_distributor()
         base_lufs = float(DISTRIBUTOR_SPECS.get(dist, {}).get("lufs", -14.0))
@@ -8327,7 +7572,7 @@ class AudioMasteringView(QWidget):
             )
         if hasattr(self, "txt_distro_qc"):
             self.txt_distro_qc.setText("\n".join(lines))
-        self.lbl_status.setText(f"💿 {plan['summary']}")
+        self.lbl_status.setText(f"{plan['summary']}")
         return plan
 
     def _export_30s_social_hook_clip(self) -> Optional[Dict]:
@@ -8337,20 +7582,20 @@ class AudioMasteringView(QWidget):
             else self.current_input_path
         )
         if not target_path or not Path(target_path).exists():
-            self.lbl_status.setText("⚠️ Add or master a track before exporting a 30s Social Hook clip.")
+            self.lbl_status.setText("Add or master a track before exporting a 30s Social Hook clip.")
             return None
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         stem = Path(target_path).stem
         out_hook = out_dir / f"{stem}_30s_Social_Hook.wav"
         res = MasteringProSuite.export_30s_chorus_hook_clip(target_path, out_hook, duration_sec=30.0)
         self.lbl_status.setText(
-            f"🎬 Exported 30s Hook ({res['start_sec']:.1f}s–{res['end_sec']:.1f}s | {res['peak_lufs']:.1f} LUFS): {out_hook.name}"
+            f"Exported 30s Hook ({res['start_sec']:.1f}s–{res['end_sec']:.1f}s | {res['peak_lufs']:.1f} LUFS): {out_hook.name}"
         )
         return res
 
     def _export_mastering_qc_certificate(self) -> Optional[str]:
         if not self.tracks:
-            self.lbl_status.setText("⚠️ Add or master at least 1 track to generate the QC Certificate.")
+            self.lbl_status.setText("Add or master at least 1 track to generate the QC Certificate.")
             return None
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         cert_p = out_dir / "SMG_Mastering_QC_Certificate.html"
@@ -8360,14 +7605,14 @@ class AudioMasteringView(QWidget):
             target_distributor=self._get_active_target_distributor(),
             codec_report=getattr(self, "_last_codec_stress_report", None),
         )
-        self.lbl_status.setText(f"📄 Exported Studio Mastering QC Certificate: {Path(saved).name}")
+        self.lbl_status.setText(f"Exported Studio Mastering QC Certificate: {Path(saved).name}")
         return saved
 
     # ── Export & Studio Bridge Handlers ──
 
     def _auto_trim_current(self):
         if not self.current_input_path:
-            self.lbl_status.setText("⚠️ No track loaded to trim.")
+            self.lbl_status.setText("No track loaded to trim.")
             return
         try:
             data, sr = AudioMasteringEngine.load_audio(self.current_input_path)
@@ -8434,7 +7679,7 @@ class AudioMasteringView(QWidget):
             lufs_note = f" | Ref {float(ref_lufs):.1f} LUFS" if ref_lufs is not None else ""
             if hasattr(self, "lbl_ref_match_status"):
                 self.lbl_ref_match_status.setText(f"✓ {match_res['clone_summary']}{lufs_note}")
-            self.lbl_status.setText(f"🎯 {match_res['clone_summary']}{lufs_note}")
+            self.lbl_status.setText(f"{match_res['clone_summary']}{lufs_note}")
         except Exception as e:
             self.lbl_status.setText(f"Reference match error: {e}")
 
@@ -8457,10 +7702,10 @@ class AudioMasteringView(QWidget):
     def _export_instrumental_backing_wav(self):
         """Export a 24-bit Stereo Instrumental Backing WAV (center vocal reduced) for DAW live vocal recording."""
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please select or import an audio track first.")
+            self.lbl_status.setText("Please select or import an audio track first.")
             return
         if self.worker and self.worker.isRunning():
-            self.lbl_status.setText("⏳ Another mastering task is running — please wait a moment.")
+            self.lbl_status.setText("Another mastering task is running — please wait a moment.")
             return
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -8476,14 +7721,14 @@ class AudioMasteringView(QWidget):
         params["metadata"] = meta
 
         self.progress_bar.setValue(10)
-        self.lbl_status.setText(f"🎤 Exporting 24-bit Instrumental Backing WAV: {out_path.name}...")
+        self.lbl_status.setText(f"Exporting 24-bit Instrumental Backing WAV: {out_path.name}...")
         self._release_player_source()
         self.worker = MasterWorker(self.current_input_path, str(out_path), params)
         self.worker.progress_updated.connect(self._on_master_progress)
         self.worker.master_completed.connect(
             lambda res: (
                 self.progress_bar.setValue(100),
-                self.lbl_status.setText(f"✅ Saved 24-bit Instrumental Backing WAV: {Path(res['output_path']).name}"),
+                self.lbl_status.setText(f"Saved 24-bit Instrumental Backing WAV: {Path(res['output_path']).name}"),
             )
         )
         self.worker.master_failed.connect(self._on_master_failed)
@@ -8495,20 +7740,20 @@ class AudioMasteringView(QWidget):
             from app.melody_recorder import MelodyRecorder
             self._live_vocal_recorder = MelodyRecorder(self)
             self._live_vocal_recorder.recording_tick.connect(
-                lambda sec: self.lbl_human_vocal_status.setText(f"🔴 Recording Live Vocal... {sec // 60:02d}:{sec % 60:02d}")
+                lambda sec: self.lbl_human_vocal_status.setText(f"Recording Live Vocal... {sec // 60:02d}:{sec % 60:02d}")
             )
             self._live_vocal_recorder.error_occurred.connect(
                 lambda err: (
                     self.btn_rec_live_vocal.setChecked(False),
-                    self.btn_rec_live_vocal.setText("🎙️ Record Live Vocal"),
-                    self.lbl_human_vocal_status.setText(f"⚠️ Mic error: {err}"),
+                    self.btn_rec_live_vocal.setText("Record Live Vocal"),
+                    self.lbl_human_vocal_status.setText(f"Mic error: {err}"),
                 )
             )
 
         if checked:
             if self._live_vocal_recorder.start_recording():
-                self.btn_rec_live_vocal.setText("⏹ Stop Vocal Take")
-                self.lbl_human_vocal_status.setText("🔴 Recording Live Vocal... (use headphones for clean backing monitor)")
+                self.btn_rec_live_vocal.setText("Stop Vocal Take")
+                self.lbl_human_vocal_status.setText("Recording Live Vocal... (use headphones for clean backing monitor)")
                 if self.current_input_path and Path(self.current_input_path).exists():
                     try:
                         self.player.setSource(QUrl.fromLocalFile(self.current_input_path))
@@ -8524,13 +7769,13 @@ class AudioMasteringView(QWidget):
                 pass
             title = self.txt_active_title.text().strip() or "LiveVocal"
             saved_wav = self._live_vocal_recorder.stop_recording(song_title=title)
-            self.btn_rec_live_vocal.setText("🎙️ Record Live Vocal")
+            self.btn_rec_live_vocal.setText("Record Live Vocal")
             if saved_wav and Path(saved_wav).exists():
                 self.human_vocal_stem_path = saved_wav
                 self.btn_mix_human_vocal.setEnabled(True)
-                self.lbl_human_vocal_status.setText(f"✅ Captured Live Vocal: {Path(saved_wav).name} — click 'Mix Vocal -> Master'")
+                self.lbl_human_vocal_status.setText(f"Captured Live Vocal: {Path(saved_wav).name} — click 'Mix Vocal -> Master'")
             else:
-                self.lbl_human_vocal_status.setText("⚠️ No vocal take saved.")
+                self.lbl_human_vocal_status.setText("No vocal take saved.")
 
     def _load_human_vocal_stem(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -8539,13 +7784,13 @@ class AudioMasteringView(QWidget):
         if path and Path(path).exists():
             self.human_vocal_stem_path = path
             self.btn_mix_human_vocal.setEnabled(True)
-            self.lbl_human_vocal_status.setText(f"🎤 Vocal Stem Ready: {Path(path).name}")
+            self.lbl_human_vocal_status.setText(f"Vocal Stem Ready: {Path(path).name}")
 
     def _toggle_human_voice_guide(self):
         if getattr(self, "human_voice_guide_path", ""):
             self.human_voice_guide_path = ""
             if hasattr(self, "btn_voice_guide"):
-                self.btn_voice_guide.setText("🎤 Guide")
+                self.btn_voice_guide.setText("Guide")
             self.lbl_status.setText("Cleared Human/RVC Voice Guide stem.")
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -8554,8 +7799,8 @@ class AudioMasteringView(QWidget):
         if path and Path(path).exists():
             self.human_voice_guide_path = path
             if hasattr(self, "btn_voice_guide"):
-                self.btn_voice_guide.setText(f"🎤 {Path(path).stem[:10]}..")
-            self.lbl_status.setText(f"🎤 Voice Guide Armed: {Path(path).name} (Adjust blend slider for envelope/stem swap)")
+                self.btn_voice_guide.setText(f"{Path(path).stem[:10]}..")
+            self.lbl_status.setText(f"Voice Guide Armed: {Path(path).name} (Adjust blend slider for envelope/stem swap)")
 
     def _load_overdub_stem(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -8565,11 +7810,11 @@ class AudioMasteringView(QWidget):
             self.overdub_stem_path = path
             self.btn_mix_human_vocal.setEnabled(True)
             vox_lbl = Path(self.human_vocal_stem_path).name if self.human_vocal_stem_path else "None"
-            self.lbl_human_vocal_status.setText(f"🎸 Overdub Ready: {Path(path).name} (Vocal: {vox_lbl})")
+            self.lbl_human_vocal_status.setText(f"Overdub Ready: {Path(path).name} (Vocal: {vox_lbl})")
 
     def _export_stems_to_midi_pack(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or load a track before extracting Stems -> MIDI.")
+            self.lbl_status.setText("Please add or load a track before extracting Stems -> MIDI.")
             return
         out_root = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         title = self.txt_active_title.text().strip() or Path(self.current_input_path).stem
@@ -8577,21 +7822,21 @@ class AudioMasteringView(QWidget):
         midi_dir = out_root / f"MIDI_Stems_{safe}"
         if hasattr(self, "_act_stems_midi") and self._act_stems_midi:
             self._act_stems_midi.setEnabled(False)
-        self.lbl_status.setText(f"🎹 Extracting Bassline, Lead Melody & GM Drums (.mid) -> {midi_dir.name}...")
+        self.lbl_status.setText(f"Extracting Bassline, Lead Melody & GM Drums (.mid) -> {midi_dir.name}...")
         QApplication.processEvents()
         try:
             res = AudioMasteringEngine.extract_stems_to_midi_pack(self.current_input_path, midi_dir)
-            self.lbl_human_vocal_status.setText(f"🎹 MIDI Stems Ready ({res['bpm']} BPM | {res['note_counts']})")
-            self.lbl_status.setText(f"✅ Exported 3 MIDI Stems ({res['note_counts']}) in {midi_dir}")
+            self.lbl_human_vocal_status.setText(f"MIDI Stems Ready ({res['bpm']} BPM | {res['note_counts']})")
+            self.lbl_status.setText(f"Exported 3 MIDI Stems ({res['note_counts']}) in {midi_dir}")
         except Exception as exc:
-            self.lbl_status.setText(f"⚠️ Stems -> MIDI error: {exc}")
+            self.lbl_status.setText(f"Stems -> MIDI error: {exc}")
         finally:
             if hasattr(self, "_act_stems_midi") and self._act_stems_midi:
                 self._act_stems_midi.setEnabled(True)
 
     def _isolate_4_stems(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or load a track before isolating 4 stems.")
+            self.lbl_status.setText("Please add or load a track before isolating 4 stems.")
             return
         out_root = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         title = self.txt_active_title.text().strip() or Path(self.current_input_path).stem
@@ -8599,7 +7844,7 @@ class AudioMasteringView(QWidget):
         stems_dir = out_root / f"Stems_{safe}"
         if hasattr(self, "_act_sep_stems") and self._act_sep_stems:
             self._act_sep_stems.setEnabled(False)
-        self.lbl_status.setText(f"🎛️ Isolating 4 Stems (Vocals, Drums, Bass, Other) -> {stems_dir.name}...")
+        self.lbl_status.setText(f"Isolating 4 Stems (Vocals, Drums, Bass, Other) -> {stems_dir.name}...")
         QApplication.processEvents()
         try:
             stems = AudioMasteringEngine.separate_stems(self.current_input_path, stems_dir)
@@ -8611,11 +7856,11 @@ class AudioMasteringView(QWidget):
                     bool((self.human_vocal_stem_path and Path(self.human_vocal_stem_path).exists()) or (self.overdub_stem_path and Path(self.overdub_stem_path).exists()))
                 )
             self.lbl_human_vocal_status.setText(
-                f"🎛️ 4 Stems Ready in {stems_dir.name}: Vocals, Drums, Bass, Other + Clean Backing!"
+                f"4 Stems Ready in {stems_dir.name}: Vocals, Drums, Bass, Other + Clean Backing!"
             )
-            self.lbl_status.setText(f"✅ Isolated 4 Stems + No-Vocal Backing in {stems_dir}")
+            self.lbl_status.setText(f"Isolated 4 Stems + No-Vocal Backing in {stems_dir}")
         except Exception as e:
-            self.lbl_status.setText(f"⚠️ Stem isolation error: {e}")
+            self.lbl_status.setText(f"Stem isolation error: {e}")
         finally:
             if hasattr(self, "_act_sep_stems") and self._act_sep_stems:
                 self._act_sep_stems.setEnabled(True)
@@ -8630,34 +7875,34 @@ class AudioMasteringView(QWidget):
         if fp:
             self.room_loopback_path = fp
             if hasattr(self, "btn_room_loopback"):
-                self.btn_room_loopback.setText(f"🔊 Room: {Path(fp).name[:18]}")
-            self.lbl_status.setText(f"🔊 Loaded Physical Room Mic Loopback: {Path(fp).name} (auto-aligns during Master)")
+                self.btn_room_loopback.setText(f"Room: {Path(fp).name[:18]}")
+            self.lbl_status.setText(f"Loaded Physical Room Mic Loopback: {Path(fp).name} (auto-aligns during Master)")
 
     def _auto_align_vocal_offset(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Load a backing track first before auto-aligning vocal offset.")
+            self.lbl_status.setText("Load a backing track first before auto-aligning vocal offset.")
             return
         if not self.human_vocal_stem_path or not Path(self.human_vocal_stem_path).exists():
-            self.lbl_status.setText("⚠️ Record or load a human vocal stem first before auto-aligning.")
+            self.lbl_status.setText("Record or load a human vocal stem first before auto-aligning.")
             return
         try:
             est_ms = AudioMasteringEngine.estimate_vocal_offset_ms(
                 self.current_input_path, self.human_vocal_stem_path, max_lag_ms=600
             )
             self.spin_vocal_offset_ms.setValue(int(est_ms))
-            self.lbl_human_vocal_status.setText(f"⚡ Auto-Aligned Vocal Offset: {est_ms:+d} ms")
-            self.lbl_status.setText(f"⚡ Cross-correlation aligned live vocal offset to {est_ms:+d} ms")
+            self.lbl_human_vocal_status.setText(f"Auto-Aligned Vocal Offset: {est_ms:+d} ms")
+            self.lbl_status.setText(f"Cross-correlation aligned live vocal offset to {est_ms:+d} ms")
         except Exception as e:
-            self.lbl_status.setText(f"⚠️ Auto-align error: {e}")
+            self.lbl_status.setText(f"Auto-align error: {e}")
 
     def _mix_human_vocal_and_load(self):
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please load a backing/instrumental track in Mode 6 first.")
+            self.lbl_status.setText("Please load a backing/instrumental track in Mode 6 first.")
             return
         has_vox = bool(self.human_vocal_stem_path and Path(self.human_vocal_stem_path).exists())
         has_ov = bool(getattr(self, "overdub_stem_path", "") and Path(self.overdub_stem_path).exists())
         if not has_vox and not has_ov:
-            self.lbl_status.setText("⚠️ Record or load a human vocal or overdub stem first.")
+            self.lbl_status.setText("Record or load a human vocal or overdub stem first.")
             return
 
         # Prefer separated No-Lead-Vocal backing when available for cleaner human vocal replacement
@@ -8682,7 +7927,7 @@ class AudioMasteringView(QWidget):
         meta["ai_disclosure"] = "Human Vocal + AI Instrumental (Hybrid)"
 
         self.btn_mix_human_vocal.setEnabled(False)
-        self.lbl_status.setText(f"🎛️ Mixing Human Hybrid stems over backing -> {out_path.name}...")
+        self.lbl_status.setText(f"Mixing Human Hybrid stems over backing -> {out_path.name}...")
         self.vocal_mix_worker = VocalMixWorker(
             backing_path=backing_src,
             vocal_path=self.human_vocal_stem_path if has_vox else "",
@@ -8695,13 +7940,15 @@ class AudioMasteringView(QWidget):
             overdub_path=self.overdub_stem_path if has_ov else "",
             mic_profile=self.combo_mic_profile.currentText() if hasattr(self, "combo_mic_profile") else "Neumann U47 (Warm Chest)",
             breath_air_pct=float(self.slider_breath_air.value()) if hasattr(self, "slider_breath_air") else 35.0,
+            room_blend_pct=float(self.spin_room_blend_pct.value()) if hasattr(self, "spin_room_blend_pct") else 18.0,
+            vocal_pocket_duck_pct=float(self.slider_vocal_pocket.value()) if hasattr(self, "slider_vocal_pocket") else 55.0,
             metadata=meta,
         )
         self.vocal_mix_worker.mix_completed.connect(self._on_vocal_mix_done)
         self.vocal_mix_worker.mix_failed.connect(
             lambda err: (
                 self.btn_mix_human_vocal.setEnabled(True),
-                self.lbl_status.setText(f"⚠️ Vocal mix error: {err}"),
+                self.lbl_status.setText(f"Vocal mix error: {err}"),
             )
         )
         self.vocal_mix_worker.start()
@@ -8711,18 +7958,19 @@ class AudioMasteringView(QWidget):
         out_p = str(res.get("output_path") or "")
         if out_p and Path(out_p).exists():
             self.add_track_file(out_p, auto_select=True)
-            self.lbl_human_vocal_status.setText(f"✅ Hybrid Mix Loaded: {Path(out_p).name} — Ready to Master!")
-            self.lbl_status.setText(f"✅ Mixed Human Vocal + Backing ({res.get('lufs', -16.0):.1f} LUFS). Click 'Master All' to finalize master.")
+            self._apply_post_replace_master_chain()
+            self.lbl_human_vocal_status.setText(f"Hybrid Mix Loaded ({NEW_VOICE_REPLACE_CHAIN_NAME}): {Path(out_p).name}")
+            self.lbl_status.setText(f"Mixed Human Vocal + Backing ({res.get('lufs', -16.0):.1f} LUFS). Click 'Master All' to finalize master.")
 
     def _cover_your_song_human_vocal(self):
         """Guided 1-Click Cover Workflow: isolate no-vocal backing -> load/check vocal -> auto-align -> mix hybrid."""
         if not self.current_input_path or not Path(self.current_input_path).exists():
-            self.lbl_status.setText("⚠️ Please add or select a track first before running 1-Click Cover Song.")
+            self.lbl_status.setText("Please add or select a track first before running 1-Click Cover Song.")
             return
         if not (self.human_vocal_stem_path and Path(self.human_vocal_stem_path).exists()):
             self._load_human_vocal_stem()
         if not (self.human_vocal_stem_path and Path(self.human_vocal_stem_path).exists()):
-            self.lbl_status.setText("🎤 Record ('Rec Vocal') or select your human vocal take, then click 1-Click Cover Song.")
+            self.lbl_status.setText("Record ('Rec Vocal') or select your human vocal take, then click 1-Click Cover Song.")
             return
 
         # 1. Isolate clean No-Vocal backing if not already prepared for this source track
@@ -8789,7 +8037,7 @@ class AudioMasteringView(QWidget):
         if target and Path(target).exists():
             self.send_to_editor_requested.emit(target)
         else:
-            self.lbl_status.setText("⚠️ Please import or master a track first before sending to Lyric Editor.")
+            self.lbl_status.setText("Please import or master a track first before sending to Lyric Editor.")
 
     def _on_ui_lang_changed(self, lang_txt: str):
         if "Khmer" in lang_txt:
@@ -8841,13 +8089,13 @@ class AudioMasteringView(QWidget):
     def _bounce_4stem_mix_to_master(self) -> Optional[Dict[str, object]]:
         src = str(self.current_input_path or "")
         if not src or not Path(src).exists():
-            self.lbl_stem_mixer_status.setText("⚠️ Load a track first to bounce a 4-stem balanced mix.")
+            self.lbl_stem_mixer_status.setText("Load a track first to bounce a 4-stem balanced mix.")
             return None
         out_dir = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         out_dir.mkdir(parents=True, exist_ok=True)
         out_wav = out_dir / f"{Path(src).stem}_4StemMix_24bit.wav"
         cfg = self._collect_4stem_settings()
-        self.lbl_stem_mixer_status.setText("🎛️ Separating & bouncing balanced 4-stem 24-bit WAV mix...")
+        self.lbl_stem_mixer_status.setText("Separating & bouncing balanced 4-stem 24-bit WAV mix...")
         QApplication.processEvents()
         try:
             res = StemProMixerEngine.bounce_stem_mix_wav(src, out_wav, **cfg)
@@ -8856,37 +8104,37 @@ class AudioMasteringView(QWidget):
             if 0 <= self.current_track_idx < len(self.tracks):
                 self.tracks[self.current_track_idx]["path"] = str(res["output_path"])
             self.lbl_stem_mixer_status.setText(
-                f"✅ Bounced 4-Stem Mix ({res['lufs']:.1f} LUFS / {res['true_peak']:.1f} dBTP) -> Loaded into Mastering!"
+                f"Bounced 4-Stem Mix ({res['lufs']:.1f} LUFS / {res['true_peak']:.1f} dBTP) -> Loaded into Mastering!"
             )
-            self.lbl_status.setText(f"🎛️ 4-Stem Balanced Mix loaded: {out_wav.name}")
+            self.lbl_status.setText(f"4-Stem Balanced Mix loaded: {out_wav.name}")
             return res
         except Exception as exc:
-            self.lbl_stem_mixer_status.setText(f"⚠️ 4-Stem bounce failed: {exc}")
+            self.lbl_stem_mixer_status.setText(f"4-Stem bounce failed: {exc}")
             return None
 
     def _export_4stem_bundle_wavs(self) -> Optional[Dict[str, str]]:
         src = str(self.current_input_path or "")
         if not src or not Path(src).exists():
-            self.lbl_stem_mixer_status.setText("⚠️ Load a track first to export 4 Stems + Acapella + Karaoke.")
+            self.lbl_stem_mixer_status.setText("Load a track first to export 4 Stems + Acapella + Karaoke.")
             return None
         base_out = Path(self.txt_output_dir.text().strip() or (Path.home() / ".lyric_ai_writer" / "output_masters"))
         stem_dir = base_out / f"{Path(src).stem}_Stems_24bit"
         cfg = self._collect_4stem_settings()
-        self.lbl_stem_mixer_status.setText("📦 Exporting 6× 24-bit WAVs (Mix, Acapella, Drums, Bass, Other, Karaoke)...")
+        self.lbl_stem_mixer_status.setText("Exporting 6× 24-bit WAVs (Mix, Acapella, Drums, Bass, Other, Karaoke)...")
         QApplication.processEvents()
         try:
             paths = StemProMixerEngine.export_stem_bundle(src, stem_dir, **cfg)
-            self.lbl_stem_mixer_status.setText(f"✅ Exported 6× 24-bit Stems to: {stem_dir}")
-            self.lbl_status.setText(f"📦 4-Stem + Acapella + Karaoke Pack exported -> {stem_dir.name}")
+            self.lbl_stem_mixer_status.setText(f"Exported 6× 24-bit Stems to: {stem_dir}")
+            self.lbl_status.setText(f"4-Stem + Acapella + Karaoke Pack exported -> {stem_dir.name}")
             return paths
         except Exception as exc:
-            self.lbl_stem_mixer_status.setText(f"⚠️ 4-Stem export failed: {exc}")
+            self.lbl_stem_mixer_status.setText(f"4-Stem export failed: {exc}")
             return None
 
     def _match_commercial_genre_reference(self) -> Optional[Dict[str, object]]:
         src = str(self.current_input_path or "")
         if not src or not Path(src).exists():
-            self.lbl_status.setText("⚠️ Load a track first to match a Commercial Genre Reference.")
+            self.lbl_status.setText("Load a track first to match a Commercial Genre Reference.")
             return None
         tgt = self.combo_comm_ref_target.currentText() if hasattr(self, "combo_comm_ref_target") else ""
         try:
@@ -8910,11 +8158,11 @@ class AudioMasteringView(QWidget):
                 self._suppress_auto_render = prev_sup
             self._sync_eq_sliders_to_curve()
             if hasattr(self, "txt_critique"):
-                self.txt_critique.append(f"\n🎯 [Genre Reference Match] {res['summary']}\n   {res['description']}")
-            self.lbl_status.setText(f"🎯 {res['summary']}")
+                self.txt_critique.append(f"\n[Genre Reference Match] {res['summary']}\n   {res['description']}")
+            self.lbl_status.setText(f"{res['summary']}")
             return res
         except Exception as exc:
-            self.lbl_status.setText(f"⚠️ Genre Reference Match failed: {exc}")
+            self.lbl_status.setText(f"Genre Reference Match failed: {exc}")
             return None
 
     def _run_album_cohesion_check(self) -> Optional[Dict[str, object]]:
@@ -8922,9 +8170,9 @@ class AudioMasteringView(QWidget):
         if not checked and self.current_input_path:
             checked = [{"title": Path(self.current_input_path).stem, "path": str(self.current_input_path)}]
         if not checked:
-            self.lbl_status.setText("⚠️ Add tracks to the Batch Queue first for Album Cohesion analysis.")
+            self.lbl_status.setText("Add tracks to the Batch Queue first for Album Cohesion analysis.")
             return None
-        self.lbl_status.setText(f"💿 Analyzing Album Cohesion across {len(checked)} track(s)...")
+        self.lbl_status.setText(f"Analyzing Album Cohesion across {len(checked)} track(s)...")
         QApplication.processEvents()
         try:
             tgt_lufs = -14.0
@@ -8945,208 +8193,75 @@ class AudioMasteringView(QWidget):
                 self.txt_critique.setPlainText(str(report["summary"]))
             self._show_rack_tab(0)
             self.lbl_status.setText(
-                f"💿 Album Cohesion {report['cohesion_score']}/100 ({report['grade']}) — Spread {report['lufs_spread']:.2f} LUFS"
+                f"Album Cohesion {report['cohesion_score']}/100 ({report['grade']}) — Spread {report['lufs_spread']:.2f} LUFS"
             )
             return report
         except Exception as exc:
-            self.lbl_status.setText(f"⚠️ Album Cohesion analysis failed: {exc}")
+            self.lbl_status.setText(f"Album Cohesion analysis failed: {exc}")
             return None
 
     # ── 5-Theme Adaptive Styling ──
 
+    # Buttons that stand out from the plain outlined style; everything else follows the app theme
+    BUTTON_KINDS = {
+        "primary": ("btn_simple_master", "btn_render_b_global", "btn_nv_replace_remix"),
+        "soft": ("btn_1click_big", "btn_master_all_more", "btn_exp_wav", "btn_build_distro_pack",
+                 "btn_nv_replace_and_distro"),
+        "ghost": ("btn_ui_simple", "btn_ui_pro", "btn_stop", "btn_ab_original", "btn_ab_master", "btn_bypass_all",
+                  "btn_make_music_video", "btn_chorus_15s_preview", "btn_reset_dsp", "btn_save_snapshot"),
+        "link": ("btn_simple_more", "btn_toggle_adv_deai", "btn_toggle_adv_mb", "btn_toggle_adv_vox"),
+    }
+    BUTTON_ICONS = {
+        "btn_q_add": "plus", "btn_play_pause": "play", "btn_stop": "stop", "btn_master_tools": "tools",
+        "btn_master_options": "settings", "btn_save_snapshot": "download", "btn_simple_platforms": "audio", "btn_nv_ref_clear": "close",
+    }
+
     def apply_theme(self, theme_name: str):
         self.current_theme = theme_name
         t = get_theme(theme_name)
-        is_dark = t.get("is_dark", True)
-
-        bg_win = t.get("bg_window", "#080c14")
-        bg_card = t.get("bg_card", "#0e1526")
-        bg_inp = t.get("bg_input", "#0a101d")
-        border = t.get("border", "#1e293b")
-        txt_pri = t.get("text_primary", "#f8fafc")
-        txt_sec = t.get("text_secondary", "#94a3b8")
-        accent = t.get("accent", "#38bdf8")
+        self.theme = t
 
         self.waveform_pane.canvas.apply_theme(t)
         self.waveform_pane.meter.apply_theme(t)
-        if hasattr(self, "horiz_meter"):
-            self.horiz_meter.apply_theme(t)
-        if hasattr(self, "eq_curve_widget"):
-            self.eq_curve_widget.apply_theme(t)
-        if hasattr(self, "phase_meter"):
-            self.phase_meter.apply_theme(t)
-        if hasattr(self, "maximus_widget"):
-            self.maximus_widget.apply_theme(t)
-        if hasattr(self, "limiter_graph"):
-            self.limiter_graph.apply_theme(t)
-        if hasattr(self, "vectorscope"):
-            self.vectorscope.apply_theme(t)
-        if hasattr(self, "ribbon_tile_buttons"):
-            for rbtn in self.ribbon_tile_buttons:
-                rbtn.apply_theme(is_dark)
+        for name in ("horiz_meter", "eq_curve_widget", "phase_meter", "maximus_widget", "limiter_graph", "vectorscope"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.apply_theme(t)
+        for tile in self.ribbon_tile_buttons:
+            tile.apply_theme(t["is_dark"])
 
-        btn_bg = t.get("bg_btn", "#151f38") if is_dark else "#ffffff"
-        btn_hover = t.get("bg_btn_hover", "#1e2d4f") if is_dark else "#f1f5f9"
-        bg_alt = t.get("bg_card_alt", "#0c1220") if is_dark else "#f8fafc"
-        border_sub = t.get("border_subtle", border)
-        chip_chk_bg = t.get("bg_btn_secondary", btn_hover) if is_dark else "#eff6ff"
-        chip_chk_fg = "#ffffff" if is_dark else "#1d4ed8"
-        info_bg = "#0c2d48" if is_dark else "#f0f9ff"
-        info_fg = "#38bdf8" if is_dark else "#0369a1"
-        info_bd = "#0284c7" if is_dark else "#bae6fd"
+        for kind, names in self.BUTTON_KINDS.items():
+            for name in names:
+                if name != "btn_bypass_all" or not self.btn_bypass_all.isChecked():
+                    set_kind(getattr(self, name), kind)
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            set_icon(self.btn_play_pause, "pause", t)
+        self._refresh_table()
 
         self.setStyleSheet(f"""
-            QWidget#audioMasteringView {{
-                background-color: {bg_win};
-                color: {txt_pri};
+            QFrame#masterToolbar, QFrame#masterStatusFooter, QFrame#masterRightPanel {{
+                background: transparent; border: none;
             }}
-            QFrame#masterHeaderCard, QFrame#masterLeftPanel, QFrame#masterRightPanel, QFrame#masterStatusFooter {{
-                background-color: {bg_card};
-                border: 1px solid {border};
-                border-radius: 10px;
+            QFrame#masterLeftPanel, QFrame#masterHeaderCard {{
+                background: {t['bg_card']}; border: 1px solid {t['border']}; border-radius: 10px;
             }}
+            QWidget#masterPlain, QWidget#qt_scrollarea_viewport {{ background: transparent; }}
+            QFrame#masterLeftPanel QGroupBox {{ border: none; margin-top: 24px; padding: 2px 0 0 0; }}
+            QFrame#masterLeftPanel QGroupBox::title {{ left: 4px; }}
+            QTabWidget::pane {{ background: transparent; border: none; border-top: 1px solid {t['border']}; border-radius: 0; }}
+            QPushButton {{ padding: 3px 10px; }}
+            QPushButton[square="true"] {{ padding: 0; }}
             QFrame#masterStatCard {{
-                background-color: {bg_inp if is_dark else '#ffffff'};
-                border: 1px solid {border_sub};
-                border-radius: 8px;
+                background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 8px;
             }}
-            QGroupBox {{
-                background-color: {bg_card};
-                border: 1px solid {border};
-                border-radius: 10px;
-                margin-top: 14px;
-                padding-top: 10px;
-                color: {txt_pri};
-                font-size: 11.5px;
-                font-weight: 800;
+            QFrame#masterStatCard QLabel#statTitleLabel {{ color: {t['text_muted']}; font-size: 12px; }}
+            QFrame#masterStatCard QLabel#valLabel {{ color: {t['text_primary']}; font-size: 15px; font-weight: 600; }}
+            QLabel, QCheckBox {{ font-size: 13px; }}
+            QLabel[modernHint="true"], QFrame#masterStatusFooter QLabel, QLabel#masterHint {{
+                color: {t['text_muted']}; font-size: 12px;
             }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 6px;
-                color: {accent if is_dark else '#0f172a'};
-                background-color: {bg_card};
-            }}
-            QTableWidget, QListWidget {{
-                background-color: {bg_inp if is_dark else '#ffffff'};
-                alternate-background-color: {bg_alt};
-                color: {txt_pri};
-                border: 1px solid {border};
-                gridline-color: {border};
-                font-size: 11px;
-                border-radius: 8px;
-                outline: none;
-            }}
-            QListWidget::item:selected, QTableWidget::item:selected {{
-                background-color: rgba(37, 99, 235, 0.24);
-                color: {txt_pri};
-            }}
-            QHeaderView::section {{
-                background-color: {bg_alt if is_dark else '#f1f5f9'};
-                color: {txt_sec if is_dark else '#334155'};
-                font-size: 11px;
-                font-weight: 800;
-                border: none;
-                border-bottom: 1px solid {border_sub};
-                border-right: 1px solid {border};
-                padding: 5px 5px;
-            }}
-            QTabWidget::pane {{
-                border: 1px solid {border};
-                background-color: {bg_card};
-                border-radius: 9px;
-                top: -1px;
-            }}
-            QTabBar::tab {{
-                background-color: transparent;
-                color: {txt_sec if is_dark else '#475569'};
-                padding: 6px 13px;
-                font-size: 11.5px;
-                font-weight: 700;
-                border: none;
-                border-bottom: 2px solid transparent;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-                margin-right: 2px;
-            }}
-            QTabBar::tab:hover:!selected {{
-                background-color: {bg_alt};
-                color: {txt_pri};
-            }}
-            QTabBar::tab:selected {{
-                background-color: {bg_card if is_dark else '#ffffff'};
-                color: {accent if is_dark else '#2563eb'};
-                font-weight: 800;
-                border-bottom: 2.5px solid {accent if is_dark else '#2563eb'};
-            }}
-            QLineEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
-                background-color: {bg_inp if is_dark else '#ffffff'};
-                color: {txt_pri};
-                border: 1px solid {border_sub};
-                border-radius: 7px;
-                padding: 4px 8px;
-                font-size: 11.5px;
-            }}
-            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-                border: 1.5px solid {accent};
-            }}
-            QPushButton {{
-                background-color: {btn_bg};
-                color: {txt_pri};
-                border: 1px solid {border_sub};
-                border-radius: 7px;
-                padding: 5px 10px;
-                font-size: 11.5px;
-                font-weight: 700;
-            }}
-            QPushButton:hover {{
-                background-color: {btn_hover};
-                border-color: {accent};
-            }}
-            QLabel {{
-                color: {txt_pri};
-                background: transparent;
-            }}
-            QLabel[modernSection="true"] {{
-                color: {accent if is_dark else '#1d4ed8'};
-                font-size: 11.5px;
-                font-weight: 800;
-            }}
-            QLabel[modernHint="true"] {{
-                color: {txt_sec};
-                font-size: 11px;
-                font-weight: 600;
-            }}
-            QLabel[modernBadge="info"] {{
-                background-color: {info_bg};
-                color: {info_fg};
-                border: 1px solid {info_bd};
-                border-radius: 6px;
-                padding: 2px 8px;
-                font-size: 11px;
-                font-weight: 800;
-            }}
-            QCheckBox {{
-                color: {txt_pri};
-                font-size: 11.5px;
-            }}
-            QCheckBox[modernChip="true"] {{
-                background-color: {bg_alt};
-                color: {txt_sec};
-                border: 1px solid {border_sub};
-                border-radius: 7px;
-                padding: 4px 8px;
-                font-size: 11px;
-                font-weight: 700;
-                spacing: 6px;
-            }}
-            QCheckBox[modernChip="true"]:hover {{
-                border-color: {accent};
-                color: {txt_pri};
-            }}
-            QCheckBox[modernChip="true"]:checked {{
-                background-color: {chip_chk_bg};
-                color: {chip_chk_fg};
-                border: 1px solid {accent};
-            }}
+            QLabel#masterTimecode {{ font-family: 'Consolas', monospace; color: {t['text_secondary']}; }}
+            QTextEdit {{ font-family: 'Segoe UI', 'Khmer OS Battambang', sans-serif; font-size: 13px; padding: 6px 8px; }}
         """)

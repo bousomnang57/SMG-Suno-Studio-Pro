@@ -2,10 +2,20 @@
 setlocal enabledelayedexpansion
 pushd "%~dp0"
 
-set "APP_VERSION=3.0.0"
+set "APP_VERSION=3.2.0"
 set "ROOT_DIR=%CD%\"
 set "PY_EXE=python"
-if exist ".venv\Scripts\python.exe" set "PY_EXE=.venv\Scripts\python.exe"
+if exist ".venv\Scripts\python.exe" (
+    set "PY_EXE=.venv\Scripts\python.exe"
+) else if exist "%LOCALAPPDATA%\Python\pythoncore-3.14-64\python.exe" (
+    set "PY_EXE=%LOCALAPPDATA%\Python\pythoncore-3.14-64\python.exe"
+) else (
+    for /f "delims=" %%P in ('where python 2^>nul') do (
+        set "PY_EXE=%%P"
+        goto :py_found
+    )
+)
+:py_found
 
 echo =====================================================================
 echo    SMG Suno Studio Pro v%APP_VERSION% - Production Release Builder
@@ -48,6 +58,7 @@ for %%D in (
     msvcp140.dll msvcp140_1.dll msvcp140_2.dll
     msvcp140_atomic_wait.dll msvcp140_codecvt_ids.dll
     concrt140.dll vcomp140.dll vccorlib140.dll
+    opengl32sw.dll d3dcompiler_47.dll
 ) do (
     if not exist "dist\SMG Suno Studio Pro\%%D" (
         if exist "dist\SMG Suno Studio Pro\_internal\%%D" (
@@ -60,21 +71,23 @@ for %%D in (
 
 :: 4. Portable Bundle Integrity Gate (Verifies ZERO missing runtimes for clean Windows 10/11 PCs)
 echo [*] Verifying portable runtime files inside dist\SMG Suno Studio Pro...
-"%PY_EXE%" -c "import pathlib, sys; root=pathlib.Path(r'dist\SMG Suno Studio Pro'); req={'EXE': list(root.glob('SMG Suno Studio Pro.exe')), 'VC++': [p for n in ('vcruntime140.dll','vcruntime140_1.dll','vcruntime140_threads.dll','msvcp140.dll','msvcp140_atomic_wait.dll') if (root/n).exists() for p in [root/n]], 'WebEngine': [p for p in root.rglob('QtWebEngineProcess.exe') if list(root.rglob('icudtl.dat'))], 'QtPlatforms': list(root.rglob('qwindows.dll')), 'QtGL': list(root.rglob('opengl32sw.dll')), 'QtMedia': list(root.rglob('ffmpegmediaplugin.dll')) or list(root.rglob('windowsmediaplugin.dll')), 'SciPy': list(root.rglob('scipy')), 'NumPy': list(root.rglob('numpy')), 'SoundFile': list(root.rglob('_soundfile_data')), 'FFmpeg': list(root.rglob('ffmpeg-win*.exe')), 'Certifi': list(root.rglob('cacert.pem')), 'Assets': [root/'assets'/'logo.ico'] if (root/'assets'/'logo.ico').exists() else []}; missing=[k for k,v in req.items() if not v] + (['VC++ count<5'] if len(req['VC++'])<5 else []); print('Bundle check:', {k: len(v) for k,v in req.items()}); sys.exit(1 if missing else 0)"
+"%PY_EXE%" -c "import pathlib, sys; root=pathlib.Path(r'dist\SMG Suno Studio Pro'); req={'EXE': list(root.glob('SMG Suno Studio Pro.exe')), 'VC++': [p for n in ('vcruntime140.dll','vcruntime140_1.dll','vcruntime140_threads.dll','msvcp140.dll','msvcp140_atomic_wait.dll') if (root/n).exists() for p in [root/n]], 'WebEngine': [p for p in root.rglob('QtWebEngineProcess.exe') if list(root.rglob('icudtl.dat'))], 'QtPlatforms': list(root.rglob('qwindows.dll')), 'QtGL': list(root.rglob('opengl32sw.dll')), 'QtTLS': list(root.rglob('qschannelbackend.dll')) or list(root.rglob('qopensslbackend.dll')), 'QtImg': list(root.rglob('qico.dll')), 'QtMedia': list(root.rglob('ffmpegmediaplugin.dll')) or list(root.rglob('windowsmediaplugin.dll')), 'SciPy': list(root.rglob('scipy')), 'NumPy': list(root.rglob('numpy')), 'SoundFile': list(root.rglob('_soundfile_data')), 'FFmpeg': list(root.rglob('ffmpeg-win*.exe')), 'Certifi': list(root.rglob('cacert.pem')), 'KhmerFonts': list((root/'assets'/'fonts').glob('*.ttf')) if (root/'assets'/'fonts').exists() else [], 'Assets': [root/'assets'/'logo.ico'] if (root/'assets'/'logo.ico').exists() else []}; missing=[k for k,v in req.items() if not v] + (['VC++ count<5'] if len(req['VC++'])<5 else []) + (['KhmerFonts<5'] if len(req['KhmerFonts'])<5 else []); print('Bundle check:', {k: len(v) for k,v in req.items()}); sys.exit(1 if missing else 0)"
 if %ERRORLEVEL% NEQ 0 (
     echo [!] Portable bundle integrity check FAILED! Missing required runtime files.
     popd
     exit /b 1
 )
-echo [OK] All portable runtimes verified (VC++ x11, QtWebEngine, QtPlatforms, QtGL, QtMedia, SciPy, NumPy, SoundFile, FFmpeg, Certifi, Assets)!
+echo [OK] All portable runtimes verified (VC++, QtWebEngine, QtPlatforms, QtGL, QtTLS, QtImg, QtMedia, SciPy, NumPy, SoundFile, FFmpeg, Certifi, KhmerFonts, Assets)!
 
-:: 5. Clean-PC Isolated Smoke Test (clean TEMP working dir + clean minimal Windows PATH + cleared PYTHONPATH/PYTHONHOME)
+:: 5. Clean-PC Isolated Smoke Test (clean TEMP working dir + clean minimal Windows PATH + cleared PYTHONPATH/PYTHONHOME/QT_PLUGIN_PATH)
 echo [*] Running clean-PC isolated frozen EXE smoke test...
 set "SAVED_PATH=%PATH%"
 set "SAVED_PYTHONPATH=%PYTHONPATH%"
 set "SAVED_PYTHONHOME=%PYTHONHOME%"
+set "SAVED_QT_PLUGIN_PATH=%QT_PLUGIN_PATH%"
 set "PYTHONPATH="
 set "PYTHONHOME="
+set "QT_PLUGIN_PATH="
 set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem"
 set "QT_QPA_PLATFORM=offscreen"
 pushd "%TEMP%"
@@ -84,6 +97,7 @@ popd
 set "PATH=%SAVED_PATH%"
 set "PYTHONPATH=%SAVED_PYTHONPATH%"
 set "PYTHONHOME=%SAVED_PYTHONHOME%"
+set "QT_PLUGIN_PATH=%SAVED_QT_PLUGIN_PATH%"
 if %SMOKE_RC% NEQ 0 (
     echo [!] Frozen EXE clean-PC smoke test failed with error code %SMOKE_RC%!
     popd

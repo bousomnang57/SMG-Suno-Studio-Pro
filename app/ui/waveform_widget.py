@@ -32,7 +32,7 @@ class WaveformCanvas(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumHeight(92)
-        self.setMaximumHeight(138)
+        self.setMaximumHeight(190)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
@@ -47,7 +47,7 @@ class WaveformCanvas(QWidget):
         self.in_point: float = 0.0
         self.out_point: float = 0.0
         self.is_mastered_mode: bool = False  # True = B: Mastered Pro, False = A: Original
-        self.mode_tag: str = "A: ORIGINAL SUNO"
+        self.mode_tag: str = "Original"
         self.zoom: float = 1.0
 
         # Colors
@@ -62,6 +62,8 @@ class WaveformCanvas(QWidget):
         self.out_marker_color = QColor("#dc2626")
         self.text_color = QColor("#475569")
         self.is_dark_theme: bool = True
+        self.accent_color = QColor("#8b7cf6")
+        self.muted_color = QColor("#7d7d88")
 
         self._dragging: Optional[str] = None  # "in", "out", "seek"
 
@@ -105,16 +107,13 @@ class WaveformCanvas(QWidget):
     def set_mode(self, is_mastered: bool, badge_text: Optional[str] = None):
         """Switches between Original (A) and Mastered Pro (B) waveform coloration."""
         self.is_mastered_mode = is_mastered
-        if is_mastered:
-            self.mode_tag = badge_text or "B: MASTERED PRO"
-            self.wave_fill_color = QColor(16, 185, 129, 145) if not self.is_dark_theme else QColor(16, 185, 129, 155)
-            self.wave_core_color = QColor(5, 150, 105, 195)
-            self.wave_stroke_color = QColor("#059669") if not self.is_dark_theme else QColor("#10b981")
-        else:
-            self.mode_tag = badge_text or "A: ORIGINAL SUNO"
-            self.wave_fill_color = QColor(245, 158, 11, 145)
-            self.wave_core_color = QColor(217, 119, 6, 195)
-            self.wave_stroke_color = QColor("#d97706") if not self.is_dark_theme else QColor("#f59e0b")
+        self.mode_tag = badge_text or ("Master" if is_mastered else "Original")
+        # Original is drawn in gray, the master in the accent colour
+        self.wave_stroke_color = QColor(self.accent_color if is_mastered else self.muted_color)
+        self.wave_core_color = QColor(self.wave_stroke_color)
+        self.wave_core_color.setAlpha(210)
+        self.wave_fill_color = QColor(self.wave_stroke_color)
+        self.wave_fill_color.setAlpha(130)
         self.update()
 
     def set_playback_position(self, sec: float):
@@ -135,18 +134,15 @@ class WaveformCanvas(QWidget):
         self.update()
 
     def apply_theme(self, theme_dict: dict):
-        self.is_dark_theme = theme_dict.get("is_dark", True)
-        if self.is_dark_theme:
-            self.bg_color = QColor(theme_dict.get("bg_input", "#090d16"))
-            self.ruler_bg_color = QColor(theme_dict.get("bg_card", "#111827"))
-            self.grid_color = QColor(theme_dict.get("border", "#1e293b"))
-            self.text_color = QColor(theme_dict.get("text_secondary", "#94a3b8"))
-        else:
-            self.bg_color = QColor("#f8fafc")
-            self.ruler_bg_color = QColor("#eef2f6")
-            self.grid_color = QColor("#cbd5e1")
-            self.text_color = QColor("#334155")
-
+        self.is_dark_theme = theme_dict["is_dark"]
+        self.bg_color = QColor(theme_dict["bg_card_alt"] if self.is_dark_theme else theme_dict["bg_card"])
+        self.ruler_bg_color = QColor(theme_dict["bg_card"])
+        self.grid_color = QColor(theme_dict["border"])
+        self.text_color = QColor(theme_dict["text_muted"])
+        self.playhead_color = QColor(theme_dict["text_primary"])
+        self.accent_color = QColor(theme_dict["accent"])
+        self.muted_color = QColor("#7d7d88" if self.is_dark_theme else "#9a9aa5")
+        self.in_marker_color = self.out_marker_color = QColor(theme_dict["text_muted"])
         self.set_mode(self.is_mastered_mode)
 
     def paintEvent(self, event):
@@ -323,7 +319,7 @@ class WaveformCanvas(QWidget):
         if x_out < w - 2:
             p.fillRect(x_out, ruler_h, w - x_out, h - ruler_h, shade)
 
-        p.setFont(QFont("Segoe UI", 7, QFont.Weight.Black))
+        p.setFont(QFont("Segoe UI", 7, QFont.Weight.DemiBold))
 
         # IN Marker Line & Red Flag
         p.setPen(QPen(self.in_marker_color, 1.8))
@@ -332,7 +328,7 @@ class WaveformCanvas(QWidget):
         p.setBrush(QBrush(self.in_marker_color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(in_rect, 2, 2)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(self.ruler_bg_color)
         p.drawText(in_rect, Qt.AlignmentFlag.AlignCenter, "IN")
 
         # OUT Marker Line & Red Flag
@@ -342,7 +338,7 @@ class WaveformCanvas(QWidget):
         p.setBrush(QBrush(self.out_marker_color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(out_rect, 2, 2)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(self.ruler_bg_color)
         p.drawText(out_rect, Qt.AlignmentFlag.AlignCenter, "OUT")
 
     def _draw_playhead(self, p: QPainter, w: int, h: int, ruler_h: int, cur_s: float, dur: float):
@@ -363,16 +359,13 @@ class WaveformCanvas(QWidget):
         p.drawPolygon(tri)
 
     def _draw_mode_badge(self, p: QPainter, w: int, h: int):
-        badge_w = max(112, min(220, len(self.mode_tag) * 7 + 16))
-        badge_h = 18
-        rect = QRectF(w - badge_w - 12, h - badge_h - 6, badge_w, badge_h)
-        bg = QColor("#16a34a") if self.is_mastered_mode else QColor("#d97706")
-        p.setBrush(QBrush(bg))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(rect, 3, 3)
-
-        p.setFont(QFont("Segoe UI", 7, QFont.Weight.Black))
-        p.setPen(QColor("#ffffff"))
+        p.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+        text_w = p.fontMetrics().horizontalAdvance(self.mode_tag)
+        rect = QRectF(w - text_w - 28, h - 26, text_w + 18, 20)
+        p.setBrush(QBrush(self.ruler_bg_color))
+        p.setPen(QPen(self.grid_color, 1))
+        p.drawRoundedRect(rect, 6, 6)
+        p.setPen(self.accent_color if self.is_mastered_mode else self.text_color)
         p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.mode_tag)
 
     # ── Mouse Scrubbing & IN/OUT Trim Handle Dragging ──
@@ -432,8 +425,8 @@ class CompactHorizontalLevelMeter(QWidget):
         self.level_r: float = -11.2
         self.peak_db: float = -10.7
         self.is_dark: bool = True
-        self.bg_color = QColor("#0f172a")
-        self.border_color = QColor("#334155")
+        self.bg_color = QColor("#18181b")
+        self.border_color = QColor("#45454d")
         self.text_color = QColor("#e2e8f0")
 
     def set_levels(self, l_db: float, r_db: float):
@@ -445,13 +438,13 @@ class CompactHorizontalLevelMeter(QWidget):
     def apply_theme(self, theme_dict: dict):
         self.is_dark = theme_dict.get("is_dark", True)
         if self.is_dark:
-            self.bg_color = QColor(theme_dict.get("bg_input", "#0f172a"))
-            self.border_color = QColor(theme_dict.get("border", "#334155"))
+            self.bg_color = QColor(theme_dict["bg_card"])
+            self.border_color = QColor(theme_dict.get("border", "#45454d"))
             self.text_color = QColor(theme_dict.get("text_primary", "#f8fafc"))
         else:
-            self.bg_color = QColor("#f8fafc")
+            self.bg_color = QColor("#ffffff")
             self.border_color = QColor("#cbd5e1")
-            self.text_color = QColor("#0f172a")
+            self.text_color = QColor("#18181b")
         self.update()
 
     def paintEvent(self, event):
@@ -473,7 +466,7 @@ class CompactHorizontalLevelMeter(QWidget):
         bar_h = 7
 
         # Draw L and R tracks
-        track_bg = QColor("#1e293b") if self.is_dark else QColor("#e2e8f0")
+        track_bg = QColor(self.border_color)
         p.fillRect(bar_x, 4, bar_w, bar_h, track_bg)
         p.fillRect(bar_x, 15, bar_w, bar_h, track_bg)
 
@@ -505,8 +498,8 @@ class StereoLevelMeter(QWidget):
         self.level_l: float = -10.7
         self.level_r: float = -11.2
         self.peak_db: float = -10.7
-        self.bg_color = QColor("#080c14")
-        self.border_color = QColor("#1e293b")
+        self.bg_color = QColor("#18181b")
+        self.border_color = QColor("#2c2c32")
 
     def set_levels(self, l_db: float, r_db: float):
         self.level_l = max(-60.0, min(l_db, 0.0))
@@ -516,8 +509,8 @@ class StereoLevelMeter(QWidget):
 
     def apply_theme(self, theme_dict: dict):
         is_dark = theme_dict.get("is_dark", True)
-        self.bg_color = QColor(theme_dict.get("bg_card", "#080c14") if is_dark else "#f8fafc")
-        self.border_color = QColor(theme_dict.get("border", "#1e293b") if is_dark else "#cbd5e1")
+        self.bg_color = QColor(theme_dict.get("bg_card", "#18181b") if is_dark else "#ffffff")
+        self.border_color = QColor(theme_dict.get("border", "#2c2c32") if is_dark else "#cbd5e1")
         self.update()
 
     def paintEvent(self, event):
@@ -548,7 +541,7 @@ class StereoLevelMeter(QWidget):
         self._draw_meter_bar(p, 22, meter_top, bar_w, meter_h, fill_h_r)
 
     def _draw_meter_bar(self, p: QPainter, x: int, y: int, w: int, h: int, fill_h: int):
-        p.fillRect(x, y, w, h, QColor(15, 23, 42, 160))
+        p.fillRect(x, y, w, h, self.border_color)
         if fill_h > 0:
             fill_y = y + (h - fill_h)
             grad = QLinearGradient(x, y, x, y + h)
@@ -636,8 +629,8 @@ class FLParametricEQWidget(QWidget):
         self.eq_hq: bool = False
         self.eq_mode_label: str = "Stereo"
         self.is_dark: bool = True
-        self.bg_color = QColor("#0b1120")
-        self.grid_color = QColor("#1e293b")
+        self.bg_color = QColor("#18181b")
+        self.grid_color = QColor("#2c2c32")
         self.text_color = QColor("#94a3b8")
 
     def set_spectrum_data(self, spec_db: Optional[np.ndarray]):
@@ -682,12 +675,12 @@ class FLParametricEQWidget(QWidget):
     def apply_theme(self, theme_dict: dict):
         self.is_dark = theme_dict.get("is_dark", True)
         if self.is_dark:
-            self.bg_color = QColor(theme_dict.get("bg_input", "#0b1120"))
-            self.grid_color = QColor(theme_dict.get("border", "#1e293b"))
+            self.bg_color = QColor(theme_dict.get("bg_input", "#18181b"))
+            self.grid_color = QColor(theme_dict.get("border", "#2c2c32"))
             self.text_color = QColor(theme_dict.get("text_secondary", "#94a3b8"))
         else:
-            self.bg_color = QColor("#0f172a")  # Keep FL PEQ2 canvas dark studio slate for high token contrast
-            self.grid_color = QColor("#1e293b")
+            self.bg_color = QColor("#18181b")  # Keep FL PEQ2 canvas dark studio slate for high token contrast
+            self.grid_color = QColor("#2c2c32")
             self.text_color = QColor("#94a3b8")
         self.update()
 
@@ -752,7 +745,7 @@ class FLParametricEQWidget(QWidget):
         for db_val in [12, 6, 0, -6, -12]:
             y = int(self._gain_to_y(db_val, h))
             pen_style = Qt.PenStyle.SolidLine if db_val == 0 else Qt.PenStyle.DotLine
-            p.setPen(QPen(self.grid_color if db_val != 0 else QColor("#334155"), 1, pen_style))
+            p.setPen(QPen(self.grid_color if db_val != 0 else QColor("#45454d"), 1, pen_style))
             p.drawLine(26, y, w - 10, y)
             p.setPen(self.text_color)
             p.drawText(3, y + 3, f"{db_val:+}dB" if db_val != 0 else " 0dB")
@@ -820,7 +813,7 @@ class FLParametricEQWidget(QWidget):
         badge_txt = f"{hq_tag}{'LIN' if self.linear_phase else 'MIN'}-PHASE · {self.eq_mode_label.upper()}"
         p.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
         p.setBrush(QColor(15, 23, 42, 200))
-        p.setPen(QPen(QColor("#38bdf8" if (self.linear_phase or self.eq_hq) else "#334155"), 1))
+        p.setPen(QPen(QColor("#38bdf8" if (self.linear_phase or self.eq_hq) else "#45454d"), 1))
         b_rect = QRectF(w - 178, 5, 170, 16)
         p.drawRoundedRect(b_rect, 4, 4)
         p.setPen(QColor("#38bdf8" if (self.linear_phase or self.eq_hq) else "#94a3b8"))
@@ -961,7 +954,7 @@ class RibbonTileButton(QPushButton):
 
         # Bottom Label
         p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        txt_col = QColor("#e2e8f0") if self.is_dark else QColor("#1e293b")
+        txt_col = QColor("#e2e8f0") if self.is_dark else QColor("#2c2c32")
         if not self.isEnabled():
             txt_col = QColor("#64748b")
         p.setPen(txt_col)
@@ -994,9 +987,9 @@ class StereoPhaseCorrelationMeter(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
 
-        bg = QColor("#0f172a") if self.is_dark else QColor("#f1f5f9")
-        border = QColor("#334155") if self.is_dark else QColor("#cbd5e1")
-        txt_col = QColor("#e2e8f0") if self.is_dark else QColor("#0f172a")
+        bg = QColor("#18181b") if self.is_dark else QColor("#f1f5f9")
+        border = QColor("#45454d") if self.is_dark else QColor("#cbd5e1")
+        txt_col = QColor("#e2e8f0") if self.is_dark else QColor("#18181b")
 
         p.fillRect(0, 0, w, h, bg)
         p.setPen(QPen(border, 1))
@@ -1074,7 +1067,7 @@ class MaximusDynamicsWidget(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
 
-        bg = QColor("#090f1d") if self.is_dark else QColor("#0f172a")
+        bg = QColor("#18181b") if self.is_dark else QColor("#18181b")
         p.fillRect(0, 0, w, h, bg)
 
         panels = [
@@ -1095,13 +1088,13 @@ class MaximusDynamicsWidget(QWidget):
             is_solo = (self.solo_band.upper() == name)
 
             p.setBrush(QColor(15, 23, 42))
-            p.setPen(QPen(col if is_solo else QColor("#334155"), 2.0 if is_solo else 1.0))
+            p.setPen(QPen(col if is_solo else QColor("#45454d"), 2.0 if is_solo else 1.0))
             p.drawRoundedRect(rect, 5, 5)
 
             # Inner graph area (left 78% curve, right 22% GR meter)
             gx, gy = cx + 6, cy + 16
             gw, gh = card_w - 22, card_h - 22
-            p.setPen(QPen(QColor("#1e293b"), 1, Qt.PenStyle.DotLine))
+            p.setPen(QPen(QColor("#2c2c32"), 1, Qt.PenStyle.DotLine))
             p.drawRect(QRectF(gx, gy, gw, gh))
             p.drawLine(QPointF(gx, gy + gh), QPointF(gx + gw, gy))  # 1:1 unity ref
 
@@ -1128,7 +1121,7 @@ class MaximusDynamicsWidget(QWidget):
             # Right vertical Gain-Reduction meter bar (drops downward from top)
             gr = min(12.0, abs(float(self.gr_values.get(name, 0.0))))
             mx = cx + card_w - 11
-            p.fillRect(QRectF(mx, gy, 6, gh), QColor("#1e293b"))
+            p.fillRect(QRectF(mx, gy, 6, gh), QColor("#2c2c32"))
             gr_h = (gr / 12.0) * gh
             if gr_h > 1.0:
                 p.fillRect(QRectF(mx, gy, 6, gr_h), col)
@@ -1183,8 +1176,8 @@ class FruityLimiterGraphWidget(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
 
-        p.fillRect(0, 0, w, h, QColor("#090f1d"))
-        p.setPen(QPen(QColor("#1e293b"), 1))
+        p.fillRect(0, 0, w, h, QColor("#18181b"))
+        p.setPen(QPen(QColor("#2c2c32"), 1))
         p.drawRoundedRect(0, 0, w - 1, h - 1, 5, 5)
 
         def _db_to_y(db_val: float) -> float:
@@ -1260,15 +1253,15 @@ class WaveCandyVectorscopeWidget(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
 
-        p.fillRect(0, 0, w, h, QColor("#090f1d"))
-        p.setPen(QPen(QColor("#334155"), 1))
+        p.fillRect(0, 0, w, h, QColor("#18181b"))
+        p.setPen(QPen(QColor("#45454d"), 1))
         p.drawRoundedRect(0, 0, w - 1, h - 1, 6, 6)
 
         cx, cy = w / 2.0, (h - 14) / 2.0
         rad = min(w, h - 18) * 0.42
 
         # Polar circle + L/R diagonal grid
-        p.setPen(QPen(QColor("#1e293b"), 1, Qt.PenStyle.DotLine))
+        p.setPen(QPen(QColor("#2c2c32"), 1, Qt.PenStyle.DotLine))
         p.drawEllipse(QPointF(cx, cy), rad, rad)
         p.drawLine(QPointF(cx - rad, cy - rad), QPointF(cx + rad, cy + rad))
         p.drawLine(QPointF(cx - rad, cy + rad), QPointF(cx + rad, cy - rad))

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
     QStatusBar, QMenu, QApplication, QDialog, QListWidget, QListWidgetItem,
     QStackedWidget, QFrame, QComboBox
 )
-from PyQt6.QtCore import Qt, QTimer, QUrl
+from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut
 
 from app.config import config_manager, AI_MODELS, is_openai_model, is_claude_model, get_asset_path, APP_VERSION, DEFAULT_UPDATE_URL
@@ -27,12 +27,14 @@ from app.ui.suno_browser_view import SunoBrowserView
 from app.ui.suno_downloader_dialog import SunoLinkDownloadDialog
 from app.ui.select_only_guard import install_select_only_guard
 from app.ui.studio_sidebar import StudioSidebar
+from app.ui.icons import line_icon
 from app.ui.styles import STUDIO_THEMES, get_theme, get_theme_qss
 from app.gemini_client import (
     GenerateLyricWorker, RewriteWorker, RhymeWorker, SunoPromptWorker
 )
 from app.exporter import Exporter
 from app.project_manager import ProjectManager, SongProject
+from app.ui.ui_kit import set_kind
 
 class HistoryDialog(QDialog):
     """Browse and restore recently generated lyric projects."""
@@ -52,7 +54,7 @@ class HistoryDialog(QDialog):
             title = item.get("title", "Untitled")
             genre = item.get("genre", "Unknown")
             lines = len(item.get("lyrics", "").split("\n"))
-            list_item = QListWidgetItem(f"🎵 {title}  [{genre}]  •  {lines} lines")
+            list_item = QListWidgetItem(f"{title}  [{genre}]  •  {lines} lines")
             self.list_widget.addItem(list_item)
 
         layout.addWidget(self.list_widget)
@@ -65,7 +67,7 @@ class HistoryDialog(QDialog):
         btn_row.addWidget(btn_cancel)
 
         btn_load = QPushButton("Load into Studio")
-        btn_load.setObjectName("primaryGenerateButton")
+        set_kind(btn_load, "primary")
         btn_load.clicked.connect(self._on_load)
         btn_row.addWidget(btn_load)
 
@@ -213,9 +215,9 @@ class MainWindow(QMainWindow):
         # Status Bar (hosts slim live mode & pipeline status pills to free vertical studio canvas)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.lbl_ribbon_info = QLabel("🗺️ Wizard Studio • Step-by-step guided song creation")
+        self.lbl_ribbon_info = QLabel("")
         self.lbl_ribbon_info.setObjectName("lblRibbonInfo")
-        self.lbl_pipeline_stage = QLabel("⚡ 1.Lyrics ○ → 2.Suno ○ → 3.Master ○ → 4.Distro ○")
+        self.lbl_pipeline_stage = QLabel("")
         self.lbl_pipeline_stage.setToolTip("Live Studio Pipeline tracker from Lyrics -> Suno -> Pro Master -> Distribution Vault")
         self.status_bar.addPermanentWidget(self.lbl_ribbon_info)
         self.status_bar.addPermanentWidget(self.lbl_pipeline_stage)
@@ -225,210 +227,48 @@ class MainWindow(QMainWindow):
         self._set_studio_mode(self.sidebar.first_visible_mode())
 
     def _create_editor_workbench(self) -> QWidget:
+        """Lyrics on the left, one tabbed panel (Song, Rhyme, Suno, Chords, Words, Voice) on the right."""
         container = QWidget()
         c_layout = QVBoxLayout(container)
-        c_layout.setContentsMargins(4, 2, 4, 4)
-        c_layout.setSpacing(3)
-
-        # Workbench Top Control Bar (Easy Control & Distraction-Free Focus)
-        self.wb_toolbar = QFrame()
-        self.wb_toolbar.setObjectName("editorWorkbenchToolbar")
-        self.wb_toolbar.setFixedHeight(34)
-        wb_layout = QHBoxLayout(self.wb_toolbar)
-        wb_layout.setContentsMargins(8, 2, 8, 2)
-        wb_layout.setSpacing(8)
-
-        # Left Toggle: Hide/Show Generator Panel
-        self.btn_toggle_generator = QPushButton("◀ Panel")
-        self.btn_toggle_generator.setCheckable(True)
-        self.btn_toggle_generator.setChecked(True)
-        self.btn_toggle_generator.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_generator.setToolTip("Toggle AI Lyric Generator Panel (Left Sidebar)")
-        self.btn_toggle_generator.clicked.connect(self._toggle_generator_panel)
-        wb_layout.addWidget(self.btn_toggle_generator)
-
-        # Focus Mode Button (Full Width Distraction-Free Lyricist View)
-        self.btn_focus_mode = QPushButton("🎯 Focus")
-        self.btn_focus_mode.setCheckable(True)
-        self.btn_focus_mode.setChecked(False)
-        self.btn_focus_mode.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_focus_mode.setToolTip("Toggle Focus Mode (Collapse side panels for full-width lyric writing) [Ctrl+F]")
-        self.btn_focus_mode.clicked.connect(self._toggle_focus_mode)
-        wb_layout.addWidget(self.btn_focus_mode)
-
-        wb_layout.addStretch(1)
-
-        # Dynamic Editor Status & Lyric Metrics
-        self.lbl_editor_status = QLabel("📝 0 Words • 0 Lines • 0 Chords")
-        self.lbl_editor_status.setObjectName("lblEditorWorkbenchStatus")
-        wb_layout.addWidget(self.lbl_editor_status)
-
-        # Dual Suno Quick-Copy Capsule (1. Style + 2. Lyrics)
-        self.btn_suno_copy_style = QPushButton("1. Style")
-        self.btn_suno_copy_style.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_copy_style.setToolTip("Copy active Suno/Udio Style Prompt to clipboard")
-        self.btn_suno_copy_style.clicked.connect(self._quick_copy_suno_style)
-        wb_layout.addWidget(self.btn_suno_copy_style)
-
-        self.btn_suno_copy_quick = QPushButton("2. Lyrics")
-        self.btn_suno_copy_quick.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_copy_quick.setToolTip("Copy formatted lyrics directly to clipboard for Suno AI [Ctrl+Shift+C]")
-        self.btn_suno_copy_quick.clicked.connect(self._quick_copy_suno)
-        wb_layout.addWidget(self.btn_suno_copy_quick)
-
-        wb_layout.addStretch(1)
-
-        # Right Toggle: Hide/Show Tools Panel
-        self.btn_toggle_tools = QPushButton("Tools ▶")
-        self.btn_toggle_tools.setCheckable(True)
-        self.btn_toggle_tools.setChecked(True)
-        self.btn_toggle_tools.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_tools.setToolTip("Toggle Rhyme, Audition & Hit Inspector Panel (Right Sidebar)")
-        self.btn_toggle_tools.clicked.connect(self._toggle_tools_panel)
-        wb_layout.addWidget(self.btn_toggle_tools)
-
-        c_layout.addWidget(self.wb_toolbar)
+        c_layout.setContentsMargins(0, 0, 0, 0)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.splitter.setContentsMargins(2, 2, 2, 2)
-
         self.generator_panel = GeneratorPanel(self)
         self.editor_panel = EditorPanel(self)
         self.tools_panel = ToolsPanel(self)
+        self.tools_panel.add_song_tab(self.generator_panel)
 
         # Connect tools panel with editor getter for TTS audition
         self.tools_panel.get_lyrics_func = self.editor_panel.get_lyrics
 
-        self.splitter.addWidget(self.generator_panel)
         self.splitter.addWidget(self.editor_panel)
         self.splitter.addWidget(self.tools_panel)
-
-        self.splitter.setCollapsible(0, True)
+        self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
-        self.splitter.setCollapsible(2, True)
-
-        self.generator_panel.setMinimumWidth(245)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
         self.editor_panel.setMinimumWidth(460)
-        self.tools_panel.setMinimumWidth(265)
+        self.tools_panel.setMinimumWidth(330)
+        self.splitter.setSizes([950, 370])
 
-        self.splitter.setStretchFactor(0, 0)
-        self.splitter.setStretchFactor(1, 1)
-        self.splitter.setStretchFactor(2, 0)
-
-        self._saved_splitter_sizes = [275, 735, 325]
-        self.splitter.setSizes(self._saved_splitter_sizes)
-        self.splitter.splitterMoved.connect(self._on_splitter_moved)
-
-        # Connect text changes for dynamic status bar in workbench
-        if hasattr(self.editor_panel, "editor"):
-            self.editor_panel.editor.textChanged.connect(self._update_editor_workbench_metrics)
+        self.editor_panel.focus_toggle_requested.connect(self._toggle_focus_mode)
+        self.editor_panel.copy_style_requested.connect(self._quick_copy_suno_style)
+        self.editor_panel.copy_lyrics_requested.connect(self._quick_copy_suno)
+        self.editor_panel.editor.textChanged.connect(self._update_editor_workbench_metrics)
 
         c_layout.addWidget(self.splitter)
         return container
 
-    def _on_splitter_moved(self, pos, index):
-        sizes = self.splitter.sizes()
-        if sizes[0] > 20 and sizes[2] > 20:
-            self._saved_splitter_sizes = list(sizes)
-        self.btn_toggle_generator.setChecked(sizes[0] > 20)
-        self.btn_toggle_tools.setChecked(sizes[2] > 20)
-        self._update_focus_mode_state()
-
-    def _toggle_generator_panel(self):
-        sizes = self.splitter.sizes()
-        if self.generator_panel.isVisible() and sizes[0] > 20:
-            self._saved_splitter_sizes[0] = sizes[0]
-            self.generator_panel.setMinimumWidth(0)
-            self.generator_panel.hide()
-            self.splitter.setSizes([0, sizes[1] + sizes[0], sizes[2]])
-            self.btn_toggle_generator.setChecked(False)
-        else:
-            self.generator_panel.setMinimumWidth(245)
-            self.generator_panel.show()
-            restore_w = self._saved_splitter_sizes[0] if self._saved_splitter_sizes[0] > 50 else 275
-            self.splitter.setSizes([restore_w, max(460, sizes[1] - restore_w), sizes[2]])
-            self.btn_toggle_generator.setChecked(True)
-        self._update_focus_mode_state()
-
-    def _toggle_tools_panel(self):
-        sizes = self.splitter.sizes()
-        if self.tools_panel.isVisible() and sizes[2] > 20:
-            self._saved_splitter_sizes[2] = sizes[2]
-            self.tools_panel.setMinimumWidth(0)
-            self.tools_panel.hide()
-            self.splitter.setSizes([sizes[0], sizes[1] + sizes[2], 0])
-            self.btn_toggle_tools.setChecked(False)
-        else:
-            self.tools_panel.setMinimumWidth(265)
-            self.tools_panel.show()
-            restore_w = self._saved_splitter_sizes[2] if self._saved_splitter_sizes[2] > 50 else 325
-            self.splitter.setSizes([sizes[0], max(460, sizes[1] - restore_w), restore_w])
-            self.btn_toggle_tools.setChecked(True)
-        self._update_focus_mode_state()
-
     def _toggle_focus_mode(self):
-        sizes = self.splitter.sizes()
-        is_focused = not self.generator_panel.isVisible() and not self.tools_panel.isVisible()
-        if not is_focused:
-            if sizes[0] > 20: self._saved_splitter_sizes[0] = sizes[0]
-            if sizes[2] > 20: self._saved_splitter_sizes[2] = sizes[2]
-            self.generator_panel.setMinimumWidth(0)
-            self.tools_panel.setMinimumWidth(0)
-            self.generator_panel.hide()
-            self.tools_panel.hide()
-            total_w = sum(sizes)
-            self.splitter.setSizes([0, total_w, 0])
-            self.btn_toggle_generator.setChecked(False)
-            self.btn_toggle_tools.setChecked(False)
-            self.btn_focus_mode.setChecked(True)
-            self.btn_focus_mode.setText("🪟 Normal 3-Pane")
-            self.status_bar.showMessage("Entered Lyric Focus Mode (Distraction-Free Full Width)", 2500)
-        else:
-            self.generator_panel.setMinimumWidth(245)
-            self.tools_panel.setMinimumWidth(265)
-            self.generator_panel.show()
-            self.tools_panel.show()
-            left_w = self._saved_splitter_sizes[0] if self._saved_splitter_sizes[0] > 50 else 275
-            right_w = self._saved_splitter_sizes[2] if self._saved_splitter_sizes[2] > 50 else 325
-            total_w = sum(sizes)
-            mid_w = max(460, total_w - left_w - right_w)
-            self.splitter.setSizes([left_w, mid_w, right_w])
-            self.btn_toggle_generator.setChecked(True)
-            self.btn_toggle_tools.setChecked(True)
-            self.btn_focus_mode.setChecked(False)
-            self.btn_focus_mode.setText("🎯 Focus Mode")
-            self.status_bar.showMessage("Restored 3-Pane Studio Workbench", 2500)
-
-    def _update_focus_mode_state(self):
-        sizes = self.splitter.sizes()
-        is_focus = (sizes[0] <= 10 and sizes[2] <= 10)
-        self.btn_focus_mode.setChecked(is_focus)
-        if is_focus:
-            self.btn_focus_mode.setText("🪟 Normal 3-Pane")
-        else:
-            self.btn_focus_mode.setText("🎯 Focus Mode")
+        """Hides or shows the panel beside the lyrics."""
+        focus = not self.tools_panel.isHidden()
+        self.tools_panel.setVisible(not focus)
+        self.editor_panel.btn_focus_mode.setChecked(focus)
+        self.status_bar.showMessage("Focus: side panel hidden" if focus else "Side panel shown", 2500)
 
     def _update_editor_workbench_metrics(self):
-        if not hasattr(self, "lbl_editor_status") or not hasattr(self, "editor_panel"):
-            return
-        try:
-            lyrics = self.editor_panel.get_lyrics()
-            lines = [line.strip() for line in lyrics.split("\n") if line.strip()]
-            line_count = len(lines)
-            words = [w for w in lyrics.split() if not (w.startswith("[") and w.endswith("]"))]
-            word_count = len(words)
-            import re
-            chords = re.findall(r'\[([A-G][#b]?(?:m|maj|min|dim|aug|sus[24]?|[0-9])*(?:/[A-G][#b]?)?)\]', lyrics)
-            chord_count = len(set(chords))
-            human_tag = ""
-            if word_count >= 10:
-                from app.humanizer_engine import HumanizerEngine
-                h_res = HumanizerEngine.score_human_authenticity(lyrics)
-                human_tag = f" • 👤 Human {h_res['overall_score']}%"
-            self.lbl_editor_status.setText(f"📝 {word_count} Words • {line_count} Lines • {chord_count} Chords{human_tag}")
+        if hasattr(self, "editor_panel"):
             self._update_pipeline_status()
-        except Exception:
-            pass
 
     def _quick_copy_suno_style(self):
         style = ""
@@ -443,9 +283,7 @@ class MainWindow(QMainWindow):
         if clipboard:
             clipboard.setText(style)
             self.status_bar.showMessage(f"✓ Style Prompt copied for Suno AI ({len(style)} chars)!", 3500)
-            if hasattr(self, "btn_suno_copy_style"):
-                self.btn_suno_copy_style.setText("✓ Style Copied!")
-                QTimer.singleShot(1500, lambda: self.btn_suno_copy_style.setText("1. Copy Style") if hasattr(self, "btn_suno_copy_style") else None)
+            self.editor_panel._flash_text(self.editor_panel.btn_copy_style, "✓ Copied")
 
     def _quick_copy_suno(self):
         lyrics = self.editor_panel.get_lyrics().strip()
@@ -456,9 +294,7 @@ class MainWindow(QMainWindow):
         if clipboard:
             clipboard.setText(lyrics)
             self.status_bar.showMessage("✓ Lyrics copied to clipboard for Suno AI! Ready to paste.", 3500)
-            if hasattr(self, "btn_suno_copy_quick"):
-                self.btn_suno_copy_quick.setText("✓ Lyrics Copied!")
-                QTimer.singleShot(1500, lambda: self.btn_suno_copy_quick.setText("2. Copy Lyrics") if hasattr(self, "btn_suno_copy_quick") else None)
+            self.editor_panel._flash_text(self.editor_panel.btn_copy_lyrics, "✓ Copied")
 
     def _on_ribbon_action_clicked(self):
         mode = self.stack.currentIndex()
@@ -511,78 +347,49 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(f"🎛️ Loaded mastered audio into Stem Player: {p.name}", 4500)
 
     def _create_header_bar(self) -> QWidget:
+        """Header: brand on the left; project, engine and settings, then the mode's next step on the right."""
         self.header_frame = QFrame()
         self.header_frame.setObjectName("mainHeaderBar")
-        header_vbox = QVBoxLayout(self.header_frame)
-        header_vbox.setContentsMargins(10, 4, 10, 4)
-        header_vbox.setSpacing(4)
-
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
+        self.header_frame.setFixedHeight(48)
+        top_row = QHBoxLayout(self.header_frame)
+        top_row.setContentsMargins(14, 0, 12, 0)
         top_row.setSpacing(8)
 
-        # ── Zone 1: Compact Modern Brand Identity (Top-Left) ──
-        brand_box = QHBoxLayout()
-        brand_box.setSpacing(7)
-
+        # ── Brand ──
         self.avatar_lbl = QLabel()
-        self.avatar_lbl.setFixedSize(28, 28)
+        self.avatar_lbl.setFixedSize(26, 26)
         self.avatar_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._update_brand_logo()
-        brand_box.addWidget(self.avatar_lbl)
+        top_row.addWidget(self.avatar_lbl)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(0)
         self.header_title_lbl = QLabel("SMG Suno Studio Pro")
         self.header_title_lbl.setObjectName("headerAppTitle")
-        title_col.addWidget(self.header_title_lbl)
+        top_row.addWidget(self.header_title_lbl)
 
-        self.header_sub_lbl = QLabel(f"Studio DAW v{APP_VERSION}")
+        self.header_sub_lbl = QLabel(f"v{APP_VERSION}")
         self.header_sub_lbl.setObjectName("headerAppSub")
-        title_col.addWidget(self.header_sub_lbl)
-        brand_box.addLayout(title_col)
-
-        top_row.addLayout(brand_box)
+        top_row.addWidget(self.header_sub_lbl)
         top_row.addStretch(1)
 
-
-        self.btn_ribbon_suno_hud = QPushButton("🚀 Suno HUD")
-        self.btn_ribbon_suno_hud.setObjectName("btnRibbonSunoHud")
-        self.btn_ribbon_suno_hud.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_suno_hud.setFixedHeight(26)
-        self.btn_ribbon_suno_hud.setToolTip("Open Always-On-Top Floating Suno Quick-Paste Companion HUD & suno.com/create [Ctrl+U]")
-        self.btn_ribbon_suno_hud.setStyleSheet("background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 6px; font-weight: 800; font-size: 10.5px; padding: 0px 9px;")
-        self.btn_ribbon_suno_hud.clicked.connect(self._open_suno_hud)
-        top_row.addWidget(self.btn_ribbon_suno_hud)
-
-        self.btn_ribbon_action = QPushButton("✍️ Open in Editor ➔")
-        self.btn_ribbon_action.setObjectName("btnRibbonAction")
-        self.btn_ribbon_action.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ribbon_action.setFixedHeight(26)
-        self.btn_ribbon_action.clicked.connect(self._on_ribbon_action_clicked)
-        top_row.addWidget(self.btn_ribbon_action)
-
-        # ── Zone 3: Grouped Production & Utility Capsules (Top-Right) ──
         right_box = QHBoxLayout()
-        right_box.setSpacing(5)
+        right_box.setSpacing(4)
 
-        # Production Capsule (New, File, Export)
+        # ── Project: New, File, Export ──
         self.capsule_prod = QFrame()
         self.capsule_prod.setObjectName("headerCapsuleProd")
         cp_layout = QHBoxLayout(self.capsule_prod)
-        cp_layout.setContentsMargins(3, 2, 3, 2)
-        cp_layout.setSpacing(3)
+        cp_layout.setContentsMargins(0, 0, 0, 0)
+        cp_layout.setSpacing(2)
 
-        self.header_btn_new = QPushButton("➕ New")
-        self.header_btn_new.setMinimumWidth(52)
-        self.header_btn_new.setFixedHeight(26)
+        self.header_btn_new = QPushButton("New")
+        self.header_btn_new.setFixedHeight(30)
         self.header_btn_new.setToolTip("New Lyric Project (បទថ្មី) [Ctrl+N]")
         self.header_btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_new.clicked.connect(self._new_song)
         cp_layout.addWidget(self.header_btn_new)
 
-        self.btn_file = QPushButton("📁 File ▾")
-        self.btn_file.setFixedHeight(26)
+        self.btn_file = QPushButton("File ▾")
+        self.btn_file.setFixedHeight(30)
         self.btn_file.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_file.setToolTip("Open, save and import projects")
         self.file_menu = QMenu(self)
@@ -594,14 +401,13 @@ class MainWindow(QMainWindow):
         self.btn_file.setMenu(self.file_menu)
         cp_layout.addWidget(self.btn_file)
 
-        self.btn_export = QPushButton("📤 Export ▾")
-        self.btn_export.setFixedHeight(26)
-        self.btn_export.setObjectName("accentButton")
+        self.btn_export = QPushButton("Export ▾")
+        self.btn_export.setFixedHeight(30)
         self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export.setToolTip("Export lyrics, sheet music, media and release kits [Ctrl+E]")
         self.export_menu = QMenu(self)
-        m_lyrics = self.export_menu.addMenu("📄 Lyrics && Lead Sheets")
-        m_lyrics.addAction("🎯 Synced Lyrics from Audio (.lrc / .srt)…", self._open_lyric_sync)
+        m_lyrics = self.export_menu.addMenu("Lyrics && Lead Sheets")
+        m_lyrics.addAction("Synced Lyrics from Audio (.lrc / .srt)…", self._open_lyric_sync)
         m_lyrics.addAction("Subtitles (.srt), estimated from BPM", lambda: self._export("srt"))
         m_lyrics.addAction("Karaoke (.lrc), estimated from BPM", lambda: self._export("lrc"))
         m_lyrics.addAction("Singer Sheet, vocals only (.txt)", lambda: self._export("vocal"))
@@ -610,30 +416,30 @@ class MainWindow(QMainWindow):
         m_lyrics.addAction("Printable Lead Sheet (.pdf)", lambda: self._export("pdf"))
         m_lyrics.addAction("Printable Lead Sheet (.html)", lambda: self._export("html"))
         m_lyrics.addAction("Structured Data (.json)", lambda: self._export("json"))
-        m_music = self.export_menu.addMenu("🎼 Music Notation")
+        m_music = self.export_menu.addMenu("Music Notation")
         m_music.addAction("Vocal Topline MIDI with Lyrics (.mid)", self._export_topline_midi)
         m_music.addAction("MusicXML Sheet Music (.musicxml)", self._export_musicxml)
-        m_media = self.export_menu.addMenu("🎬 Media && Promo")
+        m_media = self.export_menu.addMenu("Media && Promo")
         m_media.addAction("Album Cover Artwork (.png)", self._export_album_cover)
         m_media.addAction("Music Video / 30s Reel (.mp4)…", self._open_music_video_dialog)
         m_media.addAction("Release Promo && Spotify Pitch Pack…", self._open_promo_kit_dialog)
         self.export_menu.addSeparator()
-        self.export_menu.addAction("📦 Suno && Udio Production Bundle (.zip)", self._export_bundle)
+        self.export_menu.addAction("Suno && Udio Production Bundle (.zip)", self._export_bundle)
         self.btn_export.setMenu(self.export_menu)
         cp_layout.addWidget(self.btn_export)
         right_box.addWidget(self.capsule_prod)
 
-        # Utilities Capsule (Model, Settings, Update pill, More ⋯)
+        # ── Engine, settings, update notice, more ──
         self.capsule_util = QFrame()
         self.capsule_util.setObjectName("headerCapsuleUtil")
         cu_layout = QHBoxLayout(self.capsule_util)
-        cu_layout.setContentsMargins(3, 2, 3, 2)
-        cu_layout.setSpacing(3)
+        cu_layout.setContentsMargins(0, 0, 0, 0)
+        cu_layout.setSpacing(4)
 
         # Quick Model Engine Selector (Clear legible width)
         self.header_model_combo = QComboBox()
-        self.header_model_combo.setFixedHeight(26)
-        self.header_model_combo.setFixedWidth(134)
+        self.header_model_combo.setFixedHeight(30)
+        self.header_model_combo.setFixedWidth(164)
         self.header_model_combo.addItems(AI_MODELS)
         current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.header_model_combo.findText(current_model)
@@ -645,17 +451,18 @@ class MainWindow(QMainWindow):
         self.header_model_combo.currentTextChanged.connect(self._on_header_model_changed)
         cu_layout.addWidget(self.header_model_combo)
 
-        self.header_btn_settings = QPushButton("⚙️ Settings")
-        self.header_btn_settings.setFixedHeight(26)
+        self.header_btn_settings = QPushButton()
+        self.header_btn_settings.setAccessibleName("Settings")
+        self.header_btn_settings.setFixedSize(32, 30)
         self.header_btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_settings.setToolTip("Studio Settings & API Keys [Ctrl+,]")
         self.header_btn_settings.clicked.connect(self._open_settings)
         cu_layout.addWidget(self.header_btn_settings)
 
         # Update pill: only appears when a new version is found
-        self.header_btn_update = QPushButton("🚀 Update")
+        self.header_btn_update = QPushButton("Update")
         self.header_btn_update.setObjectName("headerBtnUpdate")
-        self.header_btn_update.setFixedHeight(26)
+        self.header_btn_update.setFixedHeight(30)
         self.header_btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_update.setToolTip("New update available! Click to view details, restart, or download installer")
         self.header_btn_update.clicked.connect(lambda: self._open_update_dialog())
@@ -663,25 +470,41 @@ class MainWindow(QMainWindow):
         cu_layout.addWidget(self.header_btn_update)
 
         # More ⋯ menu: History, Theme & Density, Updates, License
-        self.header_btn_more = QPushButton("⋯")
-        self.header_btn_more.setFixedSize(34, 26)
+        self.header_btn_more = QPushButton()
+        self.header_btn_more.setAccessibleName("More")
+        self.header_btn_more.setFixedSize(32, 30)
         self.header_btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header_btn_more.setToolTip("More: History, Theme, Updates, License")
         self.more_menu = QMenu(self)
-        self.more_menu.addAction("📜 Project History…\tCtrl+H", self._open_history)
-        self.theme_menu = self.more_menu.addMenu("🎨 Theme")
+        self.more_menu.addAction("Project History…\tCtrl+H", self._open_history)
+        self.theme_menu = self.more_menu.addMenu("Theme")
         self._populate_theme_menu()
         self.more_menu.addSeparator()
-        self.more_menu.addAction("🔄 Check for Updates…", lambda: self._open_update_dialog())
-        self.act_license = self.more_menu.addAction("🔑 Activate Pro License…", self._open_license_dialog)
+        self.more_menu.addAction("Check for Updates…", lambda: self._open_update_dialog())
+        self.act_license = self.more_menu.addAction("Activate Pro License…", self._open_license_dialog)
         self.header_btn_more.setMenu(self.more_menu)
         self._update_theme_btn_label()
         cu_layout.addWidget(self.header_btn_more)
 
         right_box.addWidget(self.capsule_util)
-        top_row.addLayout(right_box)
 
-        header_vbox.addLayout(top_row)
+        # ── Next step for the current mode ──
+        self.btn_ribbon_suno_hud = QPushButton("Suno HUD")
+        self.btn_ribbon_suno_hud.setObjectName("btnRibbonSunoHud")
+        self.btn_ribbon_suno_hud.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ribbon_suno_hud.setFixedHeight(30)
+        self.btn_ribbon_suno_hud.setToolTip("Open Always-On-Top Floating Suno Quick-Paste Companion HUD & suno.com/create [Ctrl+U]")
+        self.btn_ribbon_suno_hud.clicked.connect(self._open_suno_hud)
+        right_box.addSpacing(6)
+        right_box.addWidget(self.btn_ribbon_suno_hud)
+
+        self.btn_ribbon_action = QPushButton("Open in Editor")
+        self.btn_ribbon_action.setObjectName("btnRibbonAction")
+        self.btn_ribbon_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ribbon_action.setFixedHeight(30)
+        self.btn_ribbon_action.clicked.connect(self._on_ribbon_action_clicked)
+        right_box.addWidget(self.btn_ribbon_action)
+        top_row.addLayout(right_box)
 
         self._apply_header_theme(self.current_theme)
         return self.header_frame
@@ -689,34 +512,31 @@ class MainWindow(QMainWindow):
     def _update_brand_logo(self):
         logo_path = get_asset_path("logo.png")
         if logo_path.exists():
+            dpr = self.devicePixelRatioF()
             pix = QPixmap(str(logo_path)).scaled(
-                36, 36,
+                round(26 * dpr), round(26 * dpr),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation
             )
+            pix.setDevicePixelRatio(dpr)
             self.avatar_lbl.setPixmap(pix)
-            self.avatar_lbl.setStyleSheet("border-radius: 8px; border: 1px solid #4338ca; background: #0f172a;")
+            self.avatar_lbl.setStyleSheet("background: transparent;")
         else:
+            t = get_theme(getattr(self, "current_theme", "obsidian"))
             self.avatar_lbl.setText("SMG")
-            self.avatar_lbl.setStyleSheet("""
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #6366f1, stop:1 #a855f7);
-                color: #ffffff;
-                font-size: 11px;
-                font-weight: 900;
-                border-radius: 8px;
-                border: 1px solid #818cf8;
-            """)
+            self.avatar_lbl.setStyleSheet(
+                f"background: {t['accent_secondary']}; color: #ffffff; font-size: 10px; font-weight: 700; border-radius: 6px;")
 
     def _populate_theme_menu(self):
         self.theme_menu.clear()
         for t_key, t_data in STUDIO_THEMES.items():
             is_active = (t_key == getattr(self, "current_theme", "obsidian"))
             mark = "✓ " if is_active else "   "
-            action = self.theme_menu.addAction(f"{mark}{t_data['icon']} {t_data['name']}")
+            action = self.theme_menu.addAction(f"{mark}{t_data['name']}")
             action.triggered.connect(lambda _, k=t_key: self.set_theme(k))
         self.theme_menu.addSeparator()
         cur_den = getattr(self, "ui_density", "comfortable")
-        for d_key, d_lbl in [("comfortable", "📐 Comfortable UI (Clear)"), ("compact", "📐 Compact UI (Laptop)")]:
+        for d_key, d_lbl in [("comfortable", "Comfortable spacing"), ("compact", "Compact spacing (laptop)")]:
             d_mark = "✓ " if cur_den == d_key else "   "
             act_d = self.theme_menu.addAction(f"{d_mark}{d_lbl}")
             act_d.triggered.connect(lambda _, d=d_key: self.set_ui_density(d))
@@ -734,7 +554,7 @@ class MainWindow(QMainWindow):
     def _update_theme_btn_label(self):
         t_data = get_theme(getattr(self, "current_theme", "obsidian"))
         density = getattr(self, "ui_density", "comfortable").title()
-        self.theme_menu.setTitle(f"{t_data['icon']} Theme: {t_data['name']} · {density}")
+        self.theme_menu.setTitle(f"Theme: {t_data['name']} · {density}")
 
     def set_theme(self, theme_id: str):
         t_data = get_theme(theme_id)
@@ -751,7 +571,7 @@ class MainWindow(QMainWindow):
         self._apply_all_themes(self.current_theme)
         self._update_theme_btn_label()
         self._populate_theme_menu()
-        self.status_bar.showMessage(f"Switched to {t_data['name']} Studio Theme", 2500)
+        self.status_bar.showMessage(f"Switched to {t_data['name']} theme", 2500)
 
     def _toggle_theme(self):
         theme_keys = list(STUDIO_THEMES.keys())
@@ -760,432 +580,64 @@ class MainWindow(QMainWindow):
         self.set_theme(next_key)
 
     def _apply_header_theme(self, theme_or_dark=None):
-        if isinstance(theme_or_dark, str):
-            theme_key = theme_or_dark
-        elif isinstance(theme_or_dark, bool):
-            theme_key = "obsidian" if theme_or_dark else "canvas_light"
-        else:
-            theme_key = getattr(self, "current_theme", "obsidian")
-
-        t_data = get_theme(theme_key)
-        self.is_dark_theme = t_data["is_dark"]
+        """Styles the app chrome: header, sidebar and status bar."""
+        if theme_or_dark is None:
+            theme_or_dark = getattr(self, "current_theme", "obsidian")
+        t = get_theme(theme_or_dark)
+        self.is_dark_theme = t["is_dark"]
         self._update_brand_logo()
-        if hasattr(self, "sidebar"):
-            self.sidebar.apply_theme(theme_key)
+        self.sidebar.apply_theme(t["id"])
 
-        h_start = t_data.get("header_start", "#111424")
-        h_end = t_data.get("header_end", "#0a0c16")
-        border = t_data.get("border", "#1e2540")
-        accent = t_data.get("accent", "#8b5cf6")
-        accent_sec = t_data.get("accent_secondary", "#7c3aed")
-        text_pri = t_data.get("text_primary", "#ffffff")
-        text_sec = t_data.get("text_secondary", "#94a3b8")
-        sub_text = t_data.get("header_sub_text", "#38bdf8")
-        btn_bg = t_data.get("bg_btn", "#161b2e")
-        btn_hover = t_data.get("bg_btn_hover", "#222944")
-        border_subtle = t_data.get("border_subtle", "#283256")
-        bg_card = t_data.get("bg_card", "#111526")
+        text, text2, muted = t["text_primary"], t["text_secondary"], t["text_muted"]
+        soft, soft_text, soft_line = t["active_pill_bg"], t["active_pill_color"], t["border_accent"]
 
-        if t_data["is_dark"]:
-            self.header_frame.setStyleSheet(f"""
-                QFrame#mainHeaderBar {{
-                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {h_start}, stop:1 {h_end});
-                    border-bottom: 1px solid {border};
-                    padding: 4px 10px;
-                }}
-            """)
-            self.header_title_lbl.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {text_pri}; background: transparent;")
-            self.header_sub_lbl.setStyleSheet(f"font-size: 11px; color: {sub_text}; font-weight: 600; background: transparent;")
-            
-            if hasattr(self, "header_stage_pill"):
-                self.header_stage_pill.setStyleSheet(f"""
-                    QLabel#headerStagePill {{
-                        background: {bg_card};
-                        color: {accent};
-                        font-size: 11px;
-                        font-weight: 800;
-                        padding: 3px 10px;
-                        border-radius: 12px;
-                        border: 1px solid {accent_sec};
-                    }}
-                """)
+        self.header_frame.setStyleSheet(
+            f"QFrame#mainHeaderBar {{ background: {t['header_start']}; border: none; border-bottom: 1px solid {t['border']}; }}")
+        self.header_title_lbl.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {text}; background: transparent;")
+        self.header_sub_lbl.setStyleSheet(f"font-size: 12px; color: {muted}; background: transparent;")
+        for capsule in (self.capsule_prod, self.capsule_util):
+            capsule.setStyleSheet("QFrame { background: transparent; border: none; }")
 
+        base = "font-size: 13px; font-weight: 500; border-radius: 6px; padding: 0px 10px;"
+        ghost_qss = f"""
+            QPushButton {{ background: transparent; color: {text2}; border: 1px solid transparent; {base} }}
+            QPushButton:hover {{ background: {t['bg_btn_hover']}; color: {text}; }}
+        """
+        outline_qss = f"""
+            QPushButton {{ background: transparent; color: {text}; border: 1px solid {t['border_subtle']}; {base} }}
+            QPushButton:hover {{ background: {t['bg_btn_hover']}; border-color: {muted}; }}
+            QPushButton:checked {{ background: {soft}; color: {soft_text}; border-color: {soft_line}; }}
+        """
+        soft_qss = f"""
+            QPushButton {{ background: {soft}; color: {soft_text}; border: 1px solid {soft_line}; {base} font-weight: 600; }}
+            QPushButton:hover {{ border-color: {t['accent']}; }}
+        """
+        icon_size = QSize(18, 18)
+        for btn, icon in ((self.header_btn_new, "plus"), (self.btn_file, "folder"), (self.btn_export, "export")):
+            btn.setStyleSheet(ghost_qss)
+            btn.setIcon(line_icon(icon, muted))
+            btn.setIconSize(icon_size)
+        for btn, icon in ((self.header_btn_settings, "settings"), (self.header_btn_more, "more")):
+            btn.setStyleSheet(ghost_qss + "QPushButton { padding: 0px; }")
+            btn.setIcon(line_icon(icon, text2))
+            btn.setIconSize(icon_size)
+        self.header_btn_update.setStyleSheet(soft_qss)
+        self.btn_ribbon_suno_hud.setStyleSheet(outline_qss)
+        self.btn_ribbon_suno_hud.setIcon(line_icon("window", muted))
+        self.btn_ribbon_suno_hud.setIconSize(icon_size)
+        self.btn_ribbon_action.setStyleSheet(soft_qss)
+        self.header_model_combo.setStyleSheet(f"""
+            QComboBox {{
+                background: {t['bg_input']}; color: {text2}; border: 1px solid {t['border_subtle']};
+                border-radius: 6px; padding: 0px 8px; font-size: 12px;
+            }}
+            QComboBox:hover {{ border-color: {muted}; }}
+        """)
+        self._update_license_btn_style()
 
-            capsule_qss = f"""
-                QFrame {{
-                    background-color: {bg_card};
-                    border: 1px solid {border};
-                    border-radius: 8px;
-                }}
-            """
-            if hasattr(self, "capsule_prod"):
-                self.capsule_prod.setStyleSheet(capsule_qss)
-            if hasattr(self, "capsule_util"):
-                self.capsule_util.setStyleSheet(capsule_qss)
-
-            self.header_model_combo.setStyleSheet(f"""
-                QComboBox {{
-                    background-color: {btn_bg};
-                    color: {sub_text};
-                    font-weight: 700;
-                    font-size: 9pt;
-                    border: 1px solid {border_subtle};
-                    border-radius: 6px;
-                    padding: 3px 6px;
-                }}
-                QComboBox:hover {{
-                    border-color: {accent};
-                }}
-                QComboBox QAbstractItemView {{
-                    background-color: {bg_card};
-                    color: {text_pri};
-                    selection-background-color: {accent_sec};
-                }}
-            """)
-            header_sub_btn_qss = f"""
-                QPushButton {{
-                    background-color: {btn_bg};
-                    color: {text_pri};
-                    border: 1px solid {border_subtle};
-                    font-weight: 600;
-                    font-size: 9pt;
-                    padding: 4px 8px;
-                    border-radius: 6px;
-                }}
-                QPushButton:hover {{
-                    background-color: {btn_hover};
-                    color: #ffffff;
-                    border-color: {accent};
-                }}
-            """
-            for b in [self.header_btn_new, self.btn_file, self.btn_export, self.header_btn_settings]:
-                b.setStyleSheet(header_sub_btn_qss)
-            self.header_btn_more.setStyleSheet(
-                header_sub_btn_qss + "QPushButton { font-size: 13pt; padding: 0px; } QPushButton::menu-indicator { image: none; width: 0px; }")
-            if hasattr(self, "header_btn_update"):
-                self.header_btn_update.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {t_data.get('accent_gradient', 'qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8b5cf6, stop:1 #ec4899)')};
-                        color: #ffffff;
-                        border: 1px solid rgba(255, 255, 255, 0.4);
-                        font-weight: 800;
-                        font-size: 9pt;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        border-color: #ffffff;
-                        opacity: 0.92;
-                    }}
-                """)
-            self.export_menu.setStyleSheet(f"background-color: {bg_card}; color: {text_pri}; border: 1px solid {border_subtle}; padding: 4px;")
-            for m in (self.file_menu, self.more_menu):
-                m.setStyleSheet(f"background-color: {bg_card}; color: {text_pri}; border: 1px solid {border_subtle}; padding: 4px;")
-            self._update_license_btn_style()
-
-            if hasattr(self, "lbl_ribbon_info"):
-                self.lbl_ribbon_info.setStyleSheet(f"color: {text_sec}; font-size: 11px; font-weight: 600; padding: 0 8px; background: transparent;")
-            if hasattr(self, "lbl_pipeline_stage"):
-                self.lbl_pipeline_stage.setStyleSheet(f"color: {sub_text}; font-size: 11px; font-weight: 800; padding: 0 8px; background: transparent;")
-            if hasattr(self, "btn_ribbon_action"):
-                self.btn_ribbon_action.setStyleSheet(f"""
-                    QPushButton#btnRibbonAction {{
-                        background: {accent_sec};
-                        color: #ffffff;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 3px 12px;
-                        border-radius: 6px;
-                        border: 1px solid {accent};
-                    }}
-                    QPushButton#btnRibbonAction:hover {{
-                        background: {accent};
-                    }}
-                """)
-
-            # Style Editor Workbench Toolbar
-            if hasattr(self, "wb_toolbar"):
-                self.wb_toolbar.setStyleSheet(f"""
-                    QFrame#editorWorkbenchToolbar {{
-                        background-color: {bg_card};
-                        border: 1px solid {border};
-                        border-radius: 8px;
-                    }}
-                """)
-                wb_btn_qss = f"""
-                    QPushButton {{
-                        background-color: {btn_bg};
-                        color: {text_pri};
-                        border: 1px solid {border_subtle};
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        background-color: {btn_hover};
-                        border-color: {accent};
-                    }}
-                    QPushButton:checked {{
-                        background-color: {accent_sec};
-                        color: #ffffff;
-                        border-color: {accent};
-                    }}
-                """
-                self.btn_toggle_generator.setStyleSheet(wb_btn_qss)
-                self.btn_toggle_tools.setStyleSheet(wb_btn_qss)
-                self.btn_focus_mode.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {btn_bg};
-                        color: #38bdf8;
-                        border: 1px solid {border_subtle};
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        background-color: {btn_hover};
-                        border-color: #38bdf8;
-                    }}
-                    QPushButton:checked {{
-                        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #38bdf8);
-                        color: #ffffff;
-                        border-color: #38bdf8;
-                    }}
-                """)
-                if hasattr(self, "btn_suno_copy_style"):
-                    self.btn_suno_copy_style.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {btn_bg};
-                            color: {accent};
-                            border: 1px solid {accent_sec};
-                            font-weight: 700;
-                            font-size: 11px;
-                            padding: 4px 10px;
-                            border-radius: 6px;
-                        }}
-                        QPushButton:hover {{
-                            background-color: {btn_hover};
-                        }}
-                    """)
-                self.btn_suno_copy_quick.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {btn_bg};
-                        color: #34d399;
-                        border: 1px solid #059669;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        background-color: #065f46;
-                        color: #ffffff;
-                    }}
-                """)
-                self.lbl_editor_status.setStyleSheet(f"color: {text_sec}; font-size: 11px; font-weight: 600; background: transparent;")
-        else:
-            self.header_frame.setStyleSheet("""
-                QFrame#mainHeaderBar {
-                    background-color: #ffffff;
-                    border-bottom: 1px solid #cbd5e1;
-                    padding: 4px 10px;
-                }
-            """)
-            self.header_title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #0f172a; background: transparent;")
-            self.header_sub_lbl.setStyleSheet("font-size: 11px; color: #1e293b; font-weight: 600; background: transparent;")
-
-            if hasattr(self, "header_stage_pill"):
-                self.header_stage_pill.setStyleSheet("""
-                    QLabel#headerStagePill {
-                        background: #eff6ff;
-                        color: #1d4ed8;
-                        font-size: 10px;
-                        font-weight: 800;
-                        padding: 2px 8px;
-                        border-radius: 11px;
-                        border: 1px solid #93c5fd;
-                    }
-                """)
-
-
-            capsule_qss = """
-                QFrame {
-                    background-color: #ffffff;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 8px;
-                }
-            """
-            if hasattr(self, "capsule_prod"):
-                self.capsule_prod.setStyleSheet(capsule_qss)
-            if hasattr(self, "capsule_util"):
-                self.capsule_util.setStyleSheet(capsule_qss)
-
-            self.header_model_combo.setStyleSheet("""
-                QComboBox {
-                    background-color: #ffffff;
-                    color: #1d4ed8;
-                    font-weight: 700;
-                    font-size: 9pt;
-                    border: 1px solid #93c5fd;
-                    border-radius: 6px;
-                    padding: 3px 6px;
-                }
-                QComboBox:hover {
-                    border-color: #2563eb;
-                }
-                QComboBox QAbstractItemView {
-                    background-color: #ffffff;
-                    color: #0f172a;
-                    selection-background-color: #2563eb;
-                    selection-color: #ffffff;
-                }
-            """)
-            header_sub_btn_qss = """
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #0f172a;
-                    border: 1px solid #cbd5e1;
-                    font-weight: 700;
-                    font-size: 9pt;
-                    padding: 4px 8px;
-                    border-radius: 6px;
-                }
-                QPushButton:hover {
-                    background-color: #f1f5f9;
-                    border-color: #2563eb;
-                    color: #2563eb;
-                }
-            """
-            for b in [self.header_btn_new, self.btn_file, self.btn_export, self.header_btn_settings]:
-                b.setStyleSheet(header_sub_btn_qss)
-            self.header_btn_more.setStyleSheet(
-                header_sub_btn_qss + "QPushButton { font-size: 13pt; padding: 0px; } QPushButton::menu-indicator { image: none; width: 0px; }")
-            if hasattr(self, "header_btn_update"):
-                self.header_btn_update.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {t_data.get('accent_gradient', 'qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8b5cf6, stop:1 #ec4899)')};
-                        color: #ffffff;
-                        border: 1px solid rgba(255, 255, 255, 0.4);
-                        font-weight: 800;
-                        font-size: 9pt;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        border-color: #ffffff;
-                        opacity: 0.92;
-                    }}
-                """)
-            self.export_menu.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
-            for m in (self.file_menu, self.more_menu):
-                m.setStyleSheet("background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px;")
-            self._update_license_btn_style()
-
-            if hasattr(self, "lbl_ribbon_info"):
-                self.lbl_ribbon_info.setStyleSheet("color: #334155; font-size: 11px; font-weight: 600; padding: 0 8px; background: transparent;")
-            if hasattr(self, "lbl_pipeline_stage"):
-                self.lbl_pipeline_stage.setStyleSheet("color: #0284c7; font-size: 11px; font-weight: 800; padding: 0 8px; background: transparent;")
-            if hasattr(self, "btn_ribbon_action"):
-                self.btn_ribbon_action.setStyleSheet("""
-                    QPushButton#btnRibbonAction {
-                        background: #2563eb;
-                        color: #ffffff;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 3px 12px;
-                        border-radius: 6px;
-                        border: 1px solid #1d4ed8;
-                    }
-                    QPushButton#btnRibbonAction:hover {
-                        background: #1d4ed8;
-                    }
-                """)
-
-            # Style Editor Workbench Toolbar
-            if hasattr(self, "wb_toolbar"):
-                self.wb_toolbar.setStyleSheet("""
-                    QFrame#editorWorkbenchToolbar {
-                        background-color: #f8fafc;
-                        border: 1px solid #e2e8f0;
-                        border-radius: 8px;
-                    }
-                """)
-                wb_btn_qss = """
-                    QPushButton {
-                        background-color: #ffffff;
-                        color: #334155;
-                        border: 1px solid #cbd5e1;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }
-                    QPushButton:hover {
-                        background-color: #f1f5f9;
-                        border-color: #94a3b8;
-                    }
-                    QPushButton:checked {
-                        background-color: #2563eb;
-                        color: #ffffff;
-                        border-color: #1d4ed8;
-                    }
-                """
-                self.btn_toggle_generator.setStyleSheet(wb_btn_qss)
-                self.btn_toggle_tools.setStyleSheet(wb_btn_qss)
-                self.btn_focus_mode.setStyleSheet("""
-                    QPushButton {
-                        background-color: #eff6ff;
-                        color: #0284c7;
-                        border: 1px solid #7dd3fc;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }
-                    QPushButton:hover {
-                        background-color: #e0f2fe;
-                        border-color: #0284c7;
-                    }
-                    QPushButton:checked {
-                        background-color: #0284c7;
-                        color: #ffffff;
-                        border-color: #0369a1;
-                    }
-                """)
-                if hasattr(self, "btn_suno_copy_style"):
-                    self.btn_suno_copy_style.setStyleSheet("""
-                        QPushButton {
-                            background-color: #f5f3ff;
-                            color: #6d28d9;
-                            border: 1px solid #c4b5fd;
-                            font-weight: 700;
-                            font-size: 11px;
-                            padding: 4px 10px;
-                            border-radius: 6px;
-                        }
-                        QPushButton:hover {
-                            background-color: #ede9fe;
-                            border-color: #7c3aed;
-                        }
-                    """)
-                self.btn_suno_copy_quick.setStyleSheet("""
-                    QPushButton {
-                        background-color: #f0fdf4;
-                        color: #15803d;
-                        border: 1px solid #86efac;
-                        font-weight: 700;
-                        font-size: 11px;
-                        padding: 4px 10px;
-                        border-radius: 6px;
-                    }
-                    QPushButton:hover {
-                        background-color: #dcfce7;
-                        border-color: #16a34a;
-                    }
-                """)
-                self.lbl_editor_status.setStyleSheet("color: #334155; font-size: 11px; font-weight: 700; background: transparent;")
+        if hasattr(self, "lbl_ribbon_info"):
+            for lbl in (self.lbl_ribbon_info, self.lbl_pipeline_stage):
+                lbl.setStyleSheet(f"color: {muted}; font-size: 12px; padding: 0 8px; background: transparent;")
 
     def _set_studio_mode(self, index: int):
         if index != 5 and hasattr(self, "suno_browser_view") and getattr(self.suno_browser_view, "_is_fullscreen_active", False):
@@ -1197,30 +649,21 @@ class MainWindow(QMainWindow):
         if index == 2 and hasattr(self, "batch_view") and hasattr(self.batch_view, "_update_memory_ui"):
             self.batch_view._update_memory_ui()
 
-        mode_titles = ["🗺️ WIZARD", "🎨 VISUAL", "⚡ BATCH", "✍️ EDITOR", "🧬 CLONE", "🌐 SUNO", "🎛️ MASTER", "🚀 DISTRO"]
         ribbon_infos = [
-            "🗺️ Wizard Studio • Step-by-step guided song creation with automatic genre & prompt setup",
-            "🎨 Visual Arranger • Suno AI visual prompt tags, mood matrix & live formula preview",
-            "⚡ Batch Studio Pro • Multi-song generation, anti-cliché shuffler & album story arcs",
-            "✍️ Lyric Editor Workbench • 3-pane DAW lyric writing, syllable meter, chord transposer & takes",
-            "🧬 Song DNA Cloner • Deep structure & cadence cloner with twin rhyme scheme generator",
-            "🌐 Suno Browser Studio • Persistent multi-account login, 1-click Title/Style/Lyrics auto-fill & MP3 download manager",
-            "🎛️ Pro Mastering Studio • Suno AI Artifact Removal, FL-Style Parametric EQ, True-Peak Limiter & Loudness Normalization",
-            "🚀 DistroKid & TuneCore Studio • Single Song & Full Album Release Packager (24-bit WAV + 3000px Cover) & Form Auto-Fill"
+            "Wizard: guided song creation in 5 steps",
+            "Visual Arranger: Suno tags, moods and live formula",
+            "Batch Studio: many songs at once",
+            "Lyric Editor: lyrics, chords and syllable meter",
+            "Song Cloner: rebuild a song's structure and meaning",
+            "Suno Browser Studio: auto-fill and downloads",
+            "Mastering Studio: clean up, master and set loudness",
+            "Distro: DistroKid and TuneCore release upload",
         ]
         action_labels = [
-            "✍️ Open in Editor ➔",
-            "✍️ Open in Editor ➔",
-            "✍️ Open in Editor ➔",
-            "🎨 Open in Arranger ➔",
-            "✍️ Open in Editor ➔",
-            "⚡ Auto-Fill to Suno ➔",
-            "⚡ 1-Click Auto All ➔",
-            "⚡ Auto-Fill Upload ➔"
+            "Open in Editor", "Open in Editor", "Open in Editor", "Open in Arranger",
+            "Open in Editor", "Auto-Fill to Suno", "1-Click Auto All", "Auto-Fill Upload",
         ]
 
-        if hasattr(self, "header_stage_pill") and 0 <= index < len(mode_titles):
-            self.header_stage_pill.setText(mode_titles[index])
         if hasattr(self, "lbl_ribbon_info") and 0 <= index < len(ribbon_infos):
             self.lbl_ribbon_info.setText(ribbon_infos[index])
         if hasattr(self, "btn_ribbon_action") and 0 <= index < len(action_labels):
@@ -1506,13 +949,13 @@ class MainWindow(QMainWindow):
     def _on_wizard_toggle_recording(self):
         self.tools_panel._toggle_mic_recording()
         if self.tools_panel.melody_recorder.is_recording:
-            self.wizard_view.btn_w_record.setText("⏹ Stop Recording")
-            self.wizard_view.btn_w_record.setStyleSheet("background-color: #dc2626; color: #ffffff; font-weight: 700; border-radius: 6px; padding: 10px;")
+            self.wizard_view.btn_w_record.setText("Stop recording")
+            set_kind(self.wizard_view.btn_w_record, "stop")
             self.wizard_view.lbl_w_rec_status.setText("Recording from microphone... Sing or hum your melody take")
             self.wizard_view.btn_w_play_rec.setEnabled(False)
         else:
-            self.wizard_view.btn_w_record.setText("🔴 Record Scratch Melody (Mic)")
-            self.wizard_view.btn_w_record.setStyleSheet("background-color: #fee2e2; color: #dc2626; font-weight: 700; border: 1px solid #fca5a5; border-radius: 6px; padding: 10px;")
+            self.wizard_view.btn_w_record.setText("Record a melody")
+            set_kind(self.wizard_view.btn_w_record, "danger")
             self.wizard_view.lbl_w_rec_status.setText("Voice take saved successfully!")
             self.wizard_view.btn_w_play_rec.setEnabled(True)
 
@@ -1718,7 +1161,7 @@ class MainWindow(QMainWindow):
 
     def _search_rhyme_from_editor(self, word: str):
         if hasattr(self, "tools_panel"):
-            self.tools_panel.tabs.setCurrentIndex(0)
+            self.tools_panel.tabs.setCurrentWidget(self.tools_panel.tab_rhymes)
             self.tools_panel.rhyme_input.setText(word)
         self._start_rhyme_search(word)
 
@@ -1749,7 +1192,7 @@ class MainWindow(QMainWindow):
         self.generator_panel.set_loading(False)
         if hasattr(self, "wizard_view") and hasattr(self.wizard_view, "btn_wizard_generate"):
             self.wizard_view.btn_wizard_generate.setEnabled(True)
-            self.wizard_view.btn_wizard_generate.setText("⚡ Generate Full Lyrics")
+            self.wizard_view.btn_wizard_generate.setText("Generate lyrics")
         self.status_bar.showMessage(f"Notice: {err_msg}", 6000)
 
     def _new_song(self):
@@ -2721,15 +2164,15 @@ class MainWindow(QMainWindow):
         cl_count = config_manager.get_claude_key_count() if hasattr(config_manager, "get_claude_key_count") else 0
         model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         lic_info = license_manager.get_license_info()
-        lic_badge = "💎 PRO" if lic_info["is_active"] else "🟡 DEMO"
+        lic_badge = "PRO" if lic_info["is_active"] else "DEMO"
         if is_claude_model(model) and (cl_count > 0 or oai_count > 0):
             badge = f"Claude Pool: {cl_count} keys" if cl_count > 1 else ("Claude Key Verified" if cl_count > 0 else "Claude via OpenRouter")
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
+            self.status_bar.showMessage(f"[{lic_badge}] Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
         elif is_openai_model(model) and oai_count > 0:
             badge = f"OpenAI Pool: {oai_count} keys" if oai_count > 1 else "OpenAI Key Verified"
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
+            self.status_bar.showMessage(f"[{lic_badge}] Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
         elif gem_count > 0 and model != "local-code-engine":
-            tag = "🟢 Hybrid Studio (Gemini Pro + Local Code)" if "pro" in model else "🟢 Hybrid Studio (Gemini AI + Local Code)"
+            tag = "Hybrid Studio (Gemini Pro + Local Code)" if "pro" in model else "Hybrid Studio (Gemini AI + Local Code)"
             badge = f"Pool: {gem_count} keys verified" if gem_count > 1 else "Key Verified"
             if oai_count > 0:
                 badge += f" + OpenAI ({oai_count})"
@@ -2738,12 +2181,12 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage(f"[{lic_badge}] {tag} | Engine: {model} | ✓ {badge}")
         elif oai_count > 0 and model != "local-code-engine":
             badge = f"OpenAI Pool: {oai_count} keys" if oai_count > 1 else "OpenAI Key Verified"
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
+            self.status_bar.showMessage(f"[{lic_badge}] Hybrid Studio (OpenAI GPT + Local Code) | Engine: {model} | ✓ {badge}")
         elif cl_count > 0 and model != "local-code-engine":
             badge = f"Claude Pool: {cl_count} keys" if cl_count > 1 else "Claude Key Verified"
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
+            self.status_bar.showMessage(f"[{lic_badge}] Hybrid Studio (Claude AI + Local Code) | Engine: {model} | ✓ {badge}")
         else:
-            self.status_bar.showMessage(f"[{lic_badge}] 🟢 Built-in Local Code Engine Active (All Functions Working 100% • Optional Gemini / OpenAI / Claude Key in Settings)")
+            self.status_bar.showMessage(f"[{lic_badge}] Built-in Local Code Engine Active (All Functions Working 100% • Optional Gemini / OpenAI / Claude Key in Settings)")
 
     def _load_last_session(self):
         last_lyrics = config_manager.get("last_lyrics", "")
@@ -2822,7 +2265,7 @@ class MainWindow(QMainWindow):
         self.latest_update_info = manifest
         new_ver = manifest.get("version", "")
         if hasattr(self, "header_btn_update"):
-            self.header_btn_update.setText(f"🚀 v{new_ver}")
+            self.header_btn_update.setText(f"Update to v{new_ver}")
             self.header_btn_update.setToolTip(f"New update v{new_ver} is ready! Click to inspect details, restart, or install")
             self.header_btn_update.show()
             self.capsule_util.adjustSize()
@@ -2854,10 +2297,10 @@ class MainWindow(QMainWindow):
             return
         info = license_manager.get_license_info()
         if info["is_active"]:
-            self.act_license.setText(f"💎 Pro License: {info['plan_name']} (Active)…")
+            self.act_license.setText(f"Pro License: {info['plan_name']} (Active)…")
             self.header_btn_more.setToolTip("More: History, Theme, Updates, License (Pro active)")
         else:
-            self.act_license.setText("🔑 Activate Pro License…")
+            self.act_license.setText("Activate Pro License…")
             self.header_btn_more.setToolTip("More: History, Theme, Updates, License (Free demo mode)")
 
     def closeEvent(self, event):
@@ -2931,10 +2374,7 @@ class MainWindow(QMainWindow):
             has_suno = bool(hasattr(self, "suno_browser_view") and getattr(self.suno_browser_view, "last_downloaded_audio_path", ""))
             has_mast = bool(hasattr(self, "master_view") and getattr(self.master_view, "current_master_path", ""))
             has_dist = bool(hasattr(self, "distro_view") and getattr(self.distro_view, "last_stage_dir", ""))
-            s1 = "✅" if has_lyr else "○"
-            s2 = "✅" if has_suno else "○"
-            s3 = "✅" if has_mast else "○"
-            s4 = "✅" if has_dist else "○"
-            self.lbl_pipeline_stage.setText(f"⚡ 1.Lyrics {s1} → 2.Suno {s2} → 3.Master {s3} → 4.Distro {s4}")
+            stages = (("Lyrics", has_lyr), ("Suno", has_suno), ("Master", has_mast), ("Distro", has_dist))
+            self.lbl_pipeline_stage.setText("  →  ".join(f"{'✓' if done else '○'} {name}" for name, done in stages))
         except Exception:
             pass

@@ -52,6 +52,8 @@ from app.music_bg_feed import (
     RELEASE_MODES,
     MusicBackgroundFeedEngine,
 )
+from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, button_text, set_icon, set_kind, set_role, strip_emoji
 
 
 class _SpotifyCanvasWorker(QThread):
@@ -222,6 +224,12 @@ class CoverArtDialog(QDialog):
     cover_generated = pyqtSignal(str)           # Emitted on Save to Project / Send to Distro
     send_to_distro_requested = pyqtSignal(str)  # Emitted on 1-Click Send to Mode 7 Distro
 
+    BUTTON_ICONS = {
+        "btn_import_photo": "folder", "btn_clear_photo": "close", "btn_copy_prompt": "copy",
+        "btn_gen_ai_art": "refine", "btn_brand_del": "trash", "btn_feed_audio": "audio", "btn_refresh_feed":
+        "shuffle", "btn_export_png": "download", "btn_send_distro": "distro",
+    }
+
     def __init__(
         self,
         parent=None,
@@ -261,7 +269,7 @@ class CoverArtDialog(QDialog):
         self._render_timer.setInterval(35)
         self._render_timer.timeout.connect(self._generate_cover)
 
-        self.setWindowTitle(f"🎨 Interactive Album Cover Art Designer — {self.song_title}")
+        self.setWindowTitle(f"Interactive Album Cover Art Designer — {self.song_title}")
         self.resize(1060, 730)
         self.setMinimumSize(940, 650)
 
@@ -284,13 +292,13 @@ class CoverArtDialog(QDialog):
         # Header
         hdr_row = QHBoxLayout()
         hdr_box = QVBoxLayout()
-        self.lbl_title = QLabel("🎨 Interactive Album Cover Art Designer Studio")
-        self.lbl_title.setStyleSheet("font-size: 16px; font-weight: 800;")
+        self.lbl_title = QLabel("Interactive Album Cover Art Designer Studio")
+        set_role(self.lbl_title, "title")
         self.lbl_subtitle = QLabel(
             "Design 3000×3000 Spotify/DistroKid/TuneCore covers, 16:9 YouTube thumbnails & 9:16 TikTok art — "
             "drag text directly on the preview or drop any photo!"
         )
-        self.lbl_subtitle.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        set_role(self.lbl_subtitle, "hint")
         hdr_box.addWidget(self.lbl_title)
         hdr_box.addWidget(self.lbl_subtitle)
         hdr_row.addLayout(hdr_box, stretch=1)
@@ -313,7 +321,7 @@ class CoverArtDialog(QDialog):
         g1 = QGridLayout()
         g1.setSpacing(6)
         g1.addWidget(QLabel("Aspect Ratio:"), 0, 0)
-        self.combo_aspect = QComboBox()
+        self.combo_aspect = PlainCombo()
         self.combo_aspect.addItems([
             "1:1 Square — Store 3000×3000 (Spotify / DistroKid / TuneCore)",
             "16:9 Landscape — YouTube Thumbnail (1920×1080)",
@@ -323,13 +331,13 @@ class CoverArtDialog(QDialog):
         g1.addWidget(self.combo_aspect, 0, 1)
 
         g1.addWidget(QLabel("Design Template:"), 1, 0)
-        self.combo_template = QComboBox()
+        self.combo_template = PlainCombo()
         self.combo_template.addItems(list(DESIGNER_TEMPLATES))
         self.combo_template.currentTextChanged.connect(self._on_template_changed)
         g1.addWidget(self.combo_template, 1, 1)
 
         g1.addWidget(QLabel("Backdrop Style:"), 2, 0)
-        self.combo_style = QComboBox()
+        self.combo_style = PlainCombo()
         for k, v in STYLE_PRESETS.items():
             self.combo_style.addItem(v["name"], k)
         self.combo_style.currentIndexChanged.connect(self._on_style_changed)
@@ -339,10 +347,12 @@ class CoverArtDialog(QDialog):
         # Custom Photo Import + Zoom / Pan
         photo_row = QHBoxLayout()
         photo_row.setSpacing(6)
-        self.btn_import_photo = QPushButton("📂 Import Photo / Art...")
+        self.btn_import_photo = QPushButton("Import Photo / Art...")
+        set_kind(self.btn_import_photo, "small")
         self.btn_import_photo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_import_photo.clicked.connect(self._browse_photo)
-        self.btn_clear_photo = QPushButton("✕ Clear Photo")
+        self.btn_clear_photo = QPushButton("Clear Photo")
+        set_kind(self.btn_clear_photo, "small")
         self.btn_clear_photo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear_photo.clicked.connect(self._clear_photo)
         photo_row.addWidget(self.btn_import_photo, stretch=2)
@@ -362,7 +372,7 @@ class CoverArtDialog(QDialog):
         zp.addWidget(self.slider_pan_y, 2, 1)
         t1.addLayout(zp)
 
-        t1.addWidget(QLabel("🤖 Editable AI Art Prompt (Gemini Image / OpenAI gpt-image-1):"))
+        t1.addWidget(QLabel("Editable AI Art Prompt (Gemini Image / OpenAI gpt-image-1):"))
         self.txt_ai_prompt = QPlainTextEdit()
         self.txt_ai_prompt.setFixedHeight(78)
         self.txt_ai_prompt.setPlaceholderText("Describe your album cover scene (e.g. moody neon rain street, cinematic 35mm film)...")
@@ -370,11 +380,13 @@ class CoverArtDialog(QDialog):
 
         ai_btns = QHBoxLayout()
         ai_btns.setSpacing(6)
-        self.btn_gen_ai_art = QPushButton("✨ Generate AI Art (Gemini / OpenAI)")
+        self.btn_gen_ai_art = QPushButton("Generate AI Art (Gemini / OpenAI)")
+        set_kind(self.btn_gen_ai_art, "soft")
         self.btn_gen_ai_art.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_gen_ai_art.setFixedHeight(32)
         self.btn_gen_ai_art.clicked.connect(self._generate_real_ai_cover)
-        self.btn_copy_prompt = QPushButton("📋 Copy")
+        self.btn_copy_prompt = QPushButton("Copy")
+        set_kind(self.btn_copy_prompt, "small")
         self.btn_copy_prompt.setFixedHeight(32)
         self.btn_copy_prompt.setFixedWidth(82)
         self.btn_copy_prompt.clicked.connect(self._copy_prompt)
@@ -408,7 +420,7 @@ class CoverArtDialog(QDialog):
         g2.addWidget(self.txt_sub, 2, 1)
 
         g2.addWidget(QLabel("Font Family:"), 3, 0)
-        self.combo_font = QComboBox()
+        self.combo_font = PlainCombo()
         self.combo_font.addItems(list(DESIGNER_FONTS.keys()))
         if any(0x1780 <= ord(c) <= 0x17FF for c in (self.song_title + self.artist_name)):
             self.combo_font.setCurrentText("Khmer OS Battambang")
@@ -431,11 +443,14 @@ class CoverArtDialog(QDialog):
 
         col_row = QHBoxLayout()
         col_row.setSpacing(6)
-        self.btn_title_color = QPushButton("🎨 Title Color")
+        self.btn_title_color = QPushButton("Title Color")
+        set_kind(self.btn_title_color, "small")
         self.btn_title_color.clicked.connect(lambda: self._pick_color("title"))
-        self.btn_artist_color = QPushButton("🎨 Artist Color")
+        self.btn_artist_color = QPushButton("Artist Color")
+        set_kind(self.btn_artist_color, "small")
         self.btn_artist_color.clicked.connect(lambda: self._pick_color("artist"))
-        self.btn_auto_color = QPushButton("✨ Auto Accent")
+        self.btn_auto_color = QPushButton("Auto Accent")
+        set_kind(self.btn_auto_color, "small")
         self.btn_auto_color.setToolTip("Sample high-contrast accent color directly from the artwork")
         self.btn_auto_color.clicked.connect(self._apply_auto_accent_color)
         col_row.addWidget(self.btn_title_color)
@@ -450,15 +465,16 @@ class CoverArtDialog(QDialog):
         self.chk_shadow.setChecked(True)
         self.chk_shadow.toggled.connect(self._schedule_render)
         self.btn_reset_pos = QPushButton("↺ Reset Position")
+        set_kind(self.btn_reset_pos, "small")
         self.btn_reset_pos.clicked.connect(self._reset_text_positions)
         chk_row.addWidget(self.chk_uppercase)
         chk_row.addWidget(self.chk_shadow)
         chk_row.addWidget(self.btn_reset_pos)
         t2.addLayout(chk_row)
 
-        tip_drag = QLabel("💡 Tip: Click and drag Title or Artist directly on the preview canvas! Center lines snap magnetically.")
+        tip_drag = QLabel("Tip: Click and drag Title or Artist directly on the preview canvas! Center lines snap magnetically.")
         tip_drag.setWordWrap(True)
-        tip_drag.setStyleSheet("font-size: 10.5px; color: #38bdf8; font-weight: 600;")
+        set_role(tip_drag, "hint")
         t2.addWidget(tip_drag)
         t2.addStretch(1)
 
@@ -471,7 +487,7 @@ class CoverArtDialog(QDialog):
         g3 = QGridLayout()
         g3.setSpacing(5)
         g3.addWidget(QLabel("Color Grade:"), 0, 0)
-        self.combo_grade = QComboBox()
+        self.combo_grade = PlainCombo()
         self.combo_grade.addItems(list(COLOR_GRADE_MODES))
         self.combo_grade.currentIndexChanged.connect(self._schedule_render)
         g3.addWidget(self.combo_grade, 0, 1)
@@ -499,15 +515,15 @@ class CoverArtDialog(QDialog):
             g3.addWidget(sl, r_i, 1)
         t3.addLayout(g3)
 
-        self.chk_store_safe = QCheckBox("🛡️ Store-Safe Mode (Hide subtitle & extra text)")
+        self.chk_store_safe = QCheckBox("Store-Safe Mode (Hide subtitle && extra text)")
         self.chk_store_safe.setChecked(True)
         self.chk_store_safe.toggled.connect(self._schedule_render)
         t3.addWidget(self.chk_store_safe)
 
         fx_toggles = QHBoxLayout()
-        self.chk_explicit = QCheckBox("🔞 Explicit Badge")
+        self.chk_explicit = QCheckBox("Explicit Badge")
         self.chk_explicit.toggled.connect(self._schedule_render)
-        self.chk_guides = QCheckBox("📐 Safe-Zone Guides")
+        self.chk_guides = QCheckBox("Safe-Zone Guides")
         self.chk_guides.toggled.connect(self._schedule_render)
         fx_toggles.addWidget(self.chk_explicit)
         fx_toggles.addWidget(self.chk_guides)
@@ -520,22 +536,22 @@ class CoverArtDialog(QDialog):
         t4.setContentsMargins(10, 8, 10, 8)
         t4.setSpacing(6)
 
-        t4.addWidget(QLabel("🏷️ Artist Brand Kit Presets (Save / Reuse Signature Look):"))
+        t4.addWidget(QLabel("Artist Brand Kit Presets (Save / Reuse Signature Look):"))
         br_row = QHBoxLayout()
         br_row.setSpacing(4)
-        self.combo_brand_preset = QComboBox()
+        self.combo_brand_preset = PlainCombo()
         br_row.addWidget(self.combo_brand_preset, stretch=1)
         self.btn_brand_apply = QPushButton("Apply")
+        set_kind(self.btn_brand_apply, "small")
         self.btn_brand_apply.setFixedWidth(68)
-        self.btn_brand_apply.setStyleSheet("padding: 3px 6px;")
         self.btn_brand_apply.clicked.connect(self._apply_brand_preset)
         self.btn_brand_save = QPushButton("Save")
+        set_kind(self.btn_brand_save, "small")
         self.btn_brand_save.setFixedWidth(64)
-        self.btn_brand_save.setStyleSheet("padding: 3px 6px;")
         self.btn_brand_save.clicked.connect(self._save_brand_preset)
-        self.btn_brand_del = QPushButton("🗑️")
+        self.btn_brand_del = QPushButton("")
+        set_kind(self.btn_brand_del, "icon")
         self.btn_brand_del.setFixedWidth(34)
-        self.btn_brand_del.setStyleSheet("padding: 2px 4px;")
         self.btn_brand_del.clicked.connect(self._delete_brand_preset)
         br_row.addWidget(self.btn_brand_apply)
         br_row.addWidget(self.btn_brand_save)
@@ -543,8 +559,9 @@ class CoverArtDialog(QDialog):
         t4.addLayout(br_row)
 
         cs_hdr = QHBoxLayout()
-        cs_hdr.addWidget(QLabel("✨ 4-Concept Contact Sheet (Click to Apply):"), stretch=1)
-        self.btn_gen_4concepts = QPushButton("✨ Generate 4 Looks")
+        cs_hdr.addWidget(QLabel("4-Concept Contact Sheet (Click to Apply):"), stretch=1)
+        self.btn_gen_4concepts = QPushButton("Generate 4 Looks")
+        set_kind(self.btn_gen_4concepts, "small")
         self.btn_gen_4concepts.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_gen_4concepts.clicked.connect(self._refresh_4_concepts)
         cs_hdr.addWidget(self.btn_gen_4concepts)
@@ -555,6 +572,7 @@ class CoverArtDialog(QDialog):
         self.concept_buttons: List[QPushButton] = []
         for ci in range(4):
             cb = QPushButton(f"Look {ci + 1}")
+            set_kind(cb, "small")
             cb.setFixedHeight(88)
             cb.setIconSize(QSize(72, 72))
             cb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -563,7 +581,7 @@ class CoverArtDialog(QDialog):
             self.concept_buttons.append(cb)
         t4.addLayout(cs_grid)
 
-        t4.addWidget(QLabel("💿 Album Tracklist (1 per line — for Back Cover & Batch Single Covers):"))
+        t4.addWidget(QLabel("Album Tracklist (1 per line — for Back Cover & Batch Single Covers):"))
         self.txt_album_tracks = QPlainTextEdit()
         self.txt_album_tracks.setFixedHeight(84)
         self.txt_album_tracks.setPlaceholderText("01. Track One | 03:18\n02. Track Two | 02:55\n03. Track Three | 03:40")
@@ -577,11 +595,13 @@ class CoverArtDialog(QDialog):
             self.txt_album_tracks.setPlainText("\n".join(lines))
         t4.addWidget(self.txt_album_tracks)
 
-        self.chk_batch_singles = QCheckBox("🎵 Also generate matching 3000×3000 Single Covers for every track")
+        self.chk_batch_singles = QCheckBox("Also generate matching 3000×3000 Single Covers for every track")
         self.chk_batch_singles.setChecked(True)
         t4.addWidget(self.chk_batch_singles)
 
-        self.btn_export_album_kit = QPushButton("📦 Export Complete Album Art Kit (Front + Back + 3D Vinyl + Banners + Singles)")
+        self.btn_export_album_kit = QPushButton("Export Complete Album Art Kit")
+        set_kind(self.btn_export_album_kit, "soft")
+        self.btn_export_album_kit.setToolTip("Front + Back + 3D Vinyl + Banners + Singles")
         self.btn_export_album_kit.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_album_kit.setFixedHeight(34)
         self.btn_export_album_kit.clicked.connect(self._export_complete_album_kit)
@@ -597,7 +617,7 @@ class CoverArtDialog(QDialog):
         g5 = QGridLayout()
         g5.setSpacing(6)
         g5.addWidget(QLabel("Release Mode:"), 0, 0)
-        self.combo_release_mode = QComboBox()
+        self.combo_release_mode = PlainCombo()
         self.combo_release_mode.addItems(list(RELEASE_MODES))
         if len(self.album_tracks) > 1:
             self.combo_release_mode.setCurrentIndex(1)
@@ -605,14 +625,14 @@ class CoverArtDialog(QDialog):
         g5.addWidget(self.combo_release_mode, 0, 1)
 
         g5.addWidget(QLabel("Feed Channel:"), 1, 0)
-        self.combo_feed_channel = QComboBox()
+        self.combo_feed_channel = PlainCombo()
         for ck, cv in BACKGROUND_FEED_CHANNELS.items():
             self.combo_feed_channel.addItem(str(cv["name"]), ck)
         self.combo_feed_channel.currentIndexChanged.connect(lambda _i: self._refresh_music_feed(auto_apply=False))
         g5.addWidget(self.combo_feed_channel, 1, 1)
 
         g5.addWidget(QLabel("Audio Visual:"), 2, 0)
-        self.combo_audio_overlay = QComboBox()
+        self.combo_audio_overlay = PlainCombo()
         self.combo_audio_overlay.addItems(list(AUDIO_OVERLAY_MODES))
         self.combo_audio_overlay.currentIndexChanged.connect(lambda _i: self._refresh_music_feed(auto_apply=False))
         g5.addWidget(self.combo_audio_overlay, 2, 1)
@@ -620,27 +640,27 @@ class CoverArtDialog(QDialog):
 
         audio_btn_row = QHBoxLayout()
         audio_btn_row.setSpacing(6)
-        self.btn_feed_audio = QPushButton("🎵 Feed Song Audio...")
+        self.btn_feed_audio = QPushButton("Feed Song Audio...")
+        set_kind(self.btn_feed_audio, "small")
         self.btn_feed_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_feed_audio.clicked.connect(self._feed_single_audio_dialog)
-        self.btn_feed_album_audio = QPushButton("💿 Feed Album Tracks")
+        self.btn_feed_album_audio = QPushButton("Feed Album Tracks")
+        set_kind(self.btn_feed_album_audio, "small")
         self.btn_feed_album_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_feed_album_audio.clicked.connect(self._feed_album_audio_tracks)
         audio_btn_row.addWidget(self.btn_feed_audio, stretch=1)
         audio_btn_row.addWidget(self.btn_feed_album_audio, stretch=1)
         t5.addLayout(audio_btn_row)
 
-        self.lbl_audio_dna = QLabel("🎧 Load a song or album audio to sync BPM, palette & wave art to your cover.")
+        self.lbl_audio_dna = QLabel("Load a song or album audio to sync BPM, palette & wave art to your cover.")
         self.lbl_audio_dna.setWordWrap(True)
-        self.lbl_audio_dna.setStyleSheet(
-            "font-size: 10px; font-weight: 700; color: #38bdf8; "
-            "background: rgba(14, 116, 144, 0.20); border: 1px solid #0284c7; border-radius: 6px; padding: 5px 8px;"
-        )
+        set_role(self.lbl_audio_dna, "hint")
         t5.addWidget(self.lbl_audio_dna)
 
         feed_hdr = QHBoxLayout()
-        feed_hdr.addWidget(QLabel("🖼️ Music Background Feed (Click to Apply):"), stretch=1)
-        self.btn_refresh_feed = QPushButton("🔄 Shuffle Feed")
+        feed_hdr.addWidget(QLabel("Music Background Feed (Click to Apply):"), stretch=1)
+        self.btn_refresh_feed = QPushButton("Shuffle Feed")
+        set_kind(self.btn_refresh_feed, "small")
         self.btn_refresh_feed.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refresh_feed.clicked.connect(self._shuffle_music_feed)
         feed_hdr.addWidget(self.btn_refresh_feed)
@@ -651,6 +671,7 @@ class CoverArtDialog(QDialog):
         self.feed_buttons: List[QPushButton] = []
         for fi in range(4):
             fb = QPushButton(f"Feed {fi + 1}")
+            set_kind(fb, "small")
             fb.setFixedHeight(84)
             fb.setIconSize(QSize(68, 68))
             fb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -661,11 +682,13 @@ class CoverArtDialog(QDialog):
 
         feed_act = QHBoxLayout()
         feed_act.setSpacing(6)
-        self.btn_feed_grid_preview = QPushButton("📱 3×3 Single+Album Feed")
+        self.btn_feed_grid_preview = QPushButton("3×3 Single+Album Feed")
+        set_kind(self.btn_feed_grid_preview, "small")
         self.btn_feed_grid_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_feed_grid_preview.setFixedHeight(32)
         self.btn_feed_grid_preview.clicked.connect(self._show_discography_feed_preview)
-        self.btn_export_canvas = QPushButton("🎬 8s Spotify Canvas MP4")
+        self.btn_export_canvas = QPushButton("8s Spotify Canvas MP4")
+        set_kind(self.btn_export_canvas, "small")
         self.btn_export_canvas.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_canvas.setFixedHeight(32)
         self.btn_export_canvas.clicked.connect(self._export_spotify_canvas)
@@ -699,12 +722,9 @@ class CoverArtDialog(QDialog):
         self.preview_canvas.image_dropped.connect(self._load_photo_path)
         right_col.addWidget(self.preview_canvas, stretch=1)
 
-        self.lbl_compliance = QLabel("✅ Store-Ready 3000×3000 px RGB (Spotify / Apple / DistroKid / TuneCore)")
+        self.lbl_compliance = QLabel("Store-Ready 3000×3000 px RGB (Spotify / Apple / DistroKid / TuneCore)")
         self.lbl_compliance.setWordWrap(True)
-        self.lbl_compliance.setStyleSheet(
-            "font-size: 10.5px; font-weight: 700; color: #34d399; "
-            "background: rgba(6, 78, 59, 0.40); border: 1px solid #059669; border-radius: 6px; padding: 6px 10px;"
-        )
+        set_role(self.lbl_compliance, "badge-ok")
         right_col.addWidget(self.lbl_compliance)
         body.addLayout(right_col, stretch=1)
         root.addLayout(body, stretch=1)
@@ -713,17 +733,19 @@ class CoverArtDialog(QDialog):
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
 
-        self.btn_export_png = QPushButton("💾 Export 3000px JPG / PNG")
+        self.btn_export_png = QPushButton("Export 3000px JPG / PNG")
+        set_kind(self.btn_export_png, "primary")
         self.btn_export_png.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_png.setFixedHeight(36)
         self.btn_export_png.clicked.connect(self._export_high_res)
 
-        self.btn_send_distro = QPushButton("🚀 Send Cover → Mode 7 Distro")
+        self.btn_send_distro = QPushButton("Send Cover → Mode 7 Distro")
+        set_kind(self.btn_send_distro, "soft")
         self.btn_send_distro.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_distro.setFixedHeight(36)
         self.btn_send_distro.clicked.connect(self._send_to_mode7_distro)
 
-        self.btn_save_project = QPushButton("📦 Save to Project")
+        self.btn_save_project = QPushButton("Save to Project")
         self.btn_save_project.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_project.setFixedHeight(36)
         self.btn_save_project.clicked.connect(self._save_to_project)
@@ -748,44 +770,12 @@ class CoverArtDialog(QDialog):
         return s
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        bg = "#0f172a" if is_dark else "#f8fafc"
-        card = "#1e293b" if is_dark else "#ffffff"
-        txt = "#f8fafc" if is_dark else "#0f172a"
-        border = "#334155" if is_dark else "#cbd5e1"
-        self.setStyleSheet(f"""
-            QDialog {{ background-color: {bg}; color: {txt}; }}
-            QLabel {{ color: {txt}; background: transparent; }}
-            QLineEdit, QPlainTextEdit, QComboBox {{
-                background-color: {bg};
-                color: {txt};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 4px 8px;
-                font-size: 11px;
-            }}
-            QPushButton {{
-                background-color: {card};
-                color: {txt};
-                border: 1px solid {border};
-                border-radius: 6px;
-                font-weight: 700;
-                padding: 5px 10px;
-                font-size: 11px;
-            }}
-            QPushButton:hover {{ border-color: #8b5cf6; }}
-            QTabWidget::pane {{ border: 1px solid {border}; border-radius: 8px; background: {card}; }}
-            QTabBar::tab {{ padding: 6px 8px; font-weight: 700; font-size: 10px; color: {txt}; }}
-            QTabBar::tab:selected {{ color: #8b5cf6; border-bottom: 2px solid #8b5cf6; }}
-        """)
-        self.preview_canvas.setStyleSheet(f"background-color: #090d16; border-radius: 8px; border: 1px solid {border};")
-        self.btn_gen_ai_art.setStyleSheet("background-color: #7c3aed; color: #ffffff; border-radius: 6px; font-weight: 800;")
-        self.btn_export_album_kit.setStyleSheet("background-color: #d97706; color: #ffffff; border-radius: 6px; font-weight: 800;")
-        self.btn_feed_audio.setStyleSheet("background-color: #0284c7; color: #ffffff; border-radius: 6px; font-weight: 800;")
-        self.btn_export_canvas.setStyleSheet("background-color: #16a34a; color: #ffffff; border-radius: 6px; font-weight: 800;")
-        self.btn_export_png.setStyleSheet("background-color: #8b5cf6; color: #ffffff; border-radius: 6px; font-weight: 800; padding: 0 14px;")
-        self.btn_send_distro.setStyleSheet("background-color: #0284c7; color: #ffffff; border-radius: 6px; font-weight: 800; padding: 0 14px;")
-        self.btn_save_project.setStyleSheet("background-color: #10b981; color: #ffffff; border-radius: 6px; font-weight: 800; padding: 0 14px;")
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _aspect_key(self) -> str:
         idx = self.combo_aspect.currentIndex()
@@ -916,17 +906,11 @@ class CoverArtDialog(QDialog):
 
         ok, warns = CoverArtGenerator.check_store_compliance(cfg, aspect_ratio=aspect)
         if ok:
-            self.lbl_compliance.setText("✅ Store-Ready 3000×3000 px RGB (Spotify / Apple Music / DistroKid / TuneCore)")
-            self.lbl_compliance.setStyleSheet(
-                "font-size: 10.5px; font-weight: 700; color: #34d399; "
-                "background: rgba(6, 78, 59, 0.40); border: 1px solid #059669; border-radius: 6px; padding: 6px 10px;"
-            )
+            self.lbl_compliance.setText("Store-Ready 3000×3000 px RGB (Spotify / Apple Music / DistroKid / TuneCore)")
+            set_role(self.lbl_compliance, "badge-ok")
         else:
-            self.lbl_compliance.setText("⚠️ Store Check: " + " | ".join(warns))
-            self.lbl_compliance.setStyleSheet(
-                "font-size: 10.5px; font-weight: 700; color: #fbbf24; "
-                "background: rgba(120, 53, 15, 0.40); border: 1px solid #d97706; border-radius: 6px; padding: 6px 10px;"
-            )
+            self.lbl_compliance.setText("Store Check: " + " | ".join(warns))
+            set_role(self.lbl_compliance, "badge-warn")
 
     def _render_full_res(self) -> Image.Image:
         cfg = self._collect_design_config()
@@ -943,14 +927,14 @@ class CoverArtDialog(QDialog):
             self._refresh_ai_prompt()
             prompt = self.txt_ai_prompt.toPlainText().strip()
         self.btn_gen_ai_art.setEnabled(False)
-        self.btn_gen_ai_art.setText("⏳ Generating AI Art...")
+        self.btn_gen_ai_art.setText("Generating AI Art...")
         self._ai_worker = _DialogAICoverWorker(prompt, aspect)
         self._ai_worker.finished_img.connect(self._on_ai_cover_ready)
         self._ai_worker.start()
 
     def _on_ai_cover_ready(self, img, info: str, _aspect: str):
         self.btn_gen_ai_art.setEnabled(True)
-        self.btn_gen_ai_art.setText("✨ Generate Real AI Art (Gemini / OpenAI)")
+        self.btn_gen_ai_art.setText("Generate Real AI Art (Gemini / OpenAI)")
         if img is None:
             QMessageBox.warning(self, "AI Cover Art", f"Could not generate AI cover image:\n{info}")
             return
@@ -959,11 +943,11 @@ class CoverArtDialog(QDialog):
         self.slider_pan_x.setValue(0)
         self.slider_pan_y.setValue(0)
         self._generate_cover()
-        self.setWindowTitle(f"🎨 Album Cover Designer ({info}) — {self.txt_title.text().strip()}")
+        self.setWindowTitle(f"Album Cover Designer ({info}) — {self.txt_title.text().strip()}")
 
     def _copy_prompt(self):
         QApplication.clipboard().setText(self.txt_ai_prompt.toPlainText().strip())
-        self.lbl_compliance.setText("📋 AI Cover Prompt copied to clipboard!")
+        self.lbl_compliance.setText("AI Cover Prompt copied to clipboard!")
 
     def _save_temp_full_res(self, ext: str = ".jpg") -> str:
         full_img = self._render_full_res()
@@ -1022,7 +1006,7 @@ class CoverArtDialog(QDialog):
         idx = self.combo_brand_preset.findText(name.strip())
         if idx >= 0:
             self.combo_brand_preset.setCurrentIndex(idx)
-        self.lbl_compliance.setText(f"🏷️ Saved Artist Brand Preset: '{name.strip()}'")
+        self.lbl_compliance.setText(f"Saved Artist Brand Preset: '{name.strip()}'")
 
     def _apply_brand_preset(self):
         name = self.combo_brand_preset.currentText()
@@ -1031,7 +1015,7 @@ class CoverArtDialog(QDialog):
         if not p:
             return
         self._apply_config_overrides(p)
-        self.lbl_compliance.setText(f"🏷️ Applied Artist Brand Preset: '{name}'")
+        self.lbl_compliance.setText(f"Applied Artist Brand Preset: '{name}'")
 
     def _delete_brand_preset(self):
         name = self.combo_brand_preset.currentText()
@@ -1040,7 +1024,7 @@ class CoverArtDialog(QDialog):
             return
         AlbumArtKit.delete_brand_preset(name)
         self._reload_brand_presets_combo()
-        self.lbl_compliance.setText(f"🗑️ Deleted Brand Preset: '{name}'")
+        self.lbl_compliance.setText(f"Deleted Brand Preset: '{name}'")
 
     def _apply_config_overrides(self, ov: Dict):
         if "template" in ov:
@@ -1097,8 +1081,8 @@ class CoverArtDialog(QDialog):
             pix = QPixmap.fromImage(qimg)
             btn = self.concept_buttons[idx]
             btn.setIcon(QIcon(pix))
-            btn.setText(str(c["label"]))
-        self.lbl_compliance.setText("✨ Generated 4 Album Concepts — click any look to apply to live canvas!")
+            btn.setText(button_text(str(c["label"])))
+        self.lbl_compliance.setText("Generated 4 Album Concepts — click any look to apply to live canvas!")
 
     def _apply_concept_index(self, idx: int):
         if 0 <= idx < len(self._concept_overrides):
@@ -1130,7 +1114,7 @@ class CoverArtDialog(QDialog):
         cfg = self._collect_design_config()
         tracks = self._parse_album_tracklist_input()
         self.btn_export_album_kit.setEnabled(False)
-        self.btn_export_album_kit.setText("⏳ Exporting Complete Album Art Kit...")
+        self.btn_export_album_kit.setText("Exporting Complete Album Art Kit...")
         self._kit_worker = _AlbumKitExportWorker(
             cfg=cfg,
             out_dir=out_dir,
@@ -1145,10 +1129,10 @@ class CoverArtDialog(QDialog):
 
     def _on_album_kit_done(self, res: dict):
         self.btn_export_album_kit.setEnabled(True)
-        self.btn_export_album_kit.setText("📦 Export Complete Album Art Kit (Front + Back + 3D Vinyl + Banners + Singles)")
+        self.btn_export_album_kit.setText("Export Complete Album Art Kit")
         kit_dir = str(res.get("kit_dir", ""))
         total_n = int(res.get("total_files", 6))
-        self.lbl_compliance.setText(f"✅ Exported Complete Album Art Kit ({total_n} files) → {Path(kit_dir).name}")
+        self.lbl_compliance.setText(f"Exported Complete Album Art Kit ({total_n} files) → {Path(kit_dir).name}")
         try:
             if kit_dir and Path(kit_dir).exists():
                 os.startfile(kit_dir)
@@ -1157,7 +1141,7 @@ class CoverArtDialog(QDialog):
 
     def _on_album_kit_failed(self, err: str):
         self.btn_export_album_kit.setEnabled(True)
-        self.btn_export_album_kit.setText("📦 Export Complete Album Art Kit (Front + Back + 3D Vinyl + Banners + Singles)")
+        self.btn_export_album_kit.setText("Export Complete Album Art Kit")
         QMessageBox.critical(self, "Album Kit Export Error", err)
 
     def _send_to_mode7_distro(self):
@@ -1244,7 +1228,7 @@ class CoverArtDialog(QDialog):
     def _on_audio_dna_loaded(self, auto_apply: bool = True):
         dna = self._audio_dna or {}
         self.lbl_audio_dna.setText(
-            f"🎧 {dna.get('mood_label', 'Audio Synced')}  •  Energy {int(round(float(dna.get('energy', 0.5)) * 100))}%"
+            f"{dna.get('mood_label', 'Audio Synced')}  •  Energy {int(round(float(dna.get('energy', 0.5)) * 100))}%"
         )
         self._refresh_ai_prompt()
         self.combo_feed_channel.blockSignals(True)
@@ -1273,6 +1257,7 @@ class CoverArtDialog(QDialog):
             btn = self.feed_buttons[idx]
             btn.setIcon(QIcon(QPixmap.fromImage(qimg)))
             lbl = str(it["label"])
+            lbl = strip_emoji(lbl)
             btn.setText(lbl if len(lbl) <= 18 else lbl[:17] + "…")
         if auto_apply and self._feed_items:
             self._apply_feed_card(0)
@@ -1298,7 +1283,7 @@ class CoverArtDialog(QDialog):
         self._artist_color = CoverArtGenerator.sample_accent_color(hi_res)
         self._generate_cover()
         mode_tag = "Album World" if self._release_mode_key() == "album" else "Single Hero"
-        self.lbl_compliance.setText(f"🎵 Applied Music-Fed Background ({mode_tag}): {chosen['label']}")
+        self.lbl_compliance.setText(f"Applied Music-Fed Background ({mode_tag}): {chosen['label']}")
 
     def _show_discography_feed_preview(self):
         cfg = self._collect_design_config()
@@ -1307,7 +1292,7 @@ class CoverArtDialog(QDialog):
             master_cfg=cfg, base_image=self.base_image, tracks=tracks, tile_size=220
         )
         pop = QDialog(self)
-        pop.setWindowTitle("📱 3×3 Single + Album Artist Feed Preview")
+        pop.setWindowTitle("3×3 Single + Album Artist Feed Preview")
         pop.resize(760, 820)
         lay = QVBoxLayout(pop)
         lbl = QLabel()
@@ -1317,7 +1302,7 @@ class CoverArtDialog(QDialog):
         lbl.setPixmap(QPixmap.fromImage(qimg).scaled(720, 740, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         lay.addWidget(lbl, stretch=1)
         row = QHBoxLayout()
-        btn_save = QPushButton("💾 Save 3×3 Feed Sheet PNG")
+        btn_save = QPushButton("Save 3×3 Feed Sheet PNG")
         def _save_sheet():
             safe = "".join(c for c in cfg["title"] if c.isalnum() or c in (" ", "_", "-")).strip() or "Album"
             fp, _ = QFileDialog.getSaveFileName(pop, "Save 3×3 Feed Preview", f"{safe}_Feed_Grid.png", "PNG (*.png)")
@@ -1353,7 +1338,7 @@ class CoverArtDialog(QDialog):
         canvas_cfg["show_guides"] = False
         clean_src, _ = CoverArtGenerator.compose_designed_cover(canvas_cfg, base_image=self.base_image, preview_size=(1440, 1440))
         self.btn_export_canvas.setEnabled(False)
-        self.btn_export_canvas.setText("⏳ Rendering 8s Canvas...")
+        self.btn_export_canvas.setText("Rendering 8s Canvas...")
         self._canvas_worker = _SpotifyCanvasWorker(
             front_cover=clean_src,
             out_path=out_fp,
@@ -1367,13 +1352,13 @@ class CoverArtDialog(QDialog):
 
     def _on_canvas_done(self, saved_path: str):
         self.btn_export_canvas.setEnabled(True)
-        self.btn_export_canvas.setText("🎬 8s Spotify Canvas MP4")
-        self.lbl_compliance.setText(f"✅ Exported 8s 9:16 Spotify Canvas → {Path(saved_path).name}")
+        self.btn_export_canvas.setText("8s Spotify Canvas MP4")
+        self.lbl_compliance.setText(f"Exported 8s 9:16 Spotify Canvas → {Path(saved_path).name}")
         QMessageBox.information(self, "Spotify Canvas Ready", f"Exported seamless 8-second Spotify Canvas MP4:\n{saved_path}")
 
     def _on_canvas_failed(self, err: str):
         self.btn_export_canvas.setEnabled(True)
-        self.btn_export_canvas.setText("🎬 8s Spotify Canvas MP4")
+        self.btn_export_canvas.setText("8s Spotify Canvas MP4")
         QMessageBox.critical(self, "Spotify Canvas Error", err)
 
     def closeEvent(self, event):

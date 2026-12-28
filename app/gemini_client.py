@@ -1822,7 +1822,8 @@ class BatchGenerateWorker(QThread):
         existing_titles: list = None,
         vocal_persona: str = "",
         album_arc: bool = False,
-        auto_humanize: bool = True
+        auto_humanize: bool = True,
+        title_style: str = "🎯 Balanced Commercial Mix (Auto)",
     ):
         super().__init__()
         self.theme = theme
@@ -1839,6 +1840,7 @@ class BatchGenerateWorker(QThread):
         self.vocal_persona = vocal_persona
         self.album_arc = album_arc
         self.auto_humanize = auto_humanize
+        self.title_style = str(title_style or "🎯 Balanced Commercial Mix (Auto)")
 
     def run(self):
         import json
@@ -1848,19 +1850,22 @@ class BatchGenerateWorker(QThread):
         has_cloud, prov_name, pool_cnt = has_cloud_ai_for_model(model_name)
 
         # Load Cross-Session Persistent Memory Vault (last 300 titles & chorus hooks)
-        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault
+        from app.anti_cliche_engine import AntiClicheEngine, BatchMemoryVault, PRO_TITLE_STYLES
         from app.humanizer_engine import HumanizerEngine
         from app.hit_analyzer import HitAnalyzer
 
-        vault_titles, vault_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=200, max_hooks=80)
-        all_banned_titles = list(dict.fromkeys(list(self.existing_titles) + vault_titles))
+        _, vault_hooks = BatchMemoryVault.get_banned_titles_and_hooks(max_titles=200, max_hooks=80)
+        all_banned_titles = BatchMemoryVault.get_all_known_titles(
+            extra_titles=list(self.existing_titles), max_titles=400
+        )
         all_banned_hooks = list(vault_hooks)
 
         def _finalize_and_score(song_obj: dict, used_bpm_keys: set, accepted_list: list) -> dict:
-            t_val = str(song_obj.get("title", "Untitled")).strip()
+            t_lang = song_obj.get("language", "English")
+            t_val = AntiClicheEngine.polish_professional_title(str(song_obj.get("title", "Untitled")).strip(), language=t_lang)
+            song_obj["title"] = t_val
             l_val = str(song_obj.get("lyrics", "")).strip()
             sp_val = str(song_obj.get("style_prompt", "")).strip()
-            t_lang = song_obj.get("language", "English")
 
             # Enforce unique BPM + Key pair across the batch
             bpm_str = str(song_obj.get("bpm", "120 BPM"))
@@ -1876,33 +1881,67 @@ class BatchGenerateWorker(QThread):
                         break
             used_bpm_keys.add(pair)
 
-            # Post-Generation Similarity Guard (vs Global Vault + same-batch tracks)
+            # Post-Generation Fuzzy Title + Lyric Similarity Guard (vs Global Vault + same-batch tracks)
             if self.anti_duplication:
-                banned_norm_set = {AntiClicheEngine.normalize_title(bt) for bt in all_banned_titles if bt}
                 for retry_pass in range(3):
-                    is_dup = False
+                    batch_titles = list(all_banned_titles) + [p.get("title", "") for p in accepted_list if p.get("title")]
+                    title_dup, _, _ = AntiClicheEngine.is_title_too_similar(t_val, batch_titles, threshold=0.50)
+
+                    lyric_dup = False
+                    tok_cur = AntiClicheEngine._extract_tokens(l_val)
                     for prev in accepted_list:
-                        if AntiClicheEngine.compute_similarity(t_val, l_val, prev.get("title", ""), prev.get("lyrics", "")) >= 0.45:
-                            is_dup = True
+                        tok_prev = AntiClicheEngine._extract_tokens(prev.get("lyrics", ""))
+                        l_sim = (len(tok_cur & tok_prev) / max(1, len(tok_cur | tok_prev))) if (tok_cur and tok_prev) else 0.0
+                        if l_sim >= 0.45:
+                            lyric_dup = True
                             break
-                    if not is_dup and AntiClicheEngine.normalize_title(t_val) in banned_norm_set:
-                        is_dup = True
-                    if not is_dup:
-                        vault_dup, _ = BatchMemoryVault.is_duplicate(t_val, l_val, threshold=0.45)
+                    if not lyric_dup:
+                        vault_dup, vault_reason = BatchMemoryVault.is_duplicate(t_val, l_val, threshold=0.45)
                         if vault_dup:
-                            is_dup = True
-                    if not is_dup:
+                            if "title" in vault_reason.lower():
+                                title_dup = True
+                            else:
+                                lyric_dup = True
+
+                    if not title_dup and not lyric_dup:
                         break
-                    batch_titles = all_banned_titles + [p.get("title", "") for p in accepted_list]
-                    song_obj = AntiClicheEngine.mutate_single_song_locally(
-                        song_obj,
-                        t_lang,
-                        banned_titles=batch_titles,
-                        seed_offset=self.offset + len(accepted_list) + retry_pass * 31,
-                    )
-                    t_val = song_obj["title"]
-                    l_val = song_obj["lyrics"]
-                    all_banned_titles.append(t_val)
+
+                    if title_dup and not lyric_dup:
+                        # Smart Title-Only Rescue: preserve fresh LLM lyrics and craft a unique commercial title from its chorus hook
+                        fresh_t = AntiClicheEngine.derive_fresh_title_from_lyrics(
+                            l_val,
+                            language=t_lang,
+                            banned_titles=batch_titles + [t_val],
+                            seed_offset=self.offset + len(accepted_list) + retry_pass * 37,
+                            title_style=self.title_style,
+                        )
+                        song_obj["title"] = fresh_t
+                        t_val = fresh_t
+                        all_banned_titles.append(t_val)
+                    else:
+                        song_obj = AntiClicheEngine.mutate_single_song_locally(
+                            song_obj,
+                            t_lang,
+                            banned_titles=batch_titles + [t_val],
+                            seed_offset=self.offset + len(accepted_list) + retry_pass * 31,
+                        )
+                        song_obj["title"] = AntiClicheEngine.polish_professional_title(song_obj["title"], language=t_lang)
+                        t_val = song_obj["title"]
+                        l_val = song_obj["lyrics"]
+                        all_banned_titles.append(t_val)
+
+            # Final store-compliant Title Case polish & commercial Title Score (0-100)
+            t_val = AntiClicheEngine.polish_professional_title(t_val, language=t_lang)
+            song_obj["title"] = t_val
+            title_eval = AntiClicheEngine.score_commercial_title(
+                t_val,
+                lyrics=l_val,
+                language=t_lang,
+                banned_titles=[p.get("title", "") for p in accepted_list],
+            )
+            song_obj["title_score"] = int(title_eval["score"])
+            song_obj["title_tier"] = str(title_eval["tier"])
+            song_obj["title_in_chorus"] = bool(title_eval["in_chorus"])
 
             # Automatic Humanizer Pass (cleans AI clichés + injects studio vocal chain within style_limit)
             if self.auto_humanize:
@@ -2113,8 +2152,10 @@ Each song object MUST include an "album_role" field describing its position in t
                 # Build unique slot assignment instructions for this micro-batch
                 slot_lines = []
                 for sl in chunk_slots:
+                    t_arch = sl.get("title_archetype") or "Distinct 2-4 word title"
                     slot_lines.append(
                         f"  • Track #{sl['slot_num']:02d} [{sl['lang']}] | Target: {sl['bpm']}, Key: {sl['key']} | "
+                        f"Title Archetype: {t_arch} | "
                         f"Real-World Scene: {sl['setting']} | Tangible Anchor: {sl['object']} | "
                         f"Human POV: {sl['pov']} | Structure: {sl['structure']}"
                     )
@@ -2122,11 +2163,25 @@ Each song object MUST include an "album_role" field describing its position in t
 
                 existing_guidance = ""
                 if rolling_banned_titles:
-                    titles_sample = ", ".join([f'"{t}"' for t in rolling_banned_titles[-45:]])
-                    existing_guidance += f"\nBANNED ALREADY-USED TITLES (NEVER REPEAT OR REPHRASE):\n[{titles_sample}]\n"
+                    titles_sample = ", ".join([f'"{t}"' for t in rolling_banned_titles[-80:]])
+                    existing_guidance += f"\nBANNED ALREADY-USED TITLES (NEVER REPEAT, TRANSLATE, OR REPHRASE):\n[{titles_sample}]\n"
+                    banned_kw = AntiClicheEngine.extract_banned_title_keywords(rolling_banned_titles, max_keywords=36)
+                    if banned_kw:
+                        existing_guidance += (
+                            "BANNED OVERUSED TITLE KEYWORDS (DO NOT REUSE THESE NOUNS/ROOTS IN ANY NEW TITLE):\n"
+                            f"[{', '.join(banned_kw)}]\n"
+                        )
                 if rolling_banned_hooks:
                     hooks_sample = " | ".join([f'"{h}"' for h in rolling_banned_hooks[-18:]])
                     existing_guidance += f"\nBANNED ALREADY-USED CHORUS HOOKS (WRITE BRAND NEW MELODIC IDEAS):\n[{hooks_sample}]\n"
+
+                style_cfg = PRO_TITLE_STYLES.get(self.title_style, next(iter(PRO_TITLE_STYLES.values())))
+                title_style_guidance = (
+                    f"COMMERCIAL TITLE DIRECTION ({self.title_style}):\n"
+                    f"- {style_cfg['prompt']}\n"
+                    "- CHORUS-HOOK LOCK RULE: The exact song title MUST be sung naturally as a memorable hook phrase inside the [Chorus] so listeners can search and remember it.\n"
+                    "- STORE FORMAT RULE: Use clean Spotify / Apple Music Title Case. No hashtags, no '(Version 1)', no ALL CAPS, no trailing periods."
+                )
 
                 prompt = f"""You are an acclaimed human hit songwriter (like Taylor Swift, Max Martin, Sinn Sisamouth, and VannDa) writing completely original, deeply human lyrics and Suno AI style prompts.
 Generate exactly {chunk_len} completely UNIQUE songs (Batch Chunk {chunk_idx + 1}/{total_chunks}) based on theme/mood: "{self.theme}".
@@ -2137,6 +2192,7 @@ Generate exactly {chunk_len} completely UNIQUE songs (Batch Chunk {chunk_idx + 1
 {diversity_guidance}
 {depth_guidance}
 {story_guidance}
+{title_style_guidance}
 {existing_guidance}
 
 ==================================================
@@ -2151,6 +2207,7 @@ AUTHENTIC HUMAN SONGWRITING CRAFT (ZERO AI-SLOP):
    - BANNED English words: neon, labyrinth, tapestry, symphony, kaleidoscope, abyss, shattered, embers, echoes, whispers, shadows, velvet, crimson, bittersweet, celestial, oasis, reverie, silhouette, phantom, 3 AM.
    - BANNED clichés & nursery rhymes: night/light, heart/apart, rain/pain, fire/desire, eyes/lies, tears/fears, "broken heart in pieces", "ទឹកភ្នែកហូរដូចស្ទឹង", "ស្រមោលអតីតកាល", "ពន្លឺភ្លើងនេអុង", "មេឃខ្មៅងងឹត".
    - NEVER recycle the same metaphor or opening line across tracks.
+   - STRICT UNIQUE TITLE RULE: Every song MUST follow its assigned Title Archetype above, MUST NOT reuse any banned title keyword, and NO two songs in this batch may share the same main noun, opening word, or repetitive 'Adjective + Noun' template.
 
 2. WRITE LIKE A REAL LIVING HUMAN SONGWRITER:
    - CONVERSATIONAL REALISM: Use real spoken phrasing, natural contractions (didn't, ain't, wanna, 'cause), quiet pauses, and imperfect human honesty — NOT stiff robotic poetry.

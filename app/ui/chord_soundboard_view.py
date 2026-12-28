@@ -13,16 +13,22 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from typing import List
 from app.chord_soundboard import ChordSoundboardSynthesizer, SEMITONES_SHARP
 from app.chord_engine import CHORD_PROGRESSIONS
+from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 class ChordSoundboardDialog(QDialog):
     chord_inserted = pyqtSignal(str) # Chord token like '[Am]'
 
+    BUTTON_ICONS = {
+        "btn_play_loop": "play",
+    }
+
     def __init__(self, parent=None, is_dark: bool = True, initial_lyrics: str = ""):
         super().__init__(parent)
         self.is_dark = is_dark
         self.initial_lyrics = initial_lyrics
-        self.setWindowTitle("🎹 Interactive Chord Progression Player & Soundboard")
+        self.setWindowTitle("Interactive Chord Progression Player & Soundboard")
         self.resize(840, 680)
         self.setMinimumSize(780, 600)
 
@@ -35,6 +41,8 @@ class ChordSoundboardDialog(QDialog):
 
         self._init_ui()
         self.apply_theme(self.is_dark)
+        screen = self.screen().availableGeometry().height() - 60
+        self.resize(900, min(max(self.height(), self.sizeHint().height()), screen))
         self._refresh_diatonic_pads()
         self._refresh_song_chords()
 
@@ -46,10 +54,10 @@ class ChordSoundboardDialog(QDialog):
         # Header Title and Description
         header_row = QHBoxLayout()
         title_box = QVBoxLayout()
-        self.lbl_title = QLabel("🎹 Interactive Chord Soundboard & Progression Player")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 800;")
+        self.lbl_title = QLabel("Interactive Chord Soundboard & Progression Player")
+        set_role(self.lbl_title, "title")
         self.lbl_subtitle = QLabel("Audition chords in real-time with studio instruments, build progressions, and insert into your lyrics.")
-        self.lbl_subtitle.setStyleSheet("font-size: 12px; color: #64748b;")
+        set_role(self.lbl_subtitle, "hint")
         title_box.addWidget(self.lbl_title)
         title_box.addWidget(self.lbl_subtitle)
         header_row.addLayout(title_box)
@@ -57,7 +65,7 @@ class ChordSoundboardDialog(QDialog):
         main_layout.addLayout(header_row)
 
         # Controls Bar: Key, Scale, Instrument, Strum Style, Tempo
-        controls_group = QGroupBox("🎛️ Soundboard Configuration")
+        controls_group = QGroupBox("Soundboard Configuration")
         c_layout = QHBoxLayout(controls_group)
         c_layout.setContentsMargins(12, 12, 12, 12)
         c_layout.setSpacing(14)
@@ -65,8 +73,8 @@ class ChordSoundboardDialog(QDialog):
         # 1. Key
         key_box = QVBoxLayout()
         lbl_key = QLabel("Root Key:")
-        lbl_key.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_key = QComboBox()
+        set_role(lbl_key, "field")
+        self.combo_key = PlainCombo()
         self.combo_key.addItems(SEMITONES_SHARP)
         self.combo_key.setCurrentText("C")
         self.combo_key.currentTextChanged.connect(self._refresh_diatonic_pads)
@@ -77,8 +85,8 @@ class ChordSoundboardDialog(QDialog):
         # 2. Scale
         scale_box = QVBoxLayout()
         lbl_scale = QLabel("Scale / Mode:")
-        lbl_scale.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_scale = QComboBox()
+        set_role(lbl_scale, "field")
+        self.combo_scale = PlainCombo()
         self.combo_scale.addItems(["Major", "Natural Minor"])
         self.combo_scale.currentTextChanged.connect(self._refresh_diatonic_pads)
         scale_box.addWidget(lbl_scale)
@@ -88,8 +96,8 @@ class ChordSoundboardDialog(QDialog):
         # 3. Instrument
         inst_box = QVBoxLayout()
         lbl_inst = QLabel("Instrument:")
-        lbl_inst.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_inst = QComboBox()
+        set_role(lbl_inst, "field")
+        self.combo_inst = PlainCombo()
         self.combo_inst.addItem("🎹 Acoustic Grand Piano", "acoustic_piano")
         self.combo_inst.addItem("⚡ Electric Rhodes", "electric_rhodes")
         self.combo_inst.addItem("🎸 Acoustic Guitar Strum", "acoustic_guitar")
@@ -101,8 +109,8 @@ class ChordSoundboardDialog(QDialog):
         # 4. Strum Style
         style_box = QVBoxLayout()
         lbl_style = QLabel("Strum Style:")
-        lbl_style.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_style = QComboBox()
+        set_role(lbl_style, "field")
+        self.combo_style = PlainCombo()
         self.combo_style.addItem("Sustained Pad", "sustained")
         self.combo_style.addItem("Arpeggio Up", "arpeggio_up")
         self.combo_style.addItem("Down Strum", "strum_down")
@@ -113,14 +121,14 @@ class ChordSoundboardDialog(QDialog):
         main_layout.addWidget(controls_group)
 
         # Diatonic Pads Grid Group
-        self.pads_group = QGroupBox("🎵 Diatonic Chord Matrix (Click to Audition, Double-Click to Insert)")
+        self.pads_group = QGroupBox("Diatonic Chord Matrix (Click to Audition, Right-Click to Insert)")
         self.pads_layout = QGridLayout(self.pads_group)
         self.pads_layout.setContentsMargins(14, 16, 14, 16)
         self.pads_layout.setSpacing(10)
         main_layout.addWidget(self.pads_group)
 
         # Song Chords Ribbon (extracted from current lyrics)
-        self.song_chords_group = QGroupBox("📜 Chords Found in Current Song Lyrics")
+        self.song_chords_group = QGroupBox("Chords Found in Current Song Lyrics")
         sc_layout = QVBoxLayout(self.song_chords_group)
         sc_layout.setContentsMargins(12, 10, 12, 10)
         sc_layout.setSpacing(8)
@@ -128,18 +136,19 @@ class ChordSoundboardDialog(QDialog):
         self.ribbon_row = QHBoxLayout()
         self.ribbon_row.setSpacing(8)
         self.ribbon_container = QWidget()
+        set_role(self.ribbon_container, "clear")
         self.ribbon_container.setLayout(self.ribbon_row)
 
         sc_scroll = QScrollArea()
         sc_scroll.setWidgetResizable(True)
+        set_role(sc_scroll, "clear")
         sc_scroll.setWidget(self.ribbon_container)
         sc_scroll.setFixedHeight(64)
-        sc_scroll.setStyleSheet("border: none; background: transparent;")
         sc_layout.addWidget(sc_scroll)
         main_layout.addWidget(self.song_chords_group)
 
         # Progression Looper & Presets Bar
-        loop_group = QGroupBox("🔁 Progression Sequencer & Looper")
+        loop_group = QGroupBox("Progression Sequencer && Looper")
         l_layout = QHBoxLayout(loop_group)
         l_layout.setContentsMargins(12, 12, 12, 12)
         l_layout.setSpacing(12)
@@ -147,8 +156,8 @@ class ChordSoundboardDialog(QDialog):
         # Preset progression dropdown
         p_box = QVBoxLayout()
         lbl_preset = QLabel("Formula Preset:")
-        lbl_preset.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
-        self.combo_presets = QComboBox()
+        set_role(lbl_preset, "field")
+        self.combo_presets = PlainCombo()
         self.combo_presets.addItems(list(CHORD_PROGRESSIONS.keys()))
         self.combo_presets.currentTextChanged.connect(self._on_preset_selected)
         p_box.addWidget(lbl_preset)
@@ -158,7 +167,7 @@ class ChordSoundboardDialog(QDialog):
         # BPM Slider
         bpm_box = QVBoxLayout()
         self.lbl_bpm = QLabel("Tempo: 120 BPM")
-        self.lbl_bpm.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
+        set_role(self.lbl_bpm, "field")
         self.slider_bpm = QSlider(Qt.Orientation.Horizontal)
         self.slider_bpm.setRange(50, 180)
         self.slider_bpm.setValue(120)
@@ -170,16 +179,17 @@ class ChordSoundboardDialog(QDialog):
         # Play / Stop Looper buttons
         btn_box = QHBoxLayout()
         btn_box.setSpacing(8)
-        self.btn_play_loop = QPushButton("▶ Play Loop")
+        self.btn_play_loop = QPushButton("Play Loop")
+        set_kind(self.btn_play_loop, "soft")
         self.btn_play_loop.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play_loop.setFixedHeight(36)
-        self.btn_play_loop.setStyleSheet("background-color: #3b82f6; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
+        set_kind(self.btn_play_loop, "soft")
         self.btn_play_loop.clicked.connect(self._toggle_loop)
 
-        self.btn_insert_prog = QPushButton("✍️ Insert Chords")
+        self.btn_insert_prog = QPushButton("Insert Chords")
+        set_kind(self.btn_insert_prog, "primary")
         self.btn_insert_prog.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_insert_prog.setFixedHeight(36)
-        self.btn_insert_prog.setStyleSheet("background-color: #10b981; color: white; font-weight: 700; border-radius: 6px; padding: 0 14px;")
         self.btn_insert_prog.clicked.connect(self._insert_active_progression)
 
         btn_box.addWidget(self.btn_play_loop)
@@ -200,55 +210,12 @@ class ChordSoundboardDialog(QDialog):
         main_layout.addLayout(bottom_row)
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        bg_col = "#0f172a" if is_dark else "#f8fafc"
-        card_bg = "#1e293b" if is_dark else "#ffffff"
-        text_col = "#f8fafc" if is_dark else "#0f172a"
-        border_col = "#334155" if is_dark else "#e2e8f0"
-
-        self.setStyleSheet(f"""
-            QDialog {{
-                background-color: {bg_col};
-                color: {text_col};
-            }}
-            QGroupBox {{
-                font-weight: 700;
-                font-size: 12px;
-                border: 1px solid {border_col};
-                border-radius: 8px;
-                margin-top: 10px;
-                padding-top: 12px;
-                background-color: {card_bg};
-                color: {text_col};
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 6px;
-                color: {text_col};
-            }}
-            QComboBox {{
-                background-color: {bg_col};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 5px 10px;
-                font-size: 12px;
-            }}
-            QComboBox::drop-down {{
-                border: none;
-            }}
-            QPushButton {{
-                background-color: {card_bg};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 6px 12px;
-            }}
-            QPushButton:hover {{
-                border-color: #3b82f6;
-            }}
-        """)
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self._refresh_diatonic_pads()
 
     def _refresh_diatonic_pads(self):
@@ -258,6 +225,7 @@ class ChordSoundboardDialog(QDialog):
             item = self.pads_layout.takeAt(0)
             widget = item.widget()
             if widget:
+                widget.hide()
                 widget.deleteLater()
 
         key = self.combo_key.currentText()
@@ -265,45 +233,21 @@ class ChordSoundboardDialog(QDialog):
         chords = ChordSoundboardSynthesizer.get_diatonic_chords(key, scale)
 
         col_count = 5
+        for col in range(col_count):
+            self.pads_layout.setColumnStretch(col, 1)
         for i, info in enumerate(chords):
             row = i // col_count
             col = i % col_count
 
             pad_btn = QPushButton()
+            set_kind(pad_btn, "card")
             pad_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             pad_btn.setFixedHeight(72)
 
-            # Styling based on role
-            is_tonic = "Tonic" in info["role"]
-            is_dominant = "Dominant" in info["role"]
-            accent_color = "#3b82f6" if is_tonic else ("#f59e0b" if is_dominant else "#6366f1")
-
-            pad_text = f"<b><span style='font-size: 15px; color: {accent_color};'>{info['chord']}</span></b><br>" \
-                       f"<span style='font-size: 11px; font-weight: 700; color: #94a3b8;'>{info['roman']}</span><br>" \
-                       f"<span style='font-size: 11px; color: #64748b;'>{info['role']}</span>"
             pad_btn.setText(f"{info['chord']}\n{info['roman']}\n{info['role']}")
 
             chord_symbol = info["chord"]
             pad_btn.clicked.connect(lambda _, c=chord_symbol: self._play_single_chord(c))
-            pad_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {'#1e293b' if self.is_dark else '#ffffff'};
-                    color: {'#f8fafc' if self.is_dark else '#0f172a'};
-                    border: 2px solid {'#334155' if self.is_dark else '#e2e8f0'};
-                    border-radius: 8px;
-                    font-weight: 700;
-                    text-align: center;
-                    padding: 4px;
-                }}
-                QPushButton:hover {{
-                    border-color: {accent_color};
-                    background-color: {'#273549' if self.is_dark else '#eff6ff'};
-                }}
-                QPushButton:pressed {{
-                    background-color: {accent_color};
-                    color: white;
-                }}
-            """)
 
             # Context menu to insert
             pad_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -322,33 +266,22 @@ class ChordSoundboardDialog(QDialog):
             item = self.ribbon_row.takeAt(0)
             widget = item.widget()
             if widget:
+                widget.hide()
                 widget.deleteLater()
 
         chords = ChordSoundboardSynthesizer.extract_chords_from_lyrics(self.initial_lyrics)
         if not chords:
             lbl_none = QLabel("No chords detected in lyrics yet (e.g. [Am], [F], [C], [G]). Add bracketed chords to audition them.")
-            lbl_none.setStyleSheet("color: #64748b; font-size: 11px; font-style: italic;")
+            set_role(lbl_none, "hint")
             self.ribbon_row.addWidget(lbl_none)
             self.ribbon_row.addStretch()
             return
 
         for chord in chords:
-            btn = QPushButton(f"🎵 {chord}")
+            btn = QPushButton(f"{chord}")
+            set_kind(btn, "small")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFixedHeight(34)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #3b82f6;
-                    color: white;
-                    font-weight: 700;
-                    border-radius: 17px;
-                    padding: 0 14px;
-                    font-size: 12px;
-                }
-                QPushButton:hover {
-                    background-color: #2563eb;
-                }
-            """)
             btn.clicked.connect(lambda _, c=chord: self._play_single_chord(c))
             self.ribbon_row.addWidget(btn)
 
@@ -364,8 +297,9 @@ class ChordSoundboardDialog(QDialog):
         if self.is_looping:
             self.loop_timer.stop()
             self.is_looping = False
-            self.btn_play_loop.setText("▶ Play Loop")
-            self.btn_play_loop.setStyleSheet("background-color: #3b82f6; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
+            self.btn_play_loop.setText("Play Loop")
+            set_kind(self.btn_play_loop, "soft")
+            set_icon(self.btn_play_loop, "play", self.theme)
         else:
             preset = self.combo_presets.currentText()
             self._on_preset_selected(preset)
@@ -377,8 +311,9 @@ class ChordSoundboardDialog(QDialog):
             bpm = self.slider_bpm.value()
             interval_ms = int((60.0 / bpm) * 2 * 1000) # 2 beats per chord
             self.loop_timer.start(interval_ms)
-            self.btn_play_loop.setText("⏹ Stop Loop")
-            self.btn_play_loop.setStyleSheet("background-color: #ef4444; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
+            self.btn_play_loop.setText("Stop Loop")
+            set_kind(self.btn_play_loop, "stop")
+            set_icon(self.btn_play_loop, "stop", self.theme)
             self._on_loop_tick()
 
     def _on_loop_tick(self):

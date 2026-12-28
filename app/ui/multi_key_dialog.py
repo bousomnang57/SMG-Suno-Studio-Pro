@@ -13,10 +13,16 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from app.config import config_manager, parse_api_keys, get_asset_path
 from app.gemini_client import ConnectionTestWorker
+from app.ui.styles import get_theme
+from app.ui.ui_kit import set_icon, set_kind, set_role
 
 class MultiKeyDialog(QDialog):
     """Sleek modal dialog for managing the Gemini API key rotation pool."""
     keys_updated = pyqtSignal(int)
+
+    BUTTON_ICONS = {
+        "btn_paste": "copy", "btn_clear": "trash",
+    }
 
     def __init__(self, parent=None, is_dark: bool = None):
         super().__init__(parent)
@@ -46,8 +52,8 @@ class MultiKeyDialog(QDialog):
         layout.setSpacing(10)
 
         # Header Title
-        title = QLabel("🔑 Gemini API Key Pool")
-        title.setObjectName("headingLabel")
+        title = QLabel("Gemini API Key Pool")
+        set_role(title, "title")
         self.title_lbl = title
         layout.addWidget(title)
 
@@ -88,17 +94,20 @@ class MultiKeyDialog(QDialog):
         h_tools = QHBoxLayout()
         h_tools.setSpacing(8)
 
-        self.btn_paste = QPushButton("📋 Paste Clipboard")
+        self.btn_paste = QPushButton("Paste Clipboard")
+        set_kind(self.btn_paste, "small")
         self.btn_paste.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_paste.clicked.connect(self._paste_clipboard)
         h_tools.addWidget(self.btn_paste)
 
-        self.btn_clear = QPushButton("🗑️ Clear")
+        self.btn_clear = QPushButton("Clear")
+        set_kind(self.btn_clear, "small")
         self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear.clicked.connect(self._clear_text)
         h_tools.addWidget(self.btn_clear)
 
-        self.btn_test_pool = QPushButton("⚡ Test Pool")
+        self.btn_test_pool = QPushButton("Test Pool")
+        set_kind(self.btn_test_pool, "small")
         self.btn_test_pool.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test_pool.setToolTip("Test connectivity of the entered API key(s)")
         self.btn_test_pool.clicked.connect(self._test_pool)
@@ -117,7 +126,8 @@ class MultiKeyDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         h_actions.addWidget(self.btn_cancel)
 
-        self.btn_save = QPushButton("💾 Save Key Pool")
+        self.btn_save = QPushButton("Save Key Pool")
+        set_kind(self.btn_save, "primary")
         self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save.clicked.connect(self._save_pool)
         h_actions.addWidget(self.btn_save)
@@ -136,21 +146,13 @@ class MultiKeyDialog(QDialog):
         count = len(keys)
         if count > 0:
             self.lbl_badge.setText(f"✓ Key ត្រឹមត្រូវ — {count} គ្រាប់")
-            if self.is_dark:
-                self.lbl_badge.setStyleSheet("font-size: 12px; font-weight: 800; color: #34d399; background: transparent;")
-                self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #a78bfa; background: transparent;")
-            else:
-                self.lbl_badge.setStyleSheet("font-size: 12px; font-weight: 800; color: #059669; background: transparent;")
-                self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #6d28d9; background: transparent;")
+            set_role(self.lbl_badge, "ok")
+            set_role(self.lbl_counter, "hint")
             self.lbl_counter.setText(f"{count} active keys in pool")
         else:
-            self.lbl_badge.setText("🟡 No Keys Configured (Demo Mode)")
-            if self.is_dark:
-                self.lbl_badge.setStyleSheet("font-size: 12px; font-weight: 800; color: #fbbf24; background: transparent;")
-                self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #94a3b8; background: transparent;")
-            else:
-                self.lbl_badge.setStyleSheet("font-size: 12px; font-weight: 800; color: #b45309; background: transparent;")
-                self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b; background: transparent;")
+            self.lbl_badge.setText("No Keys Configured (Demo Mode)")
+            set_role(self.lbl_badge, "warn")
+            set_role(self.lbl_counter, "hint")
             self.lbl_counter.setText("0 keys detected")
 
     def _paste_clipboard(self):
@@ -173,14 +175,14 @@ class MultiKeyDialog(QDialog):
             QMessageBox.warning(self, "No Keys", "Please enter or paste at least one valid Gemini API key to test.")
             return
 
-        self.btn_test_pool.setText("⏳ Testing...")
+        self.btn_test_pool.setText("Testing...")
         self.btn_test_pool.setEnabled(False)
-        self.lbl_counter.setText("⏳ Verifying with Google API (timeout 10s)...")
-        self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #38bdf8; background: transparent;")
+        self.lbl_counter.setText("Verifying with Google API (timeout 10s)...")
+        set_role(self.lbl_counter, "hint")
 
         model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         self.test_worker = ConnectionTestWorker(key=text, model=model, parent=self)
-        self.test_worker.status_update.connect(lambda msg: self.lbl_counter.setText(f"⏳ {msg}"))
+        self.test_worker.status_update.connect(lambda msg: self.lbl_counter.setText(f"{msg}"))
         self.test_worker.finished_success.connect(self._on_pool_test_success)
         self.test_worker.finished_error.connect(self._on_pool_test_error)
         self.test_worker.start()
@@ -188,8 +190,8 @@ class MultiKeyDialog(QDialog):
     def _on_pool_test_success(self, resp_text: str, active_model: str, latency: float, pool_count: int):
         self.btn_test_pool.setText("✓ Verified")
         self.btn_test_pool.setEnabled(True)
-        self.lbl_counter.setText(f"✅ Verified! {pool_count} key(s) • {latency}s")
-        self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 800; color: #34d399; background: transparent;")
+        self.lbl_counter.setText(f"Verified! {pool_count} key(s) • {latency}s")
+        set_role(self.lbl_counter, "ok")
 
         QMessageBox.information(
             self,
@@ -203,10 +205,10 @@ class MultiKeyDialog(QDialog):
         )
 
     def _on_pool_test_error(self, err_msg: str, category: str):
-        self.btn_test_pool.setText("⚡ Test Pool")
+        self.btn_test_pool.setText("Test Pool")
         self.btn_test_pool.setEnabled(True)
-        self.lbl_counter.setText("❌ Verification Failed")
-        self.lbl_counter.setStyleSheet("font-size: 11px; font-weight: 700; color: #f87171; background: transparent;")
+        self.lbl_counter.setText("Verification Failed")
+        set_role(self.lbl_counter, "bad")
 
         QMessageBox.critical(self, "Verification Failed", err_msg)
 
@@ -224,185 +226,10 @@ class MultiKeyDialog(QDialog):
         self.accept()
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        if is_dark:
-            self.setStyleSheet("""
-                QDialog {
-                    background-color: #0b0f19;
-                    color: #f1f5f9;
-                }
-            """)
-            self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #f8fafc; background: transparent;")
-            self.desc_lbl.setStyleSheet("font-size: 11px; color: #94a3b8; background: transparent; line-height: 1.4;")
-            self.status_card.setStyleSheet("""
-                background-color: #111827;
-                border: 1px solid #1f2937;
-                border-radius: 6px;
-            """)
-            self.txt_keys.setStyleSheet("""
-                QPlainTextEdit {
-                    background-color: #0d1117;
-                    color: #e2e8f0;
-                    border: 1px solid #1f2845;
-                    border-radius: 6px;
-                    padding: 8px;
-                    font-family: Consolas, 'Fira Code', monospace;
-                    font-size: 11px;
-                }
-                QPlainTextEdit:focus {
-                    border: 1px solid #6366f1;
-                }
-            """)
-            btn_tool_style = """
-                QPushButton {
-                    background-color: #1e1b4b;
-                    color: #a78bfa;
-                    border: 1px solid #4338ca;
-                    border-radius: 5px;
-                    padding: 5px 12px;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #312e81;
-                    color: #ffffff;
-                }
-            """
-            self.btn_paste.setStyleSheet(btn_tool_style)
-            self.btn_clear.setStyleSheet(btn_tool_style)
-            self.btn_test_pool.setStyleSheet("""
-                QPushButton {
-                    background-color: #1e1b4b;
-                    color: #c084fc;
-                    border: 1px solid #6366f1;
-                    border-radius: 5px;
-                    padding: 5px 12px;
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-                QPushButton:hover {
-                    background-color: #312e81;
-                    color: #ffffff;
-                    border-color: #818cf8;
-                }
-            """)
-            self.btn_cancel.setStyleSheet("""
-                QPushButton {
-                    background-color: #1f2937;
-                    color: #94a3b8;
-                    border: 1px solid #374151;
-                    border-radius: 6px;
-                    padding: 6px 14px;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #374151;
-                    color: #ffffff;
-                }
-            """)
-            self.btn_save.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6366f1, stop:1 #8b5cf6);
-                    color: #ffffff;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 6px 18px;
-                    font-size: 11.5px;
-                    font-weight: 700;
-                }
-                QPushButton:hover {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #7c3aed);
-                }
-            """)
-        else:
-            # Modern Pristine Light Theme
-            self.setStyleSheet("""
-                QDialog {
-                    background-color: #f8fafc;
-                    color: #0f172a;
-                }
-            """)
-            self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #0f172a; background: transparent;")
-            self.desc_lbl.setStyleSheet("font-size: 11px; color: #64748b; background: transparent; line-height: 1.4;")
-            self.status_card.setStyleSheet("""
-                background-color: #ffffff;
-                border: 1px solid #e2e8f0;
-                border-radius: 6px;
-            """)
-            self.txt_keys.setStyleSheet("""
-                QPlainTextEdit {
-                    background-color: #ffffff;
-                    color: #0f172a;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 8px;
-                    font-family: Consolas, 'Fira Code', monospace;
-                    font-size: 11px;
-                }
-                QPlainTextEdit:focus {
-                    border: 1px solid #6366f1;
-                }
-            """)
-            btn_tool_style = """
-                QPushButton {
-                    background-color: #f1f5f9;
-                    color: #334155;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 5px;
-                    padding: 5px 12px;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #e2e8f0;
-                    color: #0f172a;
-                }
-            """
-            self.btn_paste.setStyleSheet(btn_tool_style)
-            self.btn_clear.setStyleSheet(btn_tool_style)
-            self.btn_test_pool.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #6366f1);
-                    color: #ffffff;
-                    border: 1px solid #4338ca;
-                    border-radius: 5px;
-                    padding: 5px 12px;
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-                QPushButton:hover {
-                    background: #4338ca;
-                }
-            """)
-            self.btn_cancel.setStyleSheet("""
-                QPushButton {
-                    background-color: #f1f5f9;
-                    color: #475569;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 6px 14px;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    background-color: #e2e8f0;
-                    color: #0f172a;
-                }
-            """)
-            self.btn_save.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:1 #3b82f6);
-                    color: #ffffff;
-                    border: 1px solid #1d4ed8;
-                    border-radius: 6px;
-                    padding: 6px 18px;
-                    font-size: 11.5px;
-                    font-weight: 700;
-                }
-                QPushButton:hover {
-                    background: #1d4ed8;
-                }
-            """)
-
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self._on_text_changed()

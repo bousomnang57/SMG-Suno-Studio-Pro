@@ -19,10 +19,16 @@ from PyQt6.QtGui import QDesktopServices, QIcon
 
 from app.config import config_manager, SUNO_PLANS, get_asset_path
 from app.ui.styles import get_theme
+from app.ui.ui_kit import set_icon, set_kind, set_role
 
 
 class SunoCompanionHUD(QDialog):
     """Compact, always-on-top Quick-Paste Companion Dock for https://suno.com/create."""
+
+    BUTTON_ICONS = {
+        "btn_copy_title": "copy", "btn_copy_style": "copy", "btn_copy_lyrics": "copy", "btn_open_suno":
+        "suno",
+    }
 
     def __init__(
         self,
@@ -44,7 +50,7 @@ class SunoCompanionHUD(QDialog):
         self.on_track_done = on_track_done
         self._pinned_on_top = True
 
-        self.setWindowTitle("🚀 Suno Quick-Paste Companion HUD")
+        self.setWindowTitle("Suno Quick-Paste Companion HUD")
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowStaysOnTopHint
@@ -71,12 +77,13 @@ class SunoCompanionHUD(QDialog):
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
 
-        self.lbl_title = QLabel("🚀 Suno Companion HUD")
-        self.lbl_title.setStyleSheet("font-size: 13px; font-weight: 800;")
+        self.lbl_title = QLabel("Suno Companion HUD")
+        set_role(self.lbl_title, "section")
         hdr.addWidget(self.lbl_title)
         hdr.addStretch(1)
 
-        self.btn_pin = QPushButton("📌 On Top")
+        self.btn_pin = QPushButton("On Top")
+        set_kind(self.btn_pin, "small")
         self.btn_pin.setCheckable(True)
         self.btn_pin.setChecked(True)
         self.btn_pin.setFixedHeight(24)
@@ -89,29 +96,30 @@ class SunoCompanionHUD(QDialog):
 
         # Account & Plan Info Strip
         self.account_bar = QFrame()
-        self.account_bar.setObjectName("hudAccountBar")
+        set_role(self.account_bar, "subpanel")
         ab_layout = QHBoxLayout(self.account_bar)
         ab_layout.setContentsMargins(8, 5, 8, 5)
         ab_layout.setSpacing(6)
 
         self.lbl_plan_credits = QLabel("")
-        self.lbl_plan_credits.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        set_role(self.lbl_plan_credits, "field")
         ab_layout.addWidget(self.lbl_plan_credits, stretch=1)
 
         self.lbl_rights = QLabel("")
-        self.lbl_rights.setStyleSheet("font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px;")
+        set_role(self.lbl_rights, "field")
         ab_layout.addWidget(self.lbl_rights)
 
         root.addWidget(self.account_bar)
 
         # ── 2. Queue Navigator (Visible for Batch Multi-Song Queues) ──
         self.queue_frame = QFrame()
-        self.queue_frame.setObjectName("hudQueueFrame")
+        set_role(self.queue_frame, "subpanel")
         q_layout = QHBoxLayout(self.queue_frame)
         q_layout.setContentsMargins(6, 4, 6, 4)
         q_layout.setSpacing(6)
 
-        self.btn_prev = QPushButton("◀ Prev")
+        self.btn_prev = QPushButton("Prev")
+        set_kind(self.btn_prev, "small")
         self.btn_prev.setFixedHeight(24)
         self.btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_prev.clicked.connect(self._prev_track)
@@ -119,10 +127,11 @@ class SunoCompanionHUD(QDialog):
 
         self.lbl_queue_pos = QLabel("Track 1 / 1")
         self.lbl_queue_pos.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_queue_pos.setStyleSheet("font-size: 11px; font-weight: 800;")
+        set_role(self.lbl_queue_pos, "field")
         q_layout.addWidget(self.lbl_queue_pos, stretch=1)
 
-        self.btn_next = QPushButton("Next ▶")
+        self.btn_next = QPushButton("Next")
+        set_kind(self.btn_next, "small")
         self.btn_next.setFixedHeight(24)
         self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_next.clicked.connect(self._next_track)
@@ -138,7 +147,8 @@ class SunoCompanionHUD(QDialog):
         self.txt_title.setPlaceholderText("Song Title")
         row_t.addWidget(self.txt_title, stretch=1)
 
-        self.btn_copy_title = QPushButton("1. 📋 Title")
+        self.btn_copy_title = QPushButton("1. Title")
+        set_kind(self.btn_copy_title, "small")
         self.btn_copy_title.setFixedWidth(96)
         self.btn_copy_title.setFixedHeight(28)
         self.btn_copy_title.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -149,11 +159,11 @@ class SunoCompanionHUD(QDialog):
         # ── 4. Step 2: Style of Music Prompt + Live Char Gauge ──
         s_hdr = QHBoxLayout()
         self.lbl_style_hdr = QLabel("Style of Music (Paste into Suno Style box):")
-        self.lbl_style_hdr.setStyleSheet("font-size: 10px; font-weight: 700;")
+        set_role(self.lbl_style_hdr, "field")
         s_hdr.addWidget(self.lbl_style_hdr)
         s_hdr.addStretch(1)
         self.lbl_style_chars = QLabel("0 / 1000")
-        self.lbl_style_chars.setStyleSheet("font-size: 10px; font-weight: 800;")
+        set_role(self.lbl_style_chars, "field")
         s_hdr.addWidget(self.lbl_style_chars)
         root.addLayout(s_hdr)
 
@@ -164,7 +174,8 @@ class SunoCompanionHUD(QDialog):
         self.txt_style.setFixedHeight(58)
         row_s.addWidget(self.txt_style, stretch=1)
 
-        self.btn_copy_style = QPushButton("2. 🎨 Style")
+        self.btn_copy_style = QPushButton("2. Style")
+        set_kind(self.btn_copy_style, "small")
         self.btn_copy_style.setFixedWidth(96)
         self.btn_copy_style.setFixedHeight(58)
         self.btn_copy_style.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -175,11 +186,11 @@ class SunoCompanionHUD(QDialog):
         # ── 5. Step 3: Lyrics Preview + Copy Button ──
         l_hdr = QHBoxLayout()
         self.lbl_lyrics_hdr = QLabel("Lyrics (Paste into Suno Custom Lyrics box):")
-        self.lbl_lyrics_hdr.setStyleSheet("font-size: 10px; font-weight: 700;")
+        set_role(self.lbl_lyrics_hdr, "field")
         l_hdr.addWidget(self.lbl_lyrics_hdr)
         l_hdr.addStretch(1)
         self.lbl_lyrics_meta = QLabel("0 lines")
-        self.lbl_lyrics_meta.setStyleSheet("font-size: 10px; font-weight: 700;")
+        set_role(self.lbl_lyrics_meta, "hint")
         l_hdr.addWidget(self.lbl_lyrics_meta)
         root.addLayout(l_hdr)
 
@@ -190,13 +201,15 @@ class SunoCompanionHUD(QDialog):
         copy_row = QHBoxLayout()
         copy_row.setSpacing(6)
 
-        self.btn_copy_lyrics = QPushButton("3. ✍️ Copy Full Lyrics")
+        self.btn_copy_lyrics = QPushButton("3. Copy Full Lyrics")
+        set_kind(self.btn_copy_lyrics, "primary")
         self.btn_copy_lyrics.setFixedHeight(32)
         self.btn_copy_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_lyrics.clicked.connect(self._copy_lyrics)
         copy_row.addWidget(self.btn_copy_lyrics, stretch=2)
 
-        self.btn_copy_neg = QPushButton("4. 🚫 Exclude")
+        self.btn_copy_neg = QPushButton("4. Exclude")
+        set_kind(self.btn_copy_neg, "small")
         self.btn_copy_neg.setFixedHeight(32)
         self.btn_copy_neg.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_neg.setToolTip("Copy Negative / Exclude Styles into Suno Exclude field")
@@ -208,14 +221,15 @@ class SunoCompanionHUD(QDialog):
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
 
-        self.btn_open_suno = QPushButton("🌐 Open suno.com/create")
+        self.btn_open_suno = QPushButton("Open suno.com/create")
         self.btn_open_suno.setFixedHeight(34)
         self.btn_open_suno.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_suno.setToolTip("Open your logged-in Suno Create page in your default browser")
         self.btn_open_suno.clicked.connect(self._open_suno_create)
         act_row.addWidget(self.btn_open_suno, stretch=1)
 
-        self.btn_mark_done = QPushButton("✅ Created (-10 cr) ➔ Next")
+        self.btn_mark_done = QPushButton("Created (-10 cr) → Next")
+        set_kind(self.btn_mark_done, "soft")
         self.btn_mark_done.setFixedHeight(34)
         self.btn_mark_done.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mark_done.setToolTip("Mark this song as created in Suno, deduct 10 estimated credits, and move to next track")
@@ -224,9 +238,9 @@ class SunoCompanionHUD(QDialog):
 
         root.addLayout(act_row)
 
-        self.lbl_status = QLabel("Tip: In Suno, turn on 'Custom' mode, then click 1 ➔ 2 ➔ 3 above!")
+        self.lbl_status = QLabel("Tip: In Suno, turn on 'Custom' mode, then click 1 → 2 → 3 above!")
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 600;")
+        set_role(self.lbl_status, "hint")
         root.addWidget(self.lbl_status)
 
     def _get_engine_char_limit(self) -> int:
@@ -241,21 +255,15 @@ class SunoCompanionHUD(QDialog):
         handle = config_manager.get("suno_account_handle", "").strip()
         short_plan = plan_name.split("(")[0].strip()
         prefix = f"{handle} • " if handle else ""
-        self.lbl_plan_credits.setText(f"🎵 {prefix}{short_plan} • ~{credits_left:,} cr left")
+        self.lbl_plan_credits.setText(f"{prefix}{short_plan} • ~{credits_left:,} cr left")
 
         is_dark = get_theme(self.theme_key).get("is_dark", True)
         if plan_info.get("commercial", True):
             self.lbl_rights.setText("✓ Commercial")
-            self.lbl_rights.setStyleSheet(
-                "font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
-                + ("background: #064e3b; color: #34d399; border: 1px solid #059669;" if is_dark else "background: #dcfce7; color: #047857; border: 1px solid #86efac;")
-            )
+            set_role(self.lbl_rights, "badge-ok")
         else:
-            self.lbl_rights.setText("⚠ Personal Only")
-            self.lbl_rights.setStyleSheet(
-                "font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; "
-                + ("background: #451a03; color: #fbbf24; border: 1px solid #d97706;" if is_dark else "background: #fef3c7; color: #b45309; border: 1px solid #f59e0b;")
-            )
+            self.lbl_rights.setText("Personal Only")
+            set_role(self.lbl_rights, "badge-warn")
 
     def _load_current_track(self):
         self._refresh_account_strip()
@@ -273,12 +281,12 @@ class SunoCompanionHUD(QDialog):
         limit = self._get_engine_char_limit()
         self.lbl_style_chars.setText(f"{len(style)} / {limit} chars")
         if len(style) > limit:
-            self.lbl_style_chars.setStyleSheet("font-size: 10px; font-weight: 800; color: #ef4444;")
+            set_role(self.lbl_style_chars, "bad")
         else:
-            self.lbl_style_chars.setStyleSheet("font-size: 10px; font-weight: 800; color: #10b981;")
+            set_role(self.lbl_style_chars, "hint")
 
         line_cnt = len([ln for ln in lyrics.splitlines() if ln.strip()])
-        self.lbl_lyrics_meta.setText(f"{line_cnt} lines • {'✅ Created' if is_done else '⏳ Pending'}")
+        self.lbl_lyrics_meta.setText(f"{line_cnt} lines • {'Created' if is_done else 'Pending'}")
 
         self.btn_copy_neg.setEnabled(bool(neg))
         self.btn_copy_neg.setToolTip(f"Exclude: {neg}" if neg else "No negative/exclude tags set for this track")
@@ -290,9 +298,9 @@ class SunoCompanionHUD(QDialog):
             self.lbl_queue_pos.setText(f"Track {self.current_index + 1} / {total}  •  {done_cnt}/{total} Done")
             self.btn_prev.setEnabled(self.current_index > 0)
             self.btn_next.setEnabled(self.current_index < total - 1)
-            self.btn_mark_done.setText("✅ Created (-10 cr) ➔ Next" if self.current_index < total - 1 else "✅ Mark Final Created (-10 cr)")
+            self.btn_mark_done.setText("Created (-10 cr) → Next" if self.current_index < total - 1 else "Mark Final Created (-10 cr)")
         else:
-            self.btn_mark_done.setText("✅ Mark Created (-10 cr)")
+            self.btn_mark_done.setText("Mark Created (-10 cr)")
 
     def update_tracks(self, tracks: List[Dict], start_index: int = 0, on_track_done: Optional[Callable[[Dict], None]] = None):
         self.tracks = tracks or self.tracks
@@ -304,45 +312,48 @@ class SunoCompanionHUD(QDialog):
     def _toggle_on_top(self, checked: bool):
         self._pinned_on_top = checked
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, checked)
-        self.btn_pin.setText("📌 On Top" if checked else "📌 Unpinned")
+        self.btn_pin.setText("On Top" if checked else "Unpinned")
         self.show()
 
     def _flash_btn(self, btn: QPushButton, orig_text: str, copied_text: str = "✓ Copied!"):
         btn.setText(copied_text)
-        QTimer.singleShot(1200, lambda: btn.setText(orig_text))
+        restore = QTimer(btn)  # owned by the button, so closing the window cancels it
+        restore.setSingleShot(True)
+        restore.timeout.connect(lambda: btn.setText(orig_text))
+        restore.start(1200)
 
     def _copy_title(self):
         txt = self.txt_title.text().strip()
         if txt:
             QApplication.clipboard().setText(txt)
-            self._flash_btn(self.btn_copy_title, "1. 📋 Title")
+            self._flash_btn(self.btn_copy_title, "1. Title")
             self.lbl_status.setText(f"✓ Copied Title: {txt[:36]}")
 
     def _copy_style(self):
         txt = self.txt_style.toPlainText().strip()
         if txt:
             QApplication.clipboard().setText(txt)
-            self._flash_btn(self.btn_copy_style, "2. 🎨 Style")
+            self._flash_btn(self.btn_copy_style, "2. Style")
             self.lbl_status.setText(f"✓ Copied Style Prompt ({len(txt)} chars) — paste into Suno!")
 
     def _copy_lyrics(self):
         txt = self.txt_lyrics.toPlainText().strip()
         if txt:
             QApplication.clipboard().setText(txt)
-            self._flash_btn(self.btn_copy_lyrics, "3. ✍️ Copy Full Lyrics")
+            self._flash_btn(self.btn_copy_lyrics, "3. Copy Full Lyrics")
             self.lbl_status.setText("✓ Copied Full Lyrics — click Create in Suno!")
 
     def _copy_negative(self):
         neg = str(self.tracks[self.current_index].get("negative_prompt") or "").strip()
         if neg:
             QApplication.clipboard().setText(neg)
-            self._flash_btn(self.btn_copy_neg, "4. 🚫 Exclude")
+            self._flash_btn(self.btn_copy_neg, "4. Exclude")
             self.lbl_status.setText("✓ Copied Exclude / Negative styles!")
 
     def _open_suno_create(self):
         url = config_manager.get("suno_create_url", "https://suno.com/create") or "https://suno.com/create"
         QDesktopServices.openUrl(QUrl(url))
-        self.lbl_status.setText("🌐 Opened suno.com/create in your logged-in browser!")
+        self.lbl_status.setText("Opened suno.com/create in your logged-in browser!")
 
     def _mark_created_and_next(self):
         track = self.tracks[self.current_index]
@@ -357,7 +368,7 @@ class SunoCompanionHUD(QDialog):
         if self.current_index < len(self.tracks) - 1:
             self.current_index += 1
         self._load_current_track()
-        self.lbl_status.setText(f"✅ Marked Created! Est. credits remaining: ~{remaining:,}")
+        self.lbl_status.setText(f"Marked Created! Est. credits remaining: ~{remaining:,}")
 
     def _prev_track(self):
         if self.current_index > 0:
@@ -371,62 +382,9 @@ class SunoCompanionHUD(QDialog):
 
     def apply_theme(self, theme_or_dark):
         t = get_theme(theme_or_dark)
-        self.theme_key = t.get("id", "obsidian")
-        is_dark = t.get("is_dark", True)
-        bg = t["bg_window"]
-        card = t["bg_card"]
-        inp = t["bg_input"]
-        border = t["border"]
-        pri = t["text_primary"]
-        sec = t["text_secondary"]
-        acc = t["accent"]
-        acc_grad = t["accent_gradient"]
-
-        self.setStyleSheet(f"""
-            QDialog {{ background-color: {bg}; color: {pri}; }}
-            QFrame#hudAccountBar, QFrame#hudQueueFrame {{
-                background-color: {card};
-                border: 1px solid {border};
-                border-radius: 7px;
-            }}
-            QLabel {{ color: {pri}; background: transparent; border: none; }}
-            QLineEdit, QPlainTextEdit {{
-                background-color: {inp};
-                color: {pri};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 4px 6px;
-                font-size: 10.5px;
-            }}
-        """)
-
-        btn_sub = (
-            f"background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 6px; font-weight: 700; font-size: 10.5px; padding: 3px 8px;"
-            if is_dark else
-            "background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 6px; font-weight: 700; font-size: 10.5px; padding: 3px 8px;"
-        )
-        for b in [self.btn_pin, self.btn_prev, self.btn_next, self.btn_copy_title, self.btn_copy_neg]:
-            b.setStyleSheet(btn_sub)
-
-        self.btn_copy_style.setStyleSheet(
-            f"background: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-            if is_dark else
-            "background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-        )
-        self.btn_copy_lyrics.setStyleSheet(
-            f"background: {acc_grad}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 6px; font-weight: 800; font-size: 11px;"
-        )
-        self.btn_open_suno.setStyleSheet(
-            "background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-            if is_dark else
-            "background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-        )
-        self.btn_mark_done.setStyleSheet(
-            "background: #065f46; color: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-            if is_dark else
-            "background: #16a34a; color: #ffffff; border: 1px solid #15803d; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-        )
-        self.lbl_style_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_lyrics_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {acc};")
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self._refresh_account_strip()

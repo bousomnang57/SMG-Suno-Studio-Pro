@@ -1,10 +1,10 @@
 ; Script generated for Inno Setup 7
-; SMG Suno Studio Pro v3.0.0 — Global Music Studio Windows Installer
+; SMG Suno Studio Pro v3.2.0 — Global Music Studio Windows Installer
 ; Hardened for zero-error installation & upgrade on ANY Windows 10/11 (x64) PC
 ; Includes bundled VC++ DLLs, SciPy/NumPy/SoundFile/FFmpeg, Chromium WebEngine, Khmer Fonts & .smgsong Association
 
 #define MyAppName "SMG Suno Studio Pro"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.2.0"
 #define MyAppPublisher "SMG Studio"
 #define MyAppExeName "SMG Suno Studio Pro.exe"
 #define MyAppId "{{C287895A-8E41-432D-8C56-9D3A4B8E17F0}"
@@ -27,12 +27,11 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=dist_installer
-OutputBaseFilename=SMG_Suno_Studio_Pro_v3.0.0_Setup
+OutputBaseFilename=SMG_Suno_Studio_Pro_v{#MyAppVersion}_Setup
 SetupIconFile=assets\logo.ico
 UninstallDisplayIcon={app}\assets\logo.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
-LZMAUseSeparateProcess=yes
 SetupLogging=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
@@ -91,6 +90,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 [Run]
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#MyAppName}} v{#MyAppVersion}"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+; Clean any runtime caches inside {app} on uninstall while preserving user projects/vault in %USERPROFILE%\.lyric_ai_writer
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\__pycache__"
+
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
@@ -100,4 +104,5 @@ begin
   { Ensure no background Chromium QtWebEngineProcess or older app instance locks DLLs during upgrade on other PCs }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "SMG Suno Studio Pro.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "QtWebEngineProcess.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(600);
 end;

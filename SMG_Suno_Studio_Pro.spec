@@ -1,8 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller Production Spec for SMG Suno Studio Pro v3.0.0
+PyInstaller Production Spec for SMG Suno Studio Pro v3.2.0
 Hardened for zero-error standalone execution on ANY Windows 10/11 (x64) PC:
-- Bundles all app.* modules (New Smooth Human Voice Studio, Pro Mastering Suite, 3-Website Isolated Multi-Account Switcher, UploadReadyVault, DistroAutoFillBuilder, Suno Official Watch)
+- Bundles all app.* modules (Modular Mastering Presets/Workers, Replace Pro 5-Feature Suite, Post-Replace Vocal Silk Master, Pro Song Title Engine, Mode 7 YouTube 11-Channel Safe Guard, UploadReadyVault, DistroAutoFillBuilder)
 - Bundles PyQt6 QtWidgets, QtGui, QtCore, QtSvg, QtMultimedia + QtWebEngine (Chromium QtWebEngineProcess.exe, icudtl.dat, pak, locales)
 - Bundles NumPy + SciPy (signal, ndimage, fft, interpolate + OpenBLAS DLLs), Pillow (PIL), fpdf2, edge_tts/aiohttp, requests, imageio_ffmpeg, soundfile (libsndfile DLLs), mutagen, pywin32
 - Bundles certifi CA certificates for resilient HTTPS/Gemini/Auto-Updater calls
@@ -161,9 +161,26 @@ hiddenimports = [
     'numpy',
     'scipy',
     'scipy.signal',
-    # Synced Lyrics (Export ▸ Lyrics ▸ Synced Lyrics from Audio): imported lazily
+    # Synced Lyrics & Modular Mastering / Replace Pro / Batch Title / Distro Engines
     'app.lyric_sync_engine',
     'app.ui.lyric_sync_dialog',
+    'app.mastering_presets',
+    'app.ui.mastering_workers',
+    'app.audio_mastering_engine',
+    'app.voice_replacer_engine',
+    'app.fl_deep_mastering_dsp',
+    'app.dsp_fast_kernels',
+    'app.mastering_pro_suite',
+    'app.anti_cliche_engine',
+    'app.distro_packager',
+    'app.upload_ready_vault',
+    'app.release_disclosure',
+    'app.daw_session_pack',
+    'app.account_profile_manager',
+    'app.studio_deep_features',
+    'app.video_visualizer_engine',
+    'app.cover_art_generator',
+    'app.music_bg_feed',
     'faster_whisper', 'faster_whisper.transcribe', 'faster_whisper.utils',
     'ctranslate2', 'tokenizers', 'huggingface_hub', 'av',
     'scipy.ndimage',
@@ -197,11 +214,20 @@ hiddenimports = [
     'winsound',
 
     # Standard Library Modules Used Dynamically
+    'asyncio',
+    'base64',
+    'colorsys',
+    'ctypes',
+    'importlib',
     'json',
     'wave',
     'struct',
     'math',
+    'shutil',
+    'tempfile',
     'threading',
+    'traceback',
+    'unicodedata',
     'pathlib',
     'hashlib',
     'hmac',

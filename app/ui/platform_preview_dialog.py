@@ -11,11 +11,12 @@ from PyQt6.QtWidgets import (
 )
 
 from app import platform_preview as pp
+from app.ui.ui_kit import set_role
 
 STATUS_COLORS = {
-    "down": QColor(245, 158, 11, 60),    # amber: loudness thrown away
-    "quiet": QColor(59, 130, 246, 55),   # blue: plays quieter than other songs
-    "ok": QColor(16, 185, 129, 45),      # green
+    "down": QColor(245, 158, 11, 34),    # amber: loudness thrown away
+    "quiet": QColor(59, 130, 246, 34),   # blue: plays quieter than other songs
+    "ok": QColor(16, 185, 129, 30),      # green
     "info": QColor(0, 0, 0, 0),
 }
 
@@ -57,7 +58,7 @@ class PlatformPreviewDialog(QDialog):
         lay.setSpacing(8)
 
         title = QLabel("How this master plays on each platform")
-        title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        set_role(title, "title")
         lay.addWidget(title)
         self.lbl_files = QLabel("Measuring loudness…")
         self.lbl_files.setWordWrap(True)
@@ -70,7 +71,6 @@ class PlatformPreviewDialog(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         hh = self.table.horizontalHeader()
-        hh.setStyleSheet("QHeaderView::section { font-weight: 600; font-size: 12px; }")
         for c in range(len(self.COLS)):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -94,13 +94,13 @@ class PlatformPreviewDialog(QDialog):
             "normalization off and platforms change them over time."
         )
         foot.setWordWrap(True)
-        foot.setStyleSheet("font-size: 11px;")
+        set_role(foot, "hint")
         lay.addWidget(foot)
 
         row = QHBoxLayout()
-        self.btn_listen_master = QPushButton("🎧 Listen: Master")
+        self.btn_listen_master = QPushButton("Listen: Master")
         self.btn_listen_master.clicked.connect(lambda: self._do_listen(True))
-        self.btn_listen_original = QPushButton("🎧 Listen: Original")
+        self.btn_listen_original = QPushButton("Listen: Original")
         self.btn_listen_original.clicked.connect(lambda: self._do_listen(False))
         for b in (self.btn_listen_master, self.btn_listen_original):
             b.setFixedHeight(30)
@@ -129,7 +129,7 @@ class PlatformPreviewDialog(QDialog):
         self.worker = None
 
     def _on_failed(self, err: str):
-        self.lbl_files.setText(f"⚠ Couldn't measure the file: {err}")
+        self.lbl_files.setText(f"Couldn't measure the file: {err}")
 
     def _on_done(self, res: Dict):
         self.result = res
@@ -173,8 +173,8 @@ class PlatformPreviewDialog(QDialog):
     def _update_listen_buttons(self):
         p = self._selected_platform()
         ready = self.result is not None and self._listen is not None
-        self.btn_listen_master.setText(f"🎧 Master on {p.name}")
-        self.btn_listen_original.setText(f"🎧 Original on {p.name}")
+        self.btn_listen_master.setText(f"Master on {p.name}")
+        self.btn_listen_original.setText(f"Original on {p.name}")
         self.btn_listen_master.setEnabled(ready)
         self.btn_listen_original.setEnabled(ready and bool(self.result and self.result.get("original")))
 

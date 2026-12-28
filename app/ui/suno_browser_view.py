@@ -32,6 +32,7 @@ from app.account_profile_manager import (
 from app.config import config_manager
 from app.distro_packager import _CHORD_TAG_RE
 from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 SUNO_MORE_OPTION_PRESETS: Dict[str, Dict[str, object]] = {
@@ -148,6 +149,14 @@ class SunoBrowserView(QWidget):
     def _profile_dir(self, slot_name_or_id: str) -> Path:
         return self.account_store.profile_dir(slot_name_or_id)
 
+    BUTTON_ICONS = {
+        "btn_toggle_dock": "panel_left", "btn_account_add": "plus", "btn_nav_reload": "reload", "btn_download_link": "download",
+        "btn_float_hud": "window", "btn_nav_tools": "more", "btn_fullscreen": "focus", "btn_sync_from_studio": "reload",
+        "btn_autofill_all": "refine", "btn_paste_quick_dl": "copy", "btn_quick_dl": "download", "btn_open_full_dl": "search",
+        "btn_open_dl_folder": "folder", "btn_load_dl_to_editor": "editor", "btn_load_dl_to_master": "master",
+        "btn_send_all_dl_to_master": "master",
+    }
+
     def _init_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 4, 6, 6)
@@ -155,26 +164,24 @@ class SunoBrowserView(QWidget):
 
         # ── 1. Top Browser & Account Navigation Bar ──
         self.nav_bar = QFrame()
-        self.nav_bar.setObjectName("sunoNavBar")
-        self.nav_bar.setFixedHeight(36)
+        set_role(self.nav_bar, "panel")
+        self.nav_bar.setFixedHeight(42)
         nav = QHBoxLayout(self.nav_bar)
         nav.setContentsMargins(8, 3, 8, 3)
         nav.setSpacing(6)
 
-        self.btn_toggle_dock = QPushButton("◀ Dock")
+        self.btn_toggle_dock = QPushButton()
+        set_kind(self.btn_toggle_dock, "icon")
         self.btn_toggle_dock.setCheckable(True)
         self.btn_toggle_dock.setChecked(True)
-        self.btn_toggle_dock.setFixedHeight(26)
+        self.btn_toggle_dock.setFixedHeight(28)
         self.btn_toggle_dock.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_dock.setToolTip("Show / Hide Left Song & Queue Control Dock")
+        self.btn_toggle_dock.setToolTip("Show or hide the song panel")
         self.btn_toggle_dock.clicked.connect(self._toggle_left_dock)
         nav.addWidget(self.btn_toggle_dock)
 
-        self.lbl_acct = QLabel("👤")
-        nav.addWidget(self.lbl_acct)
-
-        self.combo_account = QComboBox()
-        self.combo_account.setFixedHeight(26)
+        self.combo_account = PlainCombo()
+        self.combo_account.setFixedHeight(28)
         self.combo_account.setMinimumWidth(88)
         self.combo_account.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_account.setMinimumContentsLength(6)
@@ -182,70 +189,77 @@ class SunoBrowserView(QWidget):
         self.combo_account.currentIndexChanged.connect(self._on_account_combo_changed)
         nav.addWidget(self.combo_account)
 
-        self.btn_account_add = QPushButton("＋")
-        self.btn_account_add.setFixedSize(26, 26)
+        self.btn_account_add = QPushButton()
+        set_kind(self.btn_account_add, "icon")
+        self.btn_account_add.setFixedSize(28, 28)
         self.btn_account_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_account_add.setToolTip("Add new isolated Suno account profile")
         self.btn_account_add.clicked.connect(self._prompt_add_account)
         nav.addWidget(self.btn_account_add)
 
-        self.btn_nav_create = QPushButton("🎵 Create")
-        self.btn_nav_create.setFixedHeight(26)
+        self.btn_nav_create = QPushButton("Create")
+        set_kind(self.btn_nav_create, "ghost")
+        self.btn_nav_create.setFixedHeight(32)
         self.btn_nav_create.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_create.setToolTip("Navigate to https://suno.com/create")
         self.btn_nav_create.clicked.connect(lambda: self.navigate_to("https://suno.com/create"))
         nav.addWidget(self.btn_nav_create)
 
-        self.btn_nav_library = QPushButton("📚 Library")
-        self.btn_nav_library.setFixedHeight(26)
+        self.btn_nav_library = QPushButton("Library")
+        set_kind(self.btn_nav_library, "ghost")
+        self.btn_nav_library.setFixedHeight(32)
         self.btn_nav_library.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_library.setToolTip("Navigate to https://suno.com/me")
         self.btn_nav_library.clicked.connect(lambda: self.navigate_to("https://suno.com/me"))
         nav.addWidget(self.btn_nav_library)
 
-        self.btn_nav_reload = QPushButton("🔄")
-        self.btn_nav_reload.setFixedSize(28, 26)
+        self.btn_nav_reload = QPushButton()
+        set_kind(self.btn_nav_reload, "icon")
+        self.btn_nav_reload.setFixedSize(28, 28)
         self.btn_nav_reload.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_reload.setToolTip("Reload current Suno page")
         self.btn_nav_reload.clicked.connect(self._reload_page)
         nav.addWidget(self.btn_nav_reload)
 
         self.txt_url = QLineEdit("https://suno.com/create")
-        self.txt_url.setFixedHeight(26)
+        self.txt_url.setFixedHeight(28)
         self.txt_url.setMinimumWidth(90)
         self.txt_url.returnPressed.connect(lambda: self.navigate_to(self.txt_url.text().strip()))
         nav.addWidget(self.txt_url, stretch=1)
 
-        self.btn_download_link = QPushButton("📥 Link DL")
-        self.btn_download_link.setFixedHeight(26)
+        self.btn_download_link = QPushButton("Download")
+        set_kind(self.btn_download_link, "ghost")
+        self.btn_download_link.setFixedHeight(32)
         self.btn_download_link.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_link.setToolTip("Download Suno song by link (MP3, MP4 Video, Cover Art) [Ctrl+Shift+D]")
         self.btn_download_link.clicked.connect(lambda: self.open_link_downloader_requested.emit(self.txt_url.text() if "song/" in self.txt_url.text() else ""))
         nav.addWidget(self.btn_download_link)
 
-        self.btn_float_hud = QPushButton("📌 HUD")
-        self.btn_float_hud.setFixedHeight(26)
+        self.btn_float_hud = QPushButton("HUD")
+        set_kind(self.btn_float_hud, "ghost")
+        self.btn_float_hud.setFixedHeight(32)
         self.btn_float_hud.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_float_hud.setToolTip("Pop out Always-On-Top Floating Quick-Paste HUD [Ctrl+U]")
         self.btn_float_hud.clicked.connect(self.open_floating_hud_requested.emit)
         nav.addWidget(self.btn_float_hud)
 
         # Grouped Secondary Browser & Account Menu (Plan, Rename/Delete Account, Zoom, External Browser)
-        self.btn_nav_tools = QPushButton("🧰 ▾")
-        self.btn_nav_tools.setFixedHeight(26)
+        self.btn_nav_tools = QPushButton()
+        set_kind(self.btn_nav_tools, "icon")
+        self.btn_nav_tools.setFixedHeight(28)
         self.btn_nav_tools.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_tools.setToolTip("Browser Tools: Suno Plan, Account Rename/Delete, Page Zoom & External Browser")
         nav_tools_menu = QMenu(self)
 
-        act_plan = nav_tools_menu.addAction("💳 Open Suno Plan / Credits (suno.com/account)")
+        act_plan = nav_tools_menu.addAction("Suno plan and credits")
         act_plan.triggered.connect(lambda: self.navigate_to("https://suno.com/account"))
-        act_ext = nav_tools_menu.addAction("↗ Open Current Page in External Browser")
+        act_ext = nav_tools_menu.addAction("Open page in your browser")
         act_ext.triggered.connect(self._open_external_browser)
         nav_tools_menu.addSeparator()
 
-        act_ren = nav_tools_menu.addAction("✎ Rename Current Suno Account")
+        act_ren = nav_tools_menu.addAction("Rename this account…")
         act_ren.triggered.connect(self._prompt_rename_account)
-        self.act_account_delete = nav_tools_menu.addAction("🗑 Delete Current Suno Account")
+        self.act_account_delete = nav_tools_menu.addAction("Delete this account…")
         self.act_account_delete.triggered.connect(self._prompt_delete_account)
         nav_tools_menu.addSeparator()
 
@@ -255,22 +269,24 @@ class SunoBrowserView(QWidget):
         zoom_row.setSpacing(6)
         zoom_row.addWidget(QLabel("Zoom:"))
         self.btn_zoom_out = QPushButton("-")
-        self.btn_zoom_out.setFixedSize(26, 24)
+        set_kind(self.btn_zoom_out, "icon")
+        self.btn_zoom_out.setFixedSize(28, 28)
         self.btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_zoom_out.clicked.connect(lambda: self._adjust_zoom(-0.1))
         zoom_row.addWidget(self.btn_zoom_out)
         self.lbl_zoom = QLabel("100%")
         self.lbl_zoom.setFixedWidth(40)
         self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_zoom.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(self.lbl_zoom, "value")
         zoom_row.addWidget(self.lbl_zoom)
         self.btn_zoom_in = QPushButton("+")
-        self.btn_zoom_in.setFixedSize(26, 24)
+        set_kind(self.btn_zoom_in, "icon")
+        self.btn_zoom_in.setFixedSize(28, 28)
         self.btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_zoom_in.clicked.connect(lambda: self._adjust_zoom(0.1))
         zoom_row.addWidget(self.btn_zoom_in)
         btn_zoom_reset = QPushButton("100%")
-        btn_zoom_reset.setFixedHeight(24)
+        btn_zoom_reset.setFixedHeight(28)
         btn_zoom_reset.clicked.connect(lambda: self._adjust_zoom(1.0 - self._zoom_factor))
         zoom_row.addWidget(btn_zoom_reset)
         zoom_action = QWidgetAction(self)
@@ -286,8 +302,9 @@ class SunoBrowserView(QWidget):
         self.btn_open_ext = None
         self._rebuild_account_combo()
 
-        self.btn_fullscreen = QPushButton("⛶ Full")
-        self.btn_fullscreen.setFixedHeight(26)
+        self.btn_fullscreen = QPushButton("Full Screen")
+        set_kind(self.btn_fullscreen, "ghost")
+        self.btn_fullscreen.setFixedHeight(32)
         self.btn_fullscreen.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fullscreen.setToolTip("Toggle Full Screen for Suno website (Press F11 or Esc to exit)")
         self.btn_fullscreen.clicked.connect(self._toggle_fullscreen_view)
@@ -300,8 +317,8 @@ class SunoBrowserView(QWidget):
 
         # Left Dock Card (Pinned Header + Scrollable Body so 100% of fields & More Options fit cleanly on 720p screens)
         self.dock_card = QFrame()
-        self.dock_card.setObjectName("sunoDockCard")
-        self.dock_card.setMinimumWidth(290)
+        set_role(self.dock_card, "panel")
+        self.dock_card.setMinimumWidth(320)
         self.dock_card.setMaximumWidth(430)
         dock_outer = QVBoxLayout(self.dock_card)
         dock_outer.setContentsMargins(6, 5, 6, 5)
@@ -311,7 +328,7 @@ class SunoBrowserView(QWidget):
         self.dock_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.dock_scroll.setWidgetResizable(True)
         self.dock_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.dock_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        set_role(self.dock_scroll, "clear")
         dock_scroll_content = QWidget()
         d_layout = QVBoxLayout(dock_scroll_content)
         d_layout.setContentsMargins(2, 0, 4, 2)
@@ -320,12 +337,13 @@ class SunoBrowserView(QWidget):
         # Source & Queue Header
         src_row = QHBoxLayout()
         src_row.setSpacing(4)
-        self.lbl_source_mode = QLabel("🎵 Active Studio Song")
-        self.lbl_source_mode.setStyleSheet("font-size: 11.5px; font-weight: 800;")
+        self.lbl_source_mode = QLabel("Current song")
+        set_role(self.lbl_source_mode, "section")
         src_row.addWidget(self.lbl_source_mode, stretch=1)
 
-        self.btn_sync_from_studio = QPushButton("🔄 Sync Studio")
-        self.btn_sync_from_studio.setFixedHeight(22)
+        self.btn_sync_from_studio = QPushButton("Sync")
+        set_kind(self.btn_sync_from_studio, "small")
+        self.btn_sync_from_studio.setFixedHeight(28)
         self.btn_sync_from_studio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sync_from_studio.setToolTip("Pull latest song or Batch Queue from Studio views")
         self.btn_sync_from_studio.clicked.connect(self.pull_from_studio_requested.emit)
@@ -334,12 +352,12 @@ class SunoBrowserView(QWidget):
 
         self.lbl_account_credits = QLabel("")
         self.lbl_account_credits.setWordWrap(True)
-        self.lbl_account_credits.setStyleSheet("font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 5px;")
+        set_role(self.lbl_account_credits, "badge")
         d_layout.addWidget(self.lbl_account_credits)
 
         # Queue Navigation Bar (Prev / Pos / Next + Direct Track Selector with Auto-Save)
         self.queue_nav_frame = QFrame()
-        self.queue_nav_frame.setObjectName("sunoQueueNavFrame")
+        set_role(self.queue_nav_frame, "clear")
         qn_outer = QVBoxLayout(self.queue_nav_frame)
         qn_outer.setContentsMargins(4, 3, 4, 3)
         qn_outer.setSpacing(3)
@@ -348,35 +366,38 @@ class SunoBrowserView(QWidget):
         qn_layout.setContentsMargins(0, 0, 0, 0)
         qn_layout.setSpacing(4)
 
-        self.btn_prev = QPushButton("◀ Prev")
-        self.btn_prev.setFixedHeight(22)
+        self.btn_prev = QPushButton("Previous")
+        set_kind(self.btn_prev, "small")
+        self.btn_prev.setFixedHeight(28)
         self.btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_prev.clicked.connect(self._prev_track)
         qn_layout.addWidget(self.btn_prev)
 
         self.lbl_queue_pos = QLabel("Track 1 / 1")
         self.lbl_queue_pos.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_queue_pos.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(self.lbl_queue_pos, "value")
         qn_layout.addWidget(self.lbl_queue_pos, stretch=1)
 
-        self.btn_next = QPushButton("Next ▶")
-        self.btn_next.setFixedHeight(22)
+        self.btn_next = QPushButton("Next")
+        set_kind(self.btn_next, "small")
+        self.btn_next.setFixedHeight(28)
         self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_next.clicked.connect(self._next_track)
         qn_layout.addWidget(self.btn_next)
         qn_outer.addLayout(qn_layout)
 
-        self.combo_track_select = QComboBox()
-        self.combo_track_select.setFixedHeight(22)
+        self.combo_track_select = PlainCombo()
+        self.combo_track_select.setFixedHeight(28)
         self.combo_track_select.setToolTip("Select any track in the queue (auto-saves edits on switch)")
         self.combo_track_select.currentIndexChanged.connect(self._on_track_selector_changed)
         qn_outer.addWidget(self.combo_track_select)
         d_layout.addWidget(self.queue_nav_frame)
 
         # Primary 1-Click Auto-Fill All Button
-        self._autofill_all_btn_label = "⚡ Auto-Fill All (Title + Style + Lyrics)"
+        self._autofill_all_btn_label = "Auto-fill all fields"
         self.btn_autofill_all = QPushButton(self._autofill_all_btn_label)
-        self.btn_autofill_all.setFixedHeight(32)
+        set_kind(self.btn_autofill_all, "primary")
+        self.btn_autofill_all.setFixedHeight(36)
         self.btn_autofill_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_all.setToolTip("Automatically switch Suno to Custom mode and auto-fill Title, Style, Clean Lyrics, Exclude & More Options (fill-only, does NOT click Create)")
         self.btn_autofill_all.clicked.connect(lambda: self.autofill_all_to_suno(False))
@@ -385,7 +406,9 @@ class SunoBrowserView(QWidget):
         # Editable Title Field
         t_row = QHBoxLayout()
         t_row.setSpacing(4)
-        t_row.addWidget(QLabel("Title:"))
+        lbl_title = QLabel("Title")
+        set_role(lbl_title, "field")
+        t_row.addWidget(lbl_title)
         self.txt_title = QLineEdit()
         self.txt_title.setPlaceholderText("Song Title...")
         self.txt_title.textChanged.connect(self._on_track_field_edited)
@@ -395,49 +418,48 @@ class SunoBrowserView(QWidget):
         # Style Header + Auto-Fit Guard
         st_hdr = QHBoxLayout()
         st_hdr.setSpacing(3)
-        self.lbl_style_tag = QLabel("Style:")
-        self.lbl_style_tag.setStyleSheet("font-size: 10px; font-weight: 700;")
+        self.lbl_style_tag = QLabel("Style")
+        set_role(self.lbl_style_tag, "field")
         st_hdr.addWidget(self.lbl_style_tag)
         st_hdr.addStretch(1)
 
-        self.chk_human_vocal_style = QCheckBox("🎙️ Human")
-        self.chk_human_vocal_style.setChecked(True)
-        self.chk_human_vocal_style.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.chk_human_vocal_style.setToolTip("Automatically enrich Style Prompt with organic human studio vocal cues (Neumann U47, Neve 1073 warmth, natural breath, live pocket) before Auto-Fill")
-        st_hdr.addWidget(self.chk_human_vocal_style)
-
-        self.chk_auto_fit_style = QCheckBox("✂️ Fit")
-        self.chk_auto_fit_style.setChecked(True)
-        self.chk_auto_fit_style.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.chk_auto_fit_style.setToolTip("Automatically deduplicate & trim Style Prompt to your Suno engine character limit before injecting")
-        st_hdr.addWidget(self.chk_auto_fit_style)
-
         self.lbl_style_chars = QLabel("0/1000")
-        self.lbl_style_chars.setStyleSheet("font-size: 11px; font-weight: 800;")
+        set_role(self.lbl_style_chars, "hint")
         st_hdr.addWidget(self.lbl_style_chars)
         d_layout.addLayout(st_hdr)
 
         self.txt_style = QPlainTextEdit()
         self.txt_style.setPlaceholderText("Suno style tags, genre, BPM, vocal delivery...")
-        self.txt_style.setFixedHeight(48)
+        self.txt_style.setFixedHeight(62)
         self.txt_style.textChanged.connect(self._update_char_counts)
         self.txt_style.textChanged.connect(self._on_track_field_edited)
         d_layout.addWidget(self.txt_style)
+        style_checks = QHBoxLayout()
+        self.chk_human_vocal_style = QCheckBox("Human vocal")
+        self.chk_human_vocal_style.setChecked(True)
+        self.chk_human_vocal_style.setToolTip("Automatically enrich Style Prompt with organic human studio vocal cues (Neumann U47, Neve 1073 warmth, natural breath, live pocket) before Auto-Fill")
+        style_checks.addWidget(self.chk_human_vocal_style)
+
+        self.chk_auto_fit_style = QCheckBox("Fit limit")
+        self.chk_auto_fit_style.setChecked(True)
+        self.chk_auto_fit_style.setToolTip("Automatically deduplicate & trim Style Prompt to your Suno engine character limit before injecting")
+        style_checks.addWidget(self.chk_auto_fit_style)
+        style_checks.addStretch(1)
+        d_layout.addLayout(style_checks)
 
         # Lyrics Header & Box
         ly_hdr = QHBoxLayout()
         ly_hdr.setSpacing(3)
-        self.lbl_lyrics_tag = QLabel("Lyrics ([Tags]):")
-        self.lbl_lyrics_tag.setStyleSheet("font-size: 10px; font-weight: 700;")
+        self.lbl_lyrics_tag = QLabel("Lyrics")
+        set_role(self.lbl_lyrics_tag, "field")
         ly_hdr.addWidget(self.lbl_lyrics_tag)
         ly_hdr.addStretch(1)
-        self.chk_clean_suno_lyrics = QCheckBox("🧹 Strip Chords")
+        self.chk_clean_suno_lyrics = QCheckBox("No chords")
         self.chk_clean_suno_lyrics.setChecked(True)
-        self.chk_clean_suno_lyrics.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_clean_suno_lyrics.setToolTip("Automatically strip [Style: ...], [Title: ...] headers and inline [Am]/[F] chord tags before sending to Suno")
         ly_hdr.addWidget(self.chk_clean_suno_lyrics)
         self.lbl_lyrics_meta = QLabel("0 lines")
-        self.lbl_lyrics_meta.setStyleSheet("font-size: 11px; font-weight: 700;")
+        set_role(self.lbl_lyrics_meta, "hint")
         ly_hdr.addWidget(self.lbl_lyrics_meta)
         d_layout.addLayout(ly_hdr)
 
@@ -457,39 +479,40 @@ class SunoBrowserView(QWidget):
 
         # Collapsible Suno "More Options" Preset & Auto-Fill Panel
         self.more_opts_frame = QFrame()
-        self.more_opts_frame.setObjectName("sunoMoreOptionsFrame")
+        set_role(self.more_opts_frame, "subpanel")
         mo_layout = QVBoxLayout(self.more_opts_frame)
         mo_layout.setContentsMargins(6, 4, 6, 4)
         mo_layout.setSpacing(4)
 
         mo_hdr = QHBoxLayout()
         mo_hdr.setSpacing(3)
-        self.btn_toggle_more_opts = QPushButton("▸ Options")
-        self.btn_toggle_more_opts.setFixedHeight(22)
+        self.btn_toggle_more_opts = QPushButton("Options ▾")
+        set_kind(self.btn_toggle_more_opts, "ghost")
+        self.btn_toggle_more_opts.setFixedHeight(32)
         self.btn_toggle_more_opts.setCheckable(True)
         self.btn_toggle_more_opts.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_more_opts.setToolTip("Expand Suno More Options (Vocal Gender, Duration, Max Mode, Weirdness, Style Influence, Variety, Personalize)")
         self.btn_toggle_more_opts.toggled.connect(self._toggle_more_options_body)
         mo_hdr.addWidget(self.btn_toggle_more_opts)
 
-        self.combo_more_preset = QComboBox()
+        self.combo_more_preset = PlainCombo()
         self.combo_more_preset.addItems(list(SUNO_MORE_OPTION_PRESETS.keys()) + ["Custom"])
         self.combo_more_preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_more_preset.setMinimumContentsLength(6)
-        self.combo_more_preset.setFixedHeight(22)
+        self.combo_more_preset.setFixedHeight(28)
         self.combo_more_preset.currentTextChanged.connect(self._on_more_preset_changed)
         mo_hdr.addWidget(self.combo_more_preset, stretch=1)
 
-        self.btn_recommend_more_opts = QPushButton("✨ Auto")
-        self.btn_recommend_more_opts.setFixedHeight(22)
+        self.btn_recommend_more_opts = QPushButton("Auto")
+        set_kind(self.btn_recommend_more_opts, "small")
+        self.btn_recommend_more_opts.setFixedHeight(28)
         self.btn_recommend_more_opts.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_recommend_more_opts.setToolTip("Smart-recommend Vocal Gender, Duration, Max Mode, Weirdness, Style Influence & Variety from current song Style/Lyrics")
         self.btn_recommend_more_opts.clicked.connect(self.recommend_more_options_for_song)
         mo_hdr.addWidget(self.btn_recommend_more_opts)
 
-        self.chk_include_more_opts = QCheckBox("+Fill")
+        self.chk_include_more_opts = QCheckBox("Fill too")
         self.chk_include_more_opts.setChecked(True)
-        self.chk_include_more_opts.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_include_more_opts.setToolTip("Automatically expand & inject Suno More Options during Auto-Fill All")
         self.chk_include_more_opts.toggled.connect(self._save_more_options_state)
         mo_hdr.addWidget(self.chk_include_more_opts)
@@ -501,40 +524,41 @@ class SunoBrowserView(QWidget):
         mob_grid.setContentsMargins(0, 2, 0, 2)
         mob_grid.setSpacing(4)
 
-        self.combo_vocal_gender = QComboBox()
+        self.combo_vocal_gender = PlainCombo()
         self.combo_vocal_gender.addItems(["Auto", "Male", "Female"])
-        self.combo_duration = QComboBox()
+        self.combo_duration = PlainCombo()
         self.combo_duration.addItems(["Auto", "2:00", "2:30", "3:00", "3:30", "4:00"])
-        self.combo_max_mode = QComboBox()
+        self.combo_max_mode = PlainCombo()
         self.combo_max_mode.addItems(["Off", "On"])
-        self.combo_weirdness = QComboBox()
+        self.combo_weirdness = PlainCombo()
         self.combo_weirdness.addItems(["10%", "20%", "25%", "30%", "35%", "40%", "50%", "60%", "75%"])
-        self.combo_style_inf = QComboBox()
+        self.combo_style_inf = PlainCombo()
         self.combo_style_inf.addItems(["40%", "50%", "60%", "70%", "75%", "80%", "90%"])
-        self.combo_variety = QComboBox()
+        self.combo_variety = PlainCombo()
         self.combo_variety.addItems(["Tight", "Normal", "Balanced", "High"])
-        self.combo_personalize = QComboBox()
+        self.combo_personalize = PlainCombo()
         self.combo_personalize.addItems(["Off", "On"])
 
         more_pairs = [
-            ("Vocal:", self.combo_vocal_gender, 0, 0),
-            ("Duration:", self.combo_duration, 0, 2),
-            ("Max Mode:", self.combo_max_mode, 1, 0),
-            ("Weird:", self.combo_weirdness, 1, 2),
-            ("Style Inf:", self.combo_style_inf, 2, 0),
-            ("Variety:", self.combo_variety, 2, 2),
-            ("My Taste:", self.combo_personalize, 3, 0),
+            ("Vocal", self.combo_vocal_gender, 0, 0),
+            ("Length", self.combo_duration, 0, 2),
+            ("Max mode", self.combo_max_mode, 1, 0),
+            ("Weirdness", self.combo_weirdness, 1, 2),
+            ("Style weight", self.combo_style_inf, 2, 0),
+            ("Variety", self.combo_variety, 2, 2),
+            ("My taste", self.combo_personalize, 3, 0),
         ]
         for lbl_txt, cb, r, c in more_pairs:
             lbl = QLabel(lbl_txt)
-            lbl.setStyleSheet("font-size: 11px; font-weight: 700;")
-            cb.setFixedHeight(22)
+            set_role(lbl, "field")
+            cb.setFixedHeight(28)
             cb.currentTextChanged.connect(self._on_more_option_edited)
             mob_grid.addWidget(lbl, r, c)
             mob_grid.addWidget(cb, r, c + 1)
 
-        self.btn_fill_options = QPushButton("5. ⚙️ Inject Options")
-        self.btn_fill_options.setFixedHeight(22)
+        self.btn_fill_options = QPushButton("Fill options")
+        set_kind(self.btn_fill_options, "small")
+        self.btn_fill_options.setFixedHeight(28)
         self.btn_fill_options.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fill_options.setToolTip("Expand Suno More Options and inject Vocal Gender, Duration, Max Mode, Weirdness, Style Influence, Variety & Personalize")
         self.btn_fill_options.clicked.connect(lambda: self._inject_single_field("options"))
@@ -548,24 +572,24 @@ class SunoBrowserView(QWidget):
         field_done_row = QHBoxLayout()
         field_done_row.setSpacing(4)
 
-        self.btn_fill_single = QPushButton("🧩 Fill Field ▾")
-        self.btn_fill_single.setFixedHeight(26)
+        self.btn_fill_single = QPushButton("Fill one field ▾")
+        self.btn_fill_single.setFixedHeight(32)
         self.btn_fill_single.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fill_single.setToolTip("Inject or copy a single field (Title, Style, Lyrics, Exclude, Options, Lyricist ↑, or Clicked Box)")
         fill_menu = QMenu(self)
-        act_t = QAction("1. 📋 Inject Title", self)
+        act_t = QAction("Title", self)
         act_t.triggered.connect(lambda: self._inject_single_field("title"))
-        act_s = QAction("2. 🎨 Inject Style", self)
+        act_s = QAction("Style", self)
         act_s.triggered.connect(lambda: self._inject_single_field("style"))
-        act_l = QAction("3. ✍️ Inject Lyrics", self)
+        act_l = QAction("Lyrics", self)
         act_l.triggered.connect(lambda: self._inject_single_field("lyrics"))
-        act_n = QAction("4. 🚫 Inject Exclude Tags", self)
+        act_n = QAction("Exclude styles", self)
         act_n.triggered.connect(lambda: self._inject_single_field("negative"))
-        act_o = QAction("5. ⚙️ Inject More Options", self)
+        act_o = QAction("Options", self)
         act_o.triggered.connect(lambda: self._inject_single_field("options"))
-        act_lyr = QAction("✨ Lyricist ↑ Generate", self)
+        act_lyr = QAction("Write lyrics with Suno Lyricist", self)
         act_lyr.triggered.connect(self.trigger_suno_lyricist_generate)
-        act_foc = QAction("🎯 Paste into Clicked Box", self)
+        act_foc = QAction("Paste into the clicked box", self)
         act_foc.triggered.connect(lambda: self._inject_single_field("focused"))
         for act in (act_t, act_s, act_l, act_n, act_o):
             fill_menu.addAction(act)
@@ -583,8 +607,8 @@ class SunoBrowserView(QWidget):
         self.btn_lyricist_gen = None
         self.btn_fill_focused = None
 
-        self.btn_mark_done = QPushButton("✅ Done ➔ Next")
-        self.btn_mark_done.setFixedHeight(26)
+        self.btn_mark_done = QPushButton("Done, next song")
+        self.btn_mark_done.setFixedHeight(32)
         self.btn_mark_done.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mark_done.setToolTip("Mark current song created in Studio and advance to the next track")
         self.btn_mark_done.clicked.connect(self._mark_created_and_next)
@@ -593,7 +617,7 @@ class SunoBrowserView(QWidget):
 
         # Smart Download Manager Bar
         self.download_frame = QFrame()
-        self.download_frame.setObjectName("sunoDownloadFrame")
+        set_role(self.download_frame, "subpanel")
         dl_layout = QVBoxLayout(self.download_frame)
         dl_layout.setContentsMargins(6, 4, 6, 4)
         dl_layout.setSpacing(3)
@@ -602,83 +626,89 @@ class SunoBrowserView(QWidget):
         quick_dl_row = QHBoxLayout()
         quick_dl_row.setSpacing(3)
         self.txt_quick_dl = QLineEdit()
-        self.txt_quick_dl.setFixedHeight(25)
+        self.txt_quick_dl.setFixedHeight(28)
         self.txt_quick_dl.setPlaceholderText("Paste Suno link (suno.com/song/...)...")
         self.txt_quick_dl.setToolTip("Paste any Suno song link to download Studio WAV, Lyrics & Cover Art immediately")
         self.txt_quick_dl.returnPressed.connect(self._on_quick_download_clicked)
         quick_dl_row.addWidget(self.txt_quick_dl, stretch=1)
 
-        self.btn_paste_quick_dl = QPushButton("📋")
-        self.btn_paste_quick_dl.setFixedSize(25, 25)
+        self.btn_paste_quick_dl = QPushButton()
+        set_kind(self.btn_paste_quick_dl, "icon")
+        self.btn_paste_quick_dl.setFixedSize(28, 28)
         self.btn_paste_quick_dl.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_paste_quick_dl.setToolTip("Paste link from clipboard")
         self.btn_paste_quick_dl.clicked.connect(self._paste_into_quick_dl)
         quick_dl_row.addWidget(self.btn_paste_quick_dl)
 
-        self.btn_quick_dl = QPushButton("⬇️")
-        self.btn_quick_dl.setFixedSize(28, 25)
+        self.btn_quick_dl = QPushButton()
+        set_kind(self.btn_quick_dl, "icon")
+        self.btn_quick_dl.setFixedSize(28, 28)
         self.btn_quick_dl.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_quick_dl.setToolTip("Download Audio (WAV), Clean Lyrics (.txt) & Cover Art (.jpg/.png) from Suno link")
         self.btn_quick_dl.clicked.connect(self._on_quick_download_clicked)
         quick_dl_row.addWidget(self.btn_quick_dl)
 
-        self.btn_open_full_dl = QPushButton("🔍")
-        self.btn_open_full_dl.setFixedSize(25, 25)
+        self.btn_open_full_dl = QPushButton()
+        set_kind(self.btn_open_full_dl, "icon")
+        self.btn_open_full_dl.setFixedSize(28, 28)
         self.btn_open_full_dl.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_full_dl.setToolTip("Open full Suno Downloader dialog (WAV, MP3, MP4 video, artwork, lyrics preview)")
         self.btn_open_full_dl.clicked.connect(lambda: self.open_link_downloader_requested.emit(self.txt_quick_dl.text().strip()))
         quick_dl_row.addWidget(self.btn_open_full_dl)
         dl_layout.addLayout(quick_dl_row)
 
-        self.lbl_download_status = QLabel("📥 Suno Studio WAV downloads auto-save with song title")
+        self.lbl_download_status = QLabel("Downloads are saved with the song title")
         self.lbl_download_status.setWordWrap(True)
-        self.lbl_download_status.setStyleSheet("font-size: 11px; font-weight: 600;")
+        set_role(self.lbl_download_status, "hint")
         dl_layout.addWidget(self.lbl_download_status)
 
-        self.chk_auto_queue_dl_to_master = QCheckBox("⚡ Auto-Queue Official Downloads → Mode 6 Mastering")
+        self.chk_auto_queue_dl_to_master = QCheckBox("Send new downloads to Master")
         self.chk_auto_queue_dl_to_master.setChecked(bool(config_manager.get("suno_auto_queue_dl_master", True)))
         self.chk_auto_queue_dl_to_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_queue_dl_to_master.setToolTip(
             "Automatically queue every official WAV/MP3 you download in Suno Browser straight into Mode 6 Mastering Queue"
         )
-        self.chk_auto_queue_dl_to_master.setStyleSheet("font-size: 11px; font-weight: 700;")
         self.chk_auto_queue_dl_to_master.toggled.connect(
             lambda v: config_manager.set("suno_auto_queue_dl_master", bool(v))
         )
         dl_layout.addWidget(self.chk_auto_queue_dl_to_master)
 
-        dl_btns = QHBoxLayout()
-        dl_btns.setSpacing(3)
-        self.btn_open_dl_folder = QPushButton("📂 Files")
-        self.btn_open_dl_folder.setFixedHeight(23)
+        dl_btns = QGridLayout()
+        dl_btns.setSpacing(4)
+        self.btn_open_dl_folder = QPushButton("Open folder")
+        set_kind(self.btn_open_dl_folder, "small")
+        self.btn_open_dl_folder.setFixedHeight(28)
         self.btn_open_dl_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_dl_folder.clicked.connect(self._open_downloads_folder)
-        dl_btns.addWidget(self.btn_open_dl_folder)
+        dl_btns.addWidget(self.btn_open_dl_folder, 0, 0)
 
-        self.btn_load_dl_to_editor = QPushButton("🎧 Editor")
-        self.btn_load_dl_to_editor.setFixedHeight(23)
+        self.btn_load_dl_to_editor = QPushButton("To Editor")
+        set_kind(self.btn_load_dl_to_editor, "small")
+        self.btn_load_dl_to_editor.setFixedHeight(28)
         self.btn_load_dl_to_editor.setEnabled(False)
         self.btn_load_dl_to_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_dl_to_editor.setToolTip("Audition last downloaded song in Mode 3 Lyric Editor Stem Player")
         self.btn_load_dl_to_editor.clicked.connect(self._send_last_download_to_editor)
-        dl_btns.addWidget(self.btn_load_dl_to_editor)
+        dl_btns.addWidget(self.btn_load_dl_to_editor, 0, 1)
 
-        self.btn_load_dl_to_master = QPushButton("🎛️ Master")
-        self.btn_load_dl_to_master.setFixedHeight(23)
+        self.btn_load_dl_to_master = QPushButton("To Master")
+        set_kind(self.btn_load_dl_to_master, "small")
+        self.btn_load_dl_to_master.setFixedHeight(28)
         self.btn_load_dl_to_master.setEnabled(False)
         self.btn_load_dl_to_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_dl_to_master.setToolTip("Open audio in Mode 6 Pro Mastering Studio & Suno Audio Fixer")
         self.btn_load_dl_to_master.clicked.connect(self._send_last_download_to_master)
-        dl_btns.addWidget(self.btn_load_dl_to_master)
+        dl_btns.addWidget(self.btn_load_dl_to_master, 1, 0)
 
-        self.btn_send_all_dl_to_master = QPushButton("🚀 All → M6")
-        self.btn_send_all_dl_to_master.setFixedHeight(23)
+        self.btn_send_all_dl_to_master = QPushButton("All to Master")
+        set_kind(self.btn_send_all_dl_to_master, "small")
+        self.btn_send_all_dl_to_master.setFixedHeight(28)
         self.btn_send_all_dl_to_master.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_all_dl_to_master.setToolTip(
             "Import all official audio files from ~/.lyric_ai_writer/suno_downloads into Mode 6 Mastering Queue and open Mode 6"
         )
         self.btn_send_all_dl_to_master.clicked.connect(self.import_all_suno_downloads_requested.emit)
-        dl_btns.addWidget(self.btn_send_all_dl_to_master)
+        dl_btns.addWidget(self.btn_send_all_dl_to_master, 1, 1)
         dl_layout.addLayout(dl_btns)
 
         d_layout.addWidget(self.download_frame)
@@ -687,45 +717,46 @@ class SunoBrowserView(QWidget):
 
         # Right Pane: Embedded Suno WebEngine Container
         self.browser_container = QFrame()
-        self.browser_container.setObjectName("sunoBrowserContainer")
+        set_role(self.browser_container, "panel")
         self.browser_layout = QVBoxLayout(self.browser_container)
         self.browser_layout.setContentsMargins(0, 0, 0, 0)
         self.browser_layout.setSpacing(0)
 
         self.lbl_browser_placeholder = QLabel(
-            "🌐 Embedded Suno AI Studio Browser\n\n"
+            "Embedded Suno AI Studio Browser\n\n"
             "Initializing persistent multi-account session for https://suno.com/create..."
         )
+        self.lbl_browser_placeholder.setWordWrap(True)
         self.lbl_browser_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_browser_placeholder.setStyleSheet("font-size: 13px; font-weight: 700; padding: 24px;")
+        set_role(self.lbl_browser_placeholder, "hint")
         self.browser_layout.addWidget(self.lbl_browser_placeholder)
 
         # Floating Overlay Bar for Full Screen Mode
         self.floating_fs_bar = QFrame(self.browser_container)
-        self.floating_fs_bar.setObjectName("floatingFsBar")
+        set_role(self.floating_fs_bar, "panel")
         fs_bar_layout = QHBoxLayout(self.floating_fs_bar)
         fs_bar_layout.setContentsMargins(10, 4, 10, 4)
         fs_bar_layout.setSpacing(8)
 
-        lbl_fs_info = QLabel("🌐 Suno Studio Full Screen")
-        lbl_fs_info.setStyleSheet("color: #38bdf8; font-weight: 800; font-size: 11px;")
+        lbl_fs_info = QLabel("Suno")
+        set_role(lbl_fs_info, "section")
         fs_bar_layout.addWidget(lbl_fs_info)
 
-        self.btn_fs_toggle_dock = QPushButton("◀ Show Dock")
-        self.btn_fs_toggle_dock.setFixedHeight(24)
+        self.btn_fs_toggle_dock = QPushButton("Show song panel")
+        self.btn_fs_toggle_dock.setFixedHeight(32)
         self.btn_fs_toggle_dock.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fs_toggle_dock.clicked.connect(self._toggle_left_dock)
         fs_bar_layout.addWidget(self.btn_fs_toggle_dock)
 
-        self.btn_fs_autofill = QPushButton("⚡ Auto-Fill")
-        self.btn_fs_autofill.setFixedHeight(24)
+        self.btn_fs_autofill = QPushButton("Auto-fill")
+        self.btn_fs_autofill.setFixedHeight(32)
         self.btn_fs_autofill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fs_autofill.clicked.connect(lambda: self.autofill_all_to_suno(False))
         fs_bar_layout.addWidget(self.btn_fs_autofill)
 
-        self.btn_fs_exit = QPushButton("⛷️ Exit Full Screen (Esc / F11)")
-        self.btn_fs_exit.setObjectName("primaryGenerateButton")
-        self.btn_fs_exit.setFixedHeight(24)
+        self.btn_fs_exit = QPushButton("Exit (Esc)")
+        set_kind(self.btn_fs_exit, "soft")
+        self.btn_fs_exit.setFixedHeight(32)
         self.btn_fs_exit.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fs_exit.clicked.connect(self._exit_fullscreen_view)
         fs_bar_layout.addWidget(self.btn_fs_exit)
@@ -738,7 +769,7 @@ class SunoBrowserView(QWidget):
         self.splitter.setCollapsible(1, False)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([350, 950])
+        self.splitter.setSizes([370, 930])
 
         root.addWidget(self.splitter, stretch=1)
 
@@ -777,10 +808,10 @@ class SunoBrowserView(QWidget):
             return None
         self._rebuild_account_combo()
         if hasattr(self, "lbl_download_status"):
-            self.lbl_download_status.setText(f"✏️ Renamed Suno account to: {updated['name']} (cookies preserved)")
+            self.lbl_download_status.setText(f"Renamed Suno account to: {updated['name']} (cookies preserved)")
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" and self._browser_initialized:
             self.lbl_browser_placeholder.setText(
-                f"🌐 Embedded Suno Browser Ready ({self.current_account_slot})\n"
+                f"Embedded Suno Browser Ready ({self.current_account_slot})\n"
                 f"URL: {self.txt_url.text()}"
             )
         return updated
@@ -819,7 +850,7 @@ class SunoBrowserView(QWidget):
         self._rebuild_account_combo()
         self._activate_account_id(self.current_account_id)
         if hasattr(self, "lbl_download_status"):
-            self.lbl_download_status.setText(f"🗑️ Removed Suno account '{removed['name']}' • Active: {self.current_account_slot}")
+            self.lbl_download_status.setText(f"Removed Suno account '{removed['name']}' • Active: {self.current_account_slot}")
         return True
 
     def _prompt_add_account(self):
@@ -832,7 +863,7 @@ class SunoBrowserView(QWidget):
         )
         if ok and name.strip():
             entry = self.add_account_profile(name.strip())
-            self.lbl_download_status.setText(f"➕ Created & switched to new Suno account: {entry['name']}")
+            self.lbl_download_status.setText(f"Created & switched to new Suno account: {entry['name']}")
 
     def _prompt_rename_account(self):
         cur = self.account_store.active_account
@@ -847,7 +878,7 @@ class SunoBrowserView(QWidget):
 
     def _prompt_delete_account(self):
         if len(self.account_store.accounts) <= 1:
-            self.lbl_download_status.setText("ℹ️ At least one Suno account profile must remain.")
+            self.lbl_download_status.setText("ℹ At least one Suno account profile must remain.")
             return
         cur = self.account_store.active_account
         ans = QMessageBox.question(
@@ -870,7 +901,7 @@ class SunoBrowserView(QWidget):
         # In headless offscreen unit-test mode, use lightweight deterministic test surface
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
             self.lbl_browser_placeholder.setText(
-                f"🌐 Embedded Suno Browser Ready ({self.current_account_slot})\n"
+                f"Embedded Suno Browser Ready ({self.current_account_slot})\n"
                 f"URL: {self.txt_url.text()}"
             )
             return
@@ -889,8 +920,8 @@ class SunoBrowserView(QWidget):
             self._browser_initialized = False
             self.lbl_browser_placeholder.show()
             self.lbl_browser_placeholder.setText(
-                f"⚠️ Embedded WebEngine unavailable ({e}).\n"
-                "Click '↗ Browser' or '📌 Float HUD' above to use your system browser."
+                f"Embedded WebEngine unavailable ({e}).\n"
+                "Click '↗ Browser' or ' Float HUD' above to use your system browser."
             )
 
     def _mount_account_profile(self, slot_name_or_id: str, initial_url: Optional[str] = None):
@@ -924,8 +955,8 @@ class SunoBrowserView(QWidget):
                 if cur_u and cur_u != "about:blank":
                     self.txt_url.setText(cur_u)
                 view.setZoomFactor(self._zoom_factor)
-                self.lbl_account_credits.setText("")
-                self.lbl_download_status.setText(f"✅ Suno Active • {acct['name']} (Isolated Cookies)")
+                self.lbl_account_credits.hide()
+                self.lbl_download_status.setText(f"Suno Active • {acct['name']} (Isolated Cookies)")
                 QTimer.singleShot(400, self.detect_account_credits_from_page)
                 return
 
@@ -965,9 +996,9 @@ class SunoBrowserView(QWidget):
                 cur_acct = self.account_store.get_by_id(_aid)
                 disp = cur_acct["name"] if cur_acct else _aid
                 if p < 100:
-                    self.lbl_download_status.setText(f"🌐 Loading Suno ({disp}): {p}%")
+                    self.lbl_download_status.setText(f"Loading Suno ({disp}): {p}%")
                 else:
-                    self.lbl_download_status.setText(f"✅ Suno Ready • {disp} • 1-Click Auto-Fill Armed")
+                    self.lbl_download_status.setText(f"Suno Ready • {disp} • 1-Click Auto-Fill Armed")
 
             def _on_load_done(ok, _aid=aid):
                 if self.current_account_id == _aid:
@@ -989,13 +1020,13 @@ class SunoBrowserView(QWidget):
                 (self.txt_url.text().strip() or "https://suno.com/create") if is_first_mount else "https://suno.com/create"
             )
             self.txt_url.setText(target_url)
-            self.lbl_account_credits.setText("")
+            self.lbl_account_credits.hide()
             view.setZoomFactor(self._zoom_factor)
             view.setUrl(QUrl(target_url))
             if hasattr(self, "floating_fs_bar"):
                 self.floating_fs_bar.raise_()
         except Exception as e:
-            self.lbl_download_status.setText(f"⚠️ Profile switch error: {e}")
+            self.lbl_download_status.setText(f"Profile switch error: {e}")
 
     def _activate_account_id(self, acct_id: str, is_new_session: bool = False):
         acct = self.account_store.set_active_by_id(acct_id)
@@ -1006,7 +1037,7 @@ class SunoBrowserView(QWidget):
         if self._browser_initialized:
             if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
                 self.lbl_browser_placeholder.setText(
-                    f"🌐 Embedded Suno Browser Ready ({self.current_account_slot})\n"
+                    f"Embedded Suno Browser Ready ({self.current_account_slot})\n"
                     f"URL: {self.txt_url.text()}"
                 )
             else:
@@ -1014,7 +1045,7 @@ class SunoBrowserView(QWidget):
                     acct["id"],
                     initial_url="https://suno.com/create" if is_new_session else None,
                 )
-        self.lbl_download_status.setText(f"👤 Switched Suno profile to: {acct['name']}")
+        self.lbl_download_status.setText(f"Switched Suno profile to: {acct['name']}")
 
     def _on_account_combo_changed(self, index: int):
         if index < 0:
@@ -1064,9 +1095,8 @@ class SunoBrowserView(QWidget):
         visible = not self.dock_card.isVisible()
         self.dock_card.setVisible(visible)
         self.btn_toggle_dock.setChecked(visible)
-        self.btn_toggle_dock.setText("◀ Dock" if visible else "▶ Dock (Full Width)")
         if hasattr(self, "btn_fs_toggle_dock"):
-            self.btn_fs_toggle_dock.setText("▶ Hide Dock" if visible else "◀ Show Dock")
+            self.btn_fs_toggle_dock.setText("Hide song panel" if visible else "Show song panel")
         self._reposition_floating_bar()
 
     def _open_external_browser(self):
@@ -1090,22 +1120,20 @@ class SunoBrowserView(QWidget):
             self._pre_fs_dock_visible = self.dock_card.isVisible()
             self.dock_card.hide()
             self.btn_toggle_dock.setChecked(False)
-            self.btn_toggle_dock.setText("▶ Dock (Full Width)")
-            self.btn_fullscreen.setText("⛷️ Exit Full Screen")
+            self.btn_fullscreen.setText("Exit Full Screen")
             self.btn_fullscreen.setToolTip("Exit Full Screen mode [F11 or Esc]")
             if hasattr(self, "btn_fs_toggle_dock"):
-                self.btn_fs_toggle_dock.setText("◀ Show Dock")
+                self.btn_fs_toggle_dock.setText("Show song panel")
             self.floating_fs_bar.show()
             self.floating_fs_bar.raise_()
             self._reposition_floating_bar()
         else:
             self.floating_fs_bar.hide()
-            self.btn_fullscreen.setText("⛶ Full Screen")
+            self.btn_fullscreen.setText("Full Screen")
             self.btn_fullscreen.setToolTip("Toggle Full Screen for Suno website (Press F11 or Esc to exit)")
             if getattr(self, "_pre_fs_dock_visible", True):
                 self.dock_card.show()
                 self.btn_toggle_dock.setChecked(True)
-                self.btn_toggle_dock.setText("◀ Dock")
 
     def _toggle_fullscreen_view(self):
         new_state = not self._is_fullscreen_active
@@ -1177,17 +1205,17 @@ class SunoBrowserView(QWidget):
             download_item.accept()
 
             self.last_downloaded_audio_path = str(dest_path)
-            self.lbl_download_status.setText(f"⬇️ Downloading: {dest_path.name}...")
+            self.lbl_download_status.setText(f"⬇ Downloading: {dest_path.name}...")
             download_item.isFinishedChanged.connect(lambda p=dest_path, uid=song_uuid: self._on_download_finished(p, uid))
         except Exception as e:
-            self.lbl_download_status.setText(f"⚠️ Download error: {e}")
+            self.lbl_download_status.setText(f"Download error: {e}")
 
     def _on_download_finished(self, dest_path: Path, song_uuid: str = ""):
         if not dest_path.exists():
             return
         if dest_path.suffix.lower() in (".mp3", ".m4a", ".ogg", ".webm", ".wav"):
             from app.suno_downloader import SunoWavConvertWorker
-            self.lbl_download_status.setText(f"🎚️ Preparing Studio WAV + Cover Art + Lyrics for {dest_path.name}...")
+            self.lbl_download_status.setText(f"Preparing Studio WAV + Cover Art + Lyrics for {dest_path.name}...")
             conv = SunoWavConvertWorker(str(dest_path), remove_source=(dest_path.suffix.lower() != ".wav"), song_uuid=song_uuid, parent=self)
             self._browser_conv_worker = conv
 
@@ -1205,7 +1233,7 @@ class SunoBrowserView(QWidget):
                 if b.get("lyrics"):
                     extras.append("Lyrics")
                 extra_txt = f" (+ {' + '.join(extras)})" if extras else ""
-                self.lbl_download_status.setText(f"✅ Saved Studio WAV{extra_txt}: {Path(out_path).name}")
+                self.lbl_download_status.setText(f"Saved Studio WAV{extra_txt}: {Path(out_path).name}")
                 if (
                     out_path
                     and Path(out_path).exists()
@@ -1221,7 +1249,7 @@ class SunoBrowserView(QWidget):
             self.last_downloaded_audio_path = str(dest_path)
             self.btn_load_dl_to_editor.setEnabled(True)
             self.btn_load_dl_to_master.setEnabled(True)
-            self.lbl_download_status.setText(f"✅ Saved: {dest_path.name}")
+            self.lbl_download_status.setText(f"Saved: {dest_path.name}")
             if (
                 dest_path.suffix.lower() in (".mp3", ".wav", ".flac", ".m4a", ".ogg")
                 and hasattr(self, "chk_auto_queue_dl_to_master")
@@ -1258,7 +1286,7 @@ class SunoBrowserView(QWidget):
                 self.open_link_downloader_requested.emit("")
                 return
 
-        self.lbl_download_status.setText("⬇️ Downloading Suno Studio WAV + Lyrics + Cover Art...")
+        self.lbl_download_status.setText("⬇ Downloading Suno Studio WAV + Lyrics + Cover Art...")
         self.btn_quick_dl.setEnabled(False)
 
         worker = SunoDownloadWorker(input_url_or_uuid=url, media_format="bundle", parent=self)
@@ -1266,7 +1294,7 @@ class SunoBrowserView(QWidget):
 
         def _on_prog(pct, cur, tot, spd):
             spd_txt = f"{spd / 1024:.1f} MB/s" if spd >= 1000 else f"{spd:.0f} KB/s"
-            self.lbl_download_status.setText(f"⬇️ Downloading: {pct}% • {spd_txt}")
+            self.lbl_download_status.setText(f"⬇ Downloading: {pct}% • {spd_txt}")
 
         def _on_done(ok, path, meta, err):
             self.btn_quick_dl.setEnabled(True)
@@ -1276,16 +1304,16 @@ class SunoBrowserView(QWidget):
                 has_audio = bool(aud_asset and Path(aud_asset).exists()) or p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg")
                 if has_audio:
                     self.last_downloaded_audio_path = aud_asset or path
-                    self.lbl_download_status.setText(f"✅ Saved WAV + Lyric + Art: {Path(self.last_downloaded_audio_path).name}")
+                    self.lbl_download_status.setText(f"Saved WAV + Lyric + Art: {Path(self.last_downloaded_audio_path).name}")
                     self.btn_load_dl_to_editor.setEnabled(True)
                     self.btn_load_dl_to_master.setEnabled(True)
                 else:
-                    self.lbl_download_status.setText("✅ Saved Cover Art + Lyrics! Opening song page (MP3 auto-converts to WAV)...")
+                    self.lbl_download_status.setText("Saved Cover Art + Lyrics! Opening song page (MP3 auto-converts to WAV)...")
                     if isinstance(meta, dict) and meta.get("page_url"):
                         self.navigate_to(str(meta["page_url"]))
                 self.txt_quick_dl.clear()
             else:
-                self.lbl_download_status.setText(f"⚠️ Error: {err[:55]}")
+                self.lbl_download_status.setText(f"Error: {err[:55]}")
 
         worker.progress.connect(_on_prog)
         worker.finished.connect(_on_done)
@@ -1320,24 +1348,24 @@ class SunoBrowserView(QWidget):
 
     def refresh_account_badge(self):
         prof = config_manager.get_suno_profile()
-        short_plan = prof["plan"].split("(")[0].strip()
-        rights = "✓ Commercial" if prof["commercial"] else "⚠ Personal"
-        self.lbl_account_credits.setText(f"🎵 {short_plan} • ~{prof['credits_remaining']:,} cr • {rights}")
+        plan = prof["plan"].split("(")[0].strip()
+        rights = "commercial use" if prof["commercial"] else "personal use only"
+        self.lbl_account_credits.setText(f"{plan} · about {prof['credits_remaining']:,} credits · {rights}")
+        self.lbl_account_credits.show()
+        set_role(self.lbl_account_credits, "badge" if prof["commercial"] else "badge-warn")
 
     def _update_char_counts(self):
         style = self.txt_style.toPlainText().strip()
         limit = self._get_engine_char_limit()
         self.lbl_style_chars.setText(f"{len(style)} / {limit}")
-        self.lbl_style_chars.setStyleSheet(
-            f"font-size: 10px; font-weight: 800; color: {'#ef4444' if len(style) > limit else '#10b981'};"
-        )
+        set_role(self.lbl_style_chars, "bad" if len(style) > limit else "hint")
         lyrics = self.txt_lyrics.toPlainText().strip()
         lines = len([l for l in lyrics.splitlines() if l.strip()])
         self.lbl_lyrics_meta.setText(f"{lines} lines")
 
     def _toggle_more_options_body(self, expanded: bool):
         self.more_opts_body.setVisible(expanded)
-        self.btn_toggle_more_opts.setText("▾ 🎛️ More Options" if expanded else "▸ 🎛️ More Options")
+        self.btn_toggle_more_opts.setText("Options ▴" if expanded else "Options ▾")
 
     def _load_more_options_state(self):
         saved = config_manager.get("suno_more_options", {}) or {}
@@ -1465,7 +1493,7 @@ class SunoBrowserView(QWidget):
             self.btn_toggle_more_opts.setChecked(True)
         if hasattr(self, "lbl_download_status"):
             self.lbl_download_status.setText(
-                f"✨ Recommended Suno More Options: {preset_name} | Vocal={gender} | Max=On | Weird={p['weirdness']}% | StyleInf={p['style_influence']}%"
+                f"Recommended Suno More Options: {preset_name} | Vocal={gender} | Max=On | Weird={p['weirdness']}% | StyleInf={p['style_influence']}%"
             )
 
     def _save_more_options_state(self):
@@ -1501,7 +1529,7 @@ class SunoBrowserView(QWidget):
             self._suppress_more_opts_save = False
         self._save_more_options_state()
         if hasattr(self, "lbl_download_status"):
-            self.lbl_download_status.setText(f"🎛️ Applied Suno Preset: {preset_name}")
+            self.lbl_download_status.setText(f"Applied Suno Preset: {preset_name}")
 
     @staticmethod
     def _sanitize_track_dict(tr: dict) -> dict:
@@ -1614,6 +1642,7 @@ class SunoBrowserView(QWidget):
             self.txt_style.setPlainText(style)
             self.txt_lyrics.setPlainText(lyrics)
             self.txt_negative.setText(neg)
+            self.txt_negative.setCursorPosition(0)
             self._update_char_counts()
 
             total = len(self.tracks)
@@ -1630,13 +1659,13 @@ class SunoBrowserView(QWidget):
 
             if total > 1:
                 done_cnt = sum(1 for tr in self.tracks if tr.get("suno_done") or str(tr.get("status", "")).lower() == "done")
-                self.lbl_source_mode.setText(f"⚡ Batch Queue ({total} Tracks)")
+                self.lbl_source_mode.setText(f"Batch Queue ({total} Tracks)")
                 self.lbl_queue_pos.setText(f"Track {self.current_index + 1} / {total} • {done_cnt} Done")
                 self.queue_nav_frame.setVisible(True)
                 self.btn_prev.setEnabled(self.current_index > 0)
                 self.btn_next.setEnabled(self.current_index < total - 1)
             else:
-                self.lbl_source_mode.setText("🎵 Active Studio Song")
+                self.lbl_source_mode.setText("Current song")
                 self.lbl_queue_pos.setText("Track 1 / 1")
                 self.queue_nav_frame.setVisible(False)
         finally:
@@ -1707,7 +1736,7 @@ class SunoBrowserView(QWidget):
             self.current_index += 1
         self._load_current_track()
         self._persist_tracks_state()
-        self.lbl_download_status.setText(f"✅ Auto-saved & Marked Created! Est. Suno credits left: ~{rem:,}")
+        self.lbl_download_status.setText(f"Auto-saved & Marked Created! Est. Suno credits left: ~{rem:,}")
 
     def _clean_lyrics_for_suno(self, raw_lyrics: str) -> tuple[str, str]:
         """
@@ -2893,11 +2922,11 @@ class SunoBrowserView(QWidget):
             cur_url = self.web_view.url().toString().lower()
             is_auth = any(tok in cur_url for tok in ("accounts.google", "clerk.", "sign-in", "/login", "/signin", "oauth"))
             if is_auth:
-                self.lbl_download_status.setText("🔐 Please finish signing in to Suno — clean Lyrics copied to clipboard!")
+                self.lbl_download_status.setText("Please finish signing in to Suno — clean Lyrics copied to clipboard!")
                 return
             if cur_url and "/create" not in cur_url:
                 self._pending_autofill = ("all", False)
-                self.lbl_download_status.setText("🌐 Opening Suno Create page & queuing Auto-Fill All...")
+                self.lbl_download_status.setText("Opening Suno Create page & queuing Auto-Fill All...")
                 self.navigate_to("https://suno.com/create")
                 return
 
@@ -2917,10 +2946,10 @@ class SunoBrowserView(QWidget):
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
         else:
-            self.lbl_download_status.setText("⚡ Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
+            self.lbl_download_status.setText("Auto-Fill payload prepared & clean Lyrics copied to clipboard!")
 
-        base_btn_txt = getattr(self, "_autofill_all_btn_label", "⚡ Auto-Fill All (Title + Style + Lyrics)")
-        self.btn_autofill_all.setText("✓ Auto-Filled Only & Copied!")
+        base_btn_txt = getattr(self, "_autofill_all_btn_label", "Auto-fill all fields")
+        self.btn_autofill_all.setText("✓ Filled and copied")
         QTimer.singleShot(1600, lambda: self.btn_autofill_all.setText(base_btn_txt))
 
     def trigger_suno_lyricist_generate(self):
@@ -2934,7 +2963,7 @@ class SunoBrowserView(QWidget):
         if self.web_page is not None:
             self.web_page.runJavaScript(js, self._on_js_autofill_result)
         else:
-            self.lbl_download_status.setText("✨ Copied clean Lyricist prompt for Suno ↑ Generate!")
+            self.lbl_download_status.setText("Copied clean Lyricist prompt for Suno ↑ Generate!")
 
     def _inject_single_field(self, field_mode: str):
         self.ensure_browser_initialized()
@@ -2990,7 +3019,7 @@ class SunoBrowserView(QWidget):
                 args["attempt"] = next_attempt
                 self._pending_pass2_args = args if next_attempt < 2 else None
                 self.lbl_download_status.setText(
-                    f"⏳ Switching Suno to Custom / Lyrics / More Options (Pass {next_attempt + 1}/3)..."
+                    f"Switching Suno to Custom / Lyrics / More Options (Pass {next_attempt + 1}/3)..."
                 )
                 QTimer.singleShot(550, lambda a=args: self._run_autofill_pass2(a))
                 return
@@ -3002,136 +3031,18 @@ class SunoBrowserView(QWidget):
             if style_clip:
                 QApplication.clipboard().setText(style_clip)
             self.lbl_download_status.setText(
-                "⚠️ Suno Styles box not detected — Style copied to clipboard! Expand 'Styles' (Custom mode) or click it & press Ctrl+V."
+                "Suno Styles box not detected — Style copied to clipboard! Expand 'Styles' (Custom mode) or click it & press Ctrl+V."
             )
             return
         if res_str and res_str not in ("copied_fallback", "no_focus", "lyricist_not_found"):
-            self.lbl_download_status.setText(f"⚡ Auto-filled Suno fields: {res_str} (also copied to clipboard)")
+            self.lbl_download_status.setText(f"Auto-filled Suno fields: {res_str} (also copied to clipboard)")
         else:
-            self.lbl_download_status.setText("📋 Copied to clipboard! Click target box in Suno and press Ctrl+V.")
+            self.lbl_download_status.setText("Copied to clipboard! Click target box in Suno and press Ctrl+V.")
 
     # ── 5-Theme Adaptive Styling ──
     def apply_theme(self, theme_or_dark):
         t = get_theme(theme_or_dark)
-        self.theme_key = t.get("id", "obsidian")
-        is_dark = t.get("is_dark", True)
-
-        bg = t["bg_window"]
-        card = t["bg_card"]
-        inp = t["bg_input"]
-        border = t["border"]
-        pri = t["text_primary"]
-        sec = t["text_secondary"]
-        acc = t["accent"]
-        acc_grad = t["accent_gradient"]
-
-        self.setStyleSheet(f"""
-            SunoBrowserView {{ background-color: {bg}; color: {pri}; }}
-            QFrame#sunoNavBar, QFrame#sunoDockCard, QFrame#sunoBrowserContainer {{
-                background-color: {card};
-                border: 1px solid {border};
-                border-radius: 10px;
-            }}
-            QFrame#sunoQueueNavFrame, QFrame#sunoDownloadFrame, QFrame#sunoMoreOptionsFrame {{
-                background-color: {inp};
-                border: 1px solid {border};
-                border-radius: 8px;
-            }}
-            QLabel {{ color: {pri}; background: transparent; border: none; }}
-            QLineEdit, QPlainTextEdit, QComboBox {{
-                background-color: {inp};
-                color: {pri};
-                border: 1px solid {border};
-                border-radius: 7px;
-                padding: 4px 8px;
-                font-size: 11.5px;
-            }}
-            QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
-                border: 1.5px solid {acc};
-            }}
-        """)
-
-        btn_qss = (
-            f"QPushButton {{ background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 9px; }}"
-            f"QPushButton:hover {{ background: {t.get('bg_btn_hover', border)}; border-color: {acc}; color: #ffffff; }}"
-            f"QPushButton:pressed {{ background: {t.get('bg_btn_secondary', card)}; }}"
-            if is_dark else
-            "QPushButton { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 9px; }"
-            "QPushButton:hover { background: #f8fafc; border-color: #2563eb; color: #1d4ed8; }"
-            "QPushButton:pressed { background: #e2e8f0; }"
-        )
-        for b in [
-            self.btn_toggle_dock, self.btn_nav_create, self.btn_nav_library, self.btn_nav_account,
-            self.btn_open_ext, getattr(self, "btn_nav_tools", None),
-            self.btn_download_link, self.btn_float_hud, self.btn_fullscreen,
-            self.btn_sync_from_studio, self.btn_prev, self.btn_next,
-            self.btn_fill_single,
-            self.btn_fill_title, self.btn_fill_style, self.btn_fill_lyrics, self.btn_fill_neg,
-            self.btn_toggle_more_opts, self.btn_recommend_more_opts, self.btn_fill_options,
-            self.btn_lyricist_gen, self.btn_fill_focused, self.btn_open_dl_folder, self.btn_load_dl_to_editor,
-            self.btn_load_dl_to_master, self.btn_send_all_dl_to_master,
-        ]:
-            if b is not None:
-                b.setStyleSheet(btn_qss)
-        icon_btn_qss = (
-            f"QPushButton {{ background: {t['bg_btn']}; color: {pri}; border: 1px solid {border}; border-radius: 5px; font-weight: 800; font-size: 10.5px; padding: 0px 2px; }}"
-            f"QPushButton:hover {{ background: {t.get('bg_btn_hover', border)}; border-color: {acc}; color: #ffffff; }}"
-            if is_dark else
-            "QPushButton { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 5px; font-weight: 800; font-size: 10.5px; padding: 0px 2px; }"
-            "QPushButton:hover { background: #f8fafc; border-color: #2563eb; color: #1d4ed8; }"
-        )
-        for ib in (
-            self.btn_account_add, self.btn_account_rename, self.btn_account_delete,
-            self.btn_nav_reload, self.btn_zoom_out, self.btn_zoom_in,
-            self.btn_paste_quick_dl, self.btn_quick_dl, self.btn_open_full_dl,
-        ):
-            if ib is not None:
-                ib.setStyleSheet(icon_btn_qss)
-
-        if hasattr(self, "floating_fs_bar") and self.floating_fs_bar:
-            self.floating_fs_bar.setStyleSheet(f"""
-                QFrame#floatingFsBar {{
-                    background-color: {'rgba(15, 23, 42, 0.92)' if is_dark else 'rgba(255, 255, 255, 0.95)'};
-                    border: 1px solid {acc};
-                    border-radius: 12px;
-                }}
-                QFrame#floatingFsBar QLabel {{
-                    color: {pri};
-                    font-weight: 800;
-                    font-size: 11px;
-                }}
-                QFrame#floatingFsBar QPushButton {{
-                    background-color: {'rgba(30, 41, 59, 0.9)' if is_dark else '#f1f5f9'};
-                    color: {pri};
-                    border: 1px solid {border};
-                    border-radius: 5px;
-                    font-weight: 700;
-                    font-size: 10px;
-                    padding: 3px 8px;
-                }}
-                QFrame#floatingFsBar QPushButton:hover {{
-                    border-color: {acc};
-                }}
-                QFrame#floatingFsBar QPushButton#primaryGenerateButton {{
-                    background: {acc_grad};
-                    color: #ffffff;
-                    border: 1px solid {t['border_accent']};
-                    font-weight: 800;
-                }}
-            """)
-
-        self.btn_autofill_all.setStyleSheet(
-            f"background: {acc_grad}; color: #ffffff; border: 1px solid {t['border_accent']}; border-radius: 6px; font-weight: 800; font-size: 11px;"
-        )
-        self.btn_mark_done.setStyleSheet(
-            "background: #065f46; color: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-            if is_dark else
-            "background: #16a34a; color: #ffffff; border: 1px solid #15803d; border-radius: 6px; font-weight: 800; font-size: 10.5px;"
-        )
-        self.lbl_account_credits.setStyleSheet(
-            f"font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 5px; background: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']};"
-        )
-        self.lbl_style_tag.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_lyrics_tag.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {sec};")
-        self.lbl_download_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {acc};")
+        self.theme_key = t["id"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self.refresh_account_badge()

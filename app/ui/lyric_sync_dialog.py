@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 
 from app import lyric_sync_engine as LS
 from app.config import config_manager
+from app.ui.ui_kit import PlainCombo, set_kind
 
 _TIME_RE = re.compile(r"^\s*(?:(\d+):)?(\d+(?:\.\d+)?)\s*$")
 
@@ -100,7 +101,7 @@ class LyricSyncDialog(QDialog):
 
         opt = QHBoxLayout()
         opt.addWidget(QLabel("Language:"))
-        self.combo_lang = QComboBox()
+        self.combo_lang = PlainCombo()
         self.combo_lang.addItems(list(LS.LANGUAGE_CHOICES.keys()))
         self.combo_lang.setToolTip(
             "Auto-detect picks Khmer from the lyrics' script. Khmer is timed from the sung phrases\n"
@@ -109,7 +110,7 @@ class LyricSyncDialog(QDialog):
         opt.addWidget(self.combo_lang)
         opt.addSpacing(10)
         opt.addWidget(QLabel("Accuracy:"))
-        self.combo_model = QComboBox()
+        self.combo_model = PlainCombo()
         self.combo_model.addItems(list(LS.MODEL_CHOICES.keys()))
         saved = str(config_manager.get("lyric_sync_model", "") or "")
         if saved in LS.MODEL_CHOICES:
@@ -117,8 +118,8 @@ class LyricSyncDialog(QDialog):
         self.combo_model.setToolTip("The speech model downloads once on first use (base ≈ 150 MB, small ≈ 480 MB).")
         opt.addWidget(self.combo_model)
         opt.addStretch(1)
-        self.btn_sync = QPushButton("🎯 Sync to Audio")
-        self.btn_sync.setObjectName("accentButton")
+        self.btn_sync = QPushButton("Sync to Audio")
+        set_kind(self.btn_sync, "primary")
         self.btn_sync.setMinimumHeight(30)
         self.btn_sync.clicked.connect(self._start_sync)
         opt.addWidget(self.btn_sync)
@@ -157,7 +158,6 @@ class LyricSyncDialog(QDialog):
         hh.setSectionResizeMode(self.COL_MATCH, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(self.COL_HEARD, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
-        hh.setStyleSheet("QHeaderView::section { font-weight: 600; font-size: 12px; }")
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.itemChanged.connect(self._on_item_changed)
@@ -178,22 +178,22 @@ class LyricSyncDialog(QDialog):
         self.spin_offset.setToolTip("Shift every line earlier (−) or later (+), e.g. if the audio will get a lead-in")
         self.spin_offset.valueChanged.connect(lambda _v: self._fill_table())
         bottom.addWidget(self.spin_offset)
-        self.btn_play = QPushButton("▶ Play from line")
+        self.btn_play = QPushButton("Play from line")
         self.btn_play.setToolTip("Play the audio from the selected line (or double-click a line)")
         self.btn_play.clicked.connect(lambda: self._play_from_row(self.table.currentRow()))
         bottom.addWidget(self.btn_play)
-        btn_stop = QPushButton("■")
-        btn_stop.setFixedWidth(32)
+        btn_stop = QPushButton("Stop")
+        btn_stop.setMinimumWidth(52)
         btn_stop.clicked.connect(self.player.stop)
         bottom.addWidget(btn_stop)
         bottom.addStretch(1)
         self.chk_word_level = QCheckBox("Word-level LRC")
         self.chk_word_level.setToolTip("Adds <mm:ss.xx> word times for karaoke players that support enhanced LRC")
         bottom.addWidget(self.chk_word_level)
-        self.btn_save_lrc = QPushButton("💾 Save .lrc")
+        self.btn_save_lrc = QPushButton("Save .lrc")
         self.btn_save_lrc.clicked.connect(lambda: self._save("lrc"))
         bottom.addWidget(self.btn_save_lrc)
-        self.btn_save_srt = QPushButton("💾 Save .srt")
+        self.btn_save_srt = QPushButton("Save .srt")
         self.btn_save_srt.clicked.connect(lambda: self._save("srt"))
         bottom.addWidget(self.btn_save_srt)
         btn_close = QPushButton("Close")
@@ -245,7 +245,7 @@ class LyricSyncDialog(QDialog):
         self.worker.finished_ok.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
         self.worker.finished.connect(self._on_worker_finished)
-        self.btn_sync.setText("✖ Cancel")
+        self.btn_sync.setText("Cancel")
         self.progress.setValue(0)
         self._set_result_actions_enabled(False)
         self.worker.start()
@@ -256,11 +256,11 @@ class LyricSyncDialog(QDialog):
 
     def _on_worker_finished(self):
         self.worker = None
-        self.btn_sync.setText("🎯 Sync to Audio")
+        self.btn_sync.setText("Sync to Audio")
 
     def _on_failed(self, msg: str):
         self.progress.setValue(0)
-        self.lbl_status.setText("Cancelled." if msg == "Cancelled" else f"⚠ {msg}")
+        self.lbl_status.setText("Cancelled." if msg == "Cancelled" else f"{msg}")
 
     def _on_done(self, res: LS.SyncResult):
         self.result = res
@@ -269,7 +269,7 @@ class LyricSyncDialog(QDialog):
         how = {"word": "word by word from what was sung",
                "char": "letter by letter from what was sung",
                "phrases": "from the sung phrases (estimated)"}.get(res.mode, res.mode)
-        msg = f"✅ Timed {n} lines {how}. {res.review_count} line(s) to check by ear (amber)."
+        msg = f"Timed {n} lines {how}. {res.review_count} line(s) to check by ear (amber)."
         if res.mode == "phrases" and res.language != "km" and not LS.is_asr_available():
             msg += " Install faster-whisper for word-accurate timing."
         self.lbl_status.setText(msg)
@@ -357,7 +357,7 @@ class LyricSyncDialog(QDialog):
         except OSError as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
             return
-        self.lbl_status.setText(f"💾 Saved {Path(path).name}")
+        self.lbl_status.setText(f"Saved {Path(path).name}")
         if kind == "lrc":
             self.synced_file_saved.emit(path)
 

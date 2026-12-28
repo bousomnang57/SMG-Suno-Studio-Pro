@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QTextEdit, QFrame,
     QComboBox, QSpinBox, QMessageBox, QApplication, QFileDialog,
     QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
-    QScrollArea, QSizePolicy
+    QScrollArea, QSizePolicy, QMenu
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThread
 from PyQt6.QtGui import QFont, QColor
@@ -20,6 +20,9 @@ from app.hit_analyzer import HitAnalyzer
 from app.exporter import Exporter
 from app.config import config_manager
 from app.ui.styles import get_theme
+from app.ui.ui_kit import (
+    CardGrid, PlainCombo, button_text, set_icon, set_kind, set_role, strip_emoji, tone_colors
+)
 
 
 class CloneWorker(QThread):
@@ -154,6 +157,11 @@ class CloneWorker(QThread):
 
 
 class SongDNAClonerView(QWidget):
+    BUTTON_ICONS = {
+        "btn_attach_audio": "audio", "btn_ref_paste": "copy", "btn_ref_random": "shuffle", "btn_copy_style": "copy",
+        "btn_copy_clone": "copy", "btn_send_editor": "editor", "btn_send_suno": "suno", "btn_send_batch": "batch",
+    }
+
     send_to_editor_requested = pyqtSignal(str, str) # title, lyrics
     send_to_suno_requested = pyqtSignal(str, str, str) # title, style, lyrics
     send_to_batch_requested = pyqtSignal(str, str) # theme, style
@@ -171,7 +179,7 @@ class SongDNAClonerView(QWidget):
         self.generated_lyrics = ""
         self.current_flavors = {}
 
-        self.setWindowTitle("🧬 Song DNA & Semantic Meaning Cloner")
+        self.setWindowTitle("Song cloner")
         self.resize(1120, 740)
         self.setMinimumSize(640, 440)
 
@@ -188,7 +196,7 @@ class SongDNAClonerView(QWidget):
         sa = QScrollArea()
         sa.setFrameShape(QFrame.Shape.NoFrame)
         sa.setWidgetResizable(True)
-        sa.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        set_role(sa, "clear")
         body = QWidget()
         main_layout = QVBoxLayout(body)
         main_layout.setContentsMargins(14, 10, 14, 10)
@@ -201,36 +209,35 @@ class SongDNAClonerView(QWidget):
         title_vbox = QVBoxLayout()
         title_vbox.setSpacing(2)
 
-        self.lbl_main_title = QLabel("🧬 Song DNA & Semantic Meaning Cloner")
-        self.lbl_main_title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
+        self.lbl_main_title = QLabel("Song cloner")
+        set_role(self.lbl_main_title, "title")
         title_vbox.addWidget(self.lbl_main_title)
 
-        self.lbl_sub_title = QLabel("Re-imagine hits with identical meaning, artist personas, strict sing-along meter, and 100% original melodies.")
-        self.lbl_sub_title.setFont(QFont("Segoe UI", 9))
+        self.lbl_sub_title = QLabel("Write a new song with the same story and rhythm as a reference")
+        set_role(self.lbl_sub_title, "hint")
         self.lbl_sub_title.setWordWrap(True)
         self.lbl_sub_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_vbox.addWidget(self.lbl_sub_title)
         header_box.addLayout(title_vbox, stretch=1)
 
         # Preset Reference Selector
-        lbl_pr = QLabel("📚 Reference Preset:")
-        lbl_pr.setStyleSheet("font-weight: 700; font-size: 11px;")
+        lbl_pr = QLabel("Reference")
+        set_role(lbl_pr, "field")
         header_box.addWidget(lbl_pr)
 
-        self.combo_presets = QComboBox()
+        self.combo_presets = PlainCombo()
         self.combo_presets.addItem("⚡ Current Editor Song", "CURRENT")
         for k in FAMOUS_SONG_PRESETS.keys():
             self.combo_presets.addItem(k, k)
-        self.combo_presets.setStyleSheet("padding: 4px 8px; font-weight: 600; font-size: 11px; min-width: 190px;")
         self.combo_presets.currentTextChanged.connect(self._on_preset_changed)
         header_box.addWidget(self.combo_presets)
 
-        self.btn_toggle_setup = QPushButton("▲ Compact")
+        self.btn_toggle_setup = QPushButton("Hide setup")
         self.btn_toggle_setup.setCheckable(True)
         self.btn_toggle_setup.setChecked(False)
         self.btn_toggle_setup.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_setup.setToolTip("Collapse or expand mode/settings bars to maximize lyric comparison space")
-        self.btn_toggle_setup.setStyleSheet("padding: 4px 8px; font-weight: 700; font-size: 10.5px; border-radius: 5px;")
+        set_kind(self.btn_toggle_setup, "ghost")
         self.btn_toggle_setup.toggled.connect(self._toggle_compact_setup)
         header_box.addWidget(self.btn_toggle_setup)
 
@@ -238,18 +245,18 @@ class SongDNAClonerView(QWidget):
 
         # 2. Step 1: 8 Creative Clone Mode Selector Pills (2 Rows x 4 Columns)
         self.mode_frame = QFrame()
-        self.mode_frame.setObjectName("card")
+        self.mode_frame.setProperty("role", "panel")
         m_layout = QVBoxLayout(self.mode_frame)
         m_layout.setContentsMargins(10, 6, 10, 6)
         m_layout.setSpacing(4)
 
         mode_top_row = QHBoxLayout()
-        self.lbl_step1_mode = QLabel("❶ SELECT CLONE MODE:")
-        self.lbl_step1_mode.setStyleSheet("font-size: 10px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px;")
+        self.lbl_step1_mode = QLabel("Clone mode")
+        set_role(self.lbl_step1_mode, "section")
         mode_top_row.addWidget(self.lbl_step1_mode)
         mode_top_row.addSpacing(8)
         self.lbl_mode_desc = QLabel(CLONE_MODES["PARALLEL_TWIN"]["subtitle"])
-        self.lbl_mode_desc.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #a78bfa;")
+        set_role(self.lbl_mode_desc, "hint")
         mode_top_row.addWidget(self.lbl_mode_desc, stretch=1)
         m_layout.addLayout(mode_top_row)
 
@@ -257,37 +264,25 @@ class SongDNAClonerView(QWidget):
         row1_keys = ["PARALLEL_TWIN", "ANSWER_SONG", "GENRE_MUTATION", "TIME_SHIFT_SEQUEL"]
         row2_keys = ["STRICT_METER", "PERSONA_DNA", "FOUR_FLAVORS", "BILINGUAL_MIRROR"]
 
-        row1_layout = QHBoxLayout()
-        row1_layout.setSpacing(6)
-        for k in row1_keys:
+        mode_grid = CardGrid(150, 4)
+        for k in row1_keys + row2_keys:
             info = CLONE_MODES[k]
-            btn = QPushButton(info["title"])
+            btn = QPushButton(button_text(info["title"]))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setCheckable(True)
+            set_kind(btn, "ghost")
             if k == "PARALLEL_TWIN":
                 btn.setChecked(True)
             btn.clicked.connect(lambda _, m=k: self._set_clone_mode(m))
-            row1_layout.addWidget(btn, stretch=1)
+            mode_grid.add(btn)
             self.mode_buttons[k] = btn
-        m_layout.addLayout(row1_layout)
-
-        row2_layout = QHBoxLayout()
-        row2_layout.setSpacing(6)
-        for k in row2_keys:
-            info = CLONE_MODES[k]
-            btn = QPushButton(info["title"])
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setCheckable(True)
-            btn.clicked.connect(lambda _, m=k: self._set_clone_mode(m))
-            row2_layout.addWidget(btn, stretch=1)
-            self.mode_buttons[k] = btn
-        m_layout.addLayout(row2_layout)
+        m_layout.addWidget(mode_grid)
 
         main_layout.addWidget(self.mode_frame)
 
         # 3. Step 2: Target Clone Settings Row
         self.settings_frame = QFrame()
-        self.settings_frame.setObjectName("card")
+        self.settings_frame.setProperty("role", "panel")
         s_layout = QVBoxLayout(self.settings_frame)
         s_layout.setContentsMargins(12, 6, 12, 6)
         s_layout.setSpacing(5)
@@ -296,15 +291,11 @@ class SongDNAClonerView(QWidget):
         row1 = QHBoxLayout()
         row1.setSpacing(8)
 
-        lbl_step2 = QLabel("❷ TARGET STYLE:")
-        lbl_step2.setStyleSheet("font-size: 10px; font-weight: 800; color: #34d399; letter-spacing: 0.5px;")
-        row1.addWidget(lbl_step2)
-
-        lbl_tg = QLabel("Genre:")
-        lbl_tg.setStyleSheet("font-weight: 700; font-size: 11px;")
+        lbl_tg = QLabel("Genre")
+        set_role(lbl_tg, "field")
         row1.addWidget(lbl_tg)
 
-        self.combo_target_genre = QComboBox()
+        self.combo_target_genre = PlainCombo()
         self.combo_target_genre.addItems([
             "Global Commercial Radio Pop",
             "80s Synthwave & Retro Pop",
@@ -316,60 +307,42 @@ class SongDNAClonerView(QWidget):
             "Khmer Romvong Folk Festive",
             "Khmer Modern Trap / Hip-Hop 808",
         ])
-        self.combo_target_genre.setStyleSheet("padding: 4px 6px; font-size: 11px; min-width: 170px;")
-        row1.addWidget(self.combo_target_genre)
+        row1.addWidget(self.combo_target_genre, stretch=2)
 
-        lbl_tl = QLabel("Language:")
-        lbl_tl.setStyleSheet("font-weight: 700; font-size: 11px;")
+        lbl_tl = QLabel("Language")
+        set_role(lbl_tl, "field")
         row1.addWidget(lbl_tl)
 
-        self.combo_target_lang = QComboBox()
+        self.combo_target_lang = PlainCombo()
         self.combo_target_lang.addItems([
             "🇬🇧 English",
             "🇰🇭 Khmer (ភាសាខ្មែរ)",
             "🌟 Both (50/50 Dual Engine)"
         ])
-        self.combo_target_lang.setStyleSheet("padding: 4px 6px; font-size: 11px; min-width: 120px;")
-        row1.addWidget(self.combo_target_lang)
+        row1.addWidget(self.combo_target_lang, stretch=1)
 
-        lbl_bpm = QLabel("Tempo:")
-        lbl_bpm.setStyleSheet("font-weight: 700; font-size: 11px;")
+        lbl_bpm = QLabel("Tempo")
+        set_role(lbl_bpm, "field")
         row1.addWidget(lbl_bpm)
 
         self.spin_target_bpm = QSpinBox()
         self.spin_target_bpm.setRange(50, 190)
         self.spin_target_bpm.setValue(120)
         self.spin_target_bpm.setSuffix(" BPM")
-        self.spin_target_bpm.setStyleSheet("padding: 4px; font-size: 11px; font-weight: 700; min-width: 80px;")
         row1.addWidget(self.spin_target_bpm)
 
         # Audio Ingestion Button
-        self.btn_attach_audio = QPushButton("🎧 Attach Audio (.mp3)")
+        self.btn_attach_audio = QPushButton("Read from audio")
         self.btn_attach_audio.setToolTip("Reverse-engineer BPM, key, and Suno prompt from an MP3/WAV file")
         self.btn_attach_audio.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_attach_audio.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 700; font-size: 11px; padding: 5px 10px; border-radius: 5px;")
         self.btn_attach_audio.clicked.connect(self._attach_audio_file)
         row1.addWidget(self.btn_attach_audio)
 
-        row1.addStretch()
 
         # Big Action Button
-        self.btn_generate_clone = QPushButton("⚡ Clone Song DNA")
+        self.btn_generate_clone = QPushButton("Clone song")
         self.btn_generate_clone.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_generate_clone.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c3aed, stop:1 #2563eb);
-                color: #ffffff;
-                font-weight: 800;
-                font-size: 11.5px;
-                padding: 6px 16px;
-                border-radius: 6px;
-                border: none;
-            }
-            QPushButton:hover {
-                background: #6d28d9;
-            }
-        """)
+        set_kind(self.btn_generate_clone, "primary")
         self.btn_generate_clone.clicked.connect(self._start_cloning)
         row1.addWidget(self.btn_generate_clone)
         s_layout.addLayout(row1)
@@ -383,34 +356,32 @@ class SongDNAClonerView(QWidget):
         pc_layout = QHBoxLayout(self.persona_capsule)
         pc_layout.setContentsMargins(0, 0, 0, 0)
         pc_layout.setSpacing(4)
-        lbl_p = QLabel("🎭 Artist Persona:")
-        lbl_p.setStyleSheet("font-size: 11px; font-weight: 700; color: #c084fc;")
+        lbl_p = QLabel("Artist style")
+        set_role(lbl_p, "field")
         pc_layout.addWidget(lbl_p)
 
-        self.combo_persona = QComboBox()
+        self.combo_persona = PlainCombo()
         for pk, p_info in ARTIST_PERSONAS.items():
             self.combo_persona.addItem(p_info["name"], pk)
-        self.combo_persona.setStyleSheet("padding: 3px 6px; font-size: 10.5px; font-weight: 600; min-width: 170px;")
         self.combo_persona.currentIndexChanged.connect(self._on_persona_changed)
         pc_layout.addWidget(self.combo_persona)
         self.persona_capsule.setVisible(False)
         row2.addWidget(self.persona_capsule)
 
-        lbl_notes = QLabel("Custom Direction:")
-        lbl_notes.setStyleSheet("font-size: 11px; font-weight: 600; color: #94a3b8;")
+        lbl_notes = QLabel("Notes")
+        set_role(lbl_notes, "field")
         row2.addWidget(lbl_notes)
 
         self.input_notes = QLineEdit()
         self.input_notes.setPlaceholderText("Optional notes: e.g. female lead, emotive Tro Ou, intimate acoustic vibe, 808 slides...")
-        self.input_notes.setStyleSheet("padding: 4px 8px; font-size: 11px;")
         row2.addWidget(self.input_notes, stretch=1)
 
-        self.btn_auto_humanize = QPushButton("👤 Auto-Humanize: ON")
+        self.btn_auto_humanize = QPushButton("Humanize: on")
         self.btn_auto_humanize.setCheckable(True)
         self.btn_auto_humanize.setChecked(True)
         self.btn_auto_humanize.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_auto_humanize.setToolTip("Automatically polish cloned output with human breath cues & anti-cliché realism")
-        self.btn_auto_humanize.setStyleSheet("background: #065f46; color: #ecfdf5; border: 1px solid #10b981; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 5px;")
+        set_kind(self.btn_auto_humanize, "ghost")
         self.btn_auto_humanize.toggled.connect(self._on_auto_humanize_toggled)
         row2.addWidget(self.btn_auto_humanize)
 
@@ -424,8 +395,8 @@ class SongDNAClonerView(QWidget):
 
         # Left Column: Reference Song & Extracted DNA (flexible 290..450px)
         self.left_card = QFrame()
-        self.left_card.setObjectName("card")
-        self.left_card.setMinimumWidth(290)
+        self.left_card.setProperty("role", "panel")
+        self.left_card.setMinimumWidth(250)
         self.left_card.setMaximumWidth(450)
         l_layout = QVBoxLayout(self.left_card)
         l_layout.setContentsMargins(10, 10, 10, 10)
@@ -433,29 +404,29 @@ class SongDNAClonerView(QWidget):
 
         l_top_row = QHBoxLayout()
         l_top_row.setSpacing(4)
-        lbl_l_title = QLabel("❸ REFERENCE SONG & DNA")
-        lbl_l_title.setStyleSheet("font-weight: 800; font-size: 11.5px; color: #38bdf8; letter-spacing: 0.3px;")
+        lbl_l_title = QLabel("Reference")
+        set_role(lbl_l_title, "section")
         l_top_row.addWidget(lbl_l_title)
         l_top_row.addStretch()
 
-        self.btn_ref_paste = QPushButton("📋 Paste")
+        self.btn_ref_paste = QPushButton("Paste")
         self.btn_ref_paste.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_paste.setToolTip("Paste reference song lyrics from clipboard")
-        self.btn_ref_paste.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        set_kind(self.btn_ref_paste, "small")
         self.btn_ref_paste.clicked.connect(self._paste_reference_clipboard)
         l_top_row.addWidget(self.btn_ref_paste)
 
-        self.btn_ref_pull_editor = QPushButton("⚡ Editor")
+        self.btn_ref_pull_editor = QPushButton("Editor")
         self.btn_ref_pull_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_pull_editor.setToolTip("Pull current song lyrics from the Lyric Editor Workbench")
-        self.btn_ref_pull_editor.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        set_kind(self.btn_ref_pull_editor, "small")
         self.btn_ref_pull_editor.clicked.connect(self._pull_reference_from_editor)
         l_top_row.addWidget(self.btn_ref_pull_editor)
 
-        self.btn_ref_random = QPushButton("🎲 Random Hit")
+        self.btn_ref_random = QPushButton("Random")
         self.btn_ref_random.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref_random.setToolTip("Pick a random famous reference track and clone its DNA")
-        self.btn_ref_random.setStyleSheet("font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        set_kind(self.btn_ref_random, "small")
         self.btn_ref_random.clicked.connect(self._pick_random_reference_preset)
         l_top_row.addWidget(self.btn_ref_random)
 
@@ -463,17 +434,18 @@ class SongDNAClonerView(QWidget):
 
         # Extracted DNA Capsule
         self.dna_capsule = QFrame()
-        self.dna_capsule.setStyleSheet("background: #090b14; border: 1px solid #1e2540; border-radius: 6px; padding: 6px;")
+        set_role(self.dna_capsule, "subpanel")
         d_layout = QVBoxLayout(self.dna_capsule)
         d_layout.setSpacing(3)
 
-        self.lbl_dna_thesis = QLabel("Core Thesis: Analyzing...")
-        self.lbl_dna_thesis.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #a5b4fc;")
+        self.lbl_dna_thesis = QLabel("Reading the song…")
+        set_role(self.lbl_dna_thesis, "value")
         self.lbl_dna_thesis.setWordWrap(True)
         d_layout.addWidget(self.lbl_dna_thesis)
 
         self.lbl_dna_meta = QLabel("Sonic DNA: 74 BPM • G Major • Ballad • Flow: Free")
-        self.lbl_dna_meta.setStyleSheet("font-size: 10px; font-weight: 600; color: #94a3b8;")
+        set_role(self.lbl_dna_meta, "hint")
+        self.lbl_dna_meta.setWordWrap(True)
         d_layout.addWidget(self.lbl_dna_meta)
 
         l_layout.addWidget(self.dna_capsule)
@@ -481,7 +453,6 @@ class SongDNAClonerView(QWidget):
         # Reference lyrics edit
         self.txt_reference = QTextEdit()
         self.txt_reference.setPlaceholderText("Paste reference lyrics here...")
-        self.txt_reference.setFont(QFont("Segoe UI", 10))
         self.txt_reference.setPlainText(self.reference_lyrics)
         self.txt_reference.textChanged.connect(self._on_ref_text_changed)
         l_layout.addWidget(self.txt_reference, stretch=1)
@@ -490,28 +461,28 @@ class SongDNAClonerView(QWidget):
 
         # Right Column: Generated Semantic Clone & Twin Matrix (Stretch 1)
         self.right_card = QFrame()
-        self.right_card.setObjectName("card")
+        self.right_card.setProperty("role", "panel")
         r_layout = QVBoxLayout(self.right_card)
         r_layout.setContentsMargins(10, 10, 10, 10)
         r_layout.setSpacing(6)
 
         r_header_row = QHBoxLayout()
-        self.lbl_r_title = QLabel("❹ GENERATED SEMANTIC CLONE (100% ORIGINAL)")
-        self.lbl_r_title.setStyleSheet("font-weight: 800; font-size: 11.5px; color: #34d399; letter-spacing: 0.3px;")
+        self.lbl_r_title = QLabel("New song")
+        set_role(self.lbl_r_title, "section")
         r_header_row.addWidget(self.lbl_r_title)
         r_header_row.addStretch()
 
-        self.lbl_singalong_badge = QLabel("🎯 Sing-Along: —")
-        self.lbl_singalong_badge.setStyleSheet("font-size: 10px; font-weight: 800; color: #38bdf8; background: #082f49; padding: 2px 6px; border-radius: 4px; border: 1px solid #0284c7;")
+        self.lbl_singalong_badge = QLabel("Sing-along —")
+        set_role(self.lbl_singalong_badge, "badge")
         r_header_row.addWidget(self.lbl_singalong_badge)
 
-        self.lbl_originality_badge = QLabel("🛡️ Original: —")
+        self.lbl_originality_badge = QLabel("Original —")
         self.lbl_originality_badge.setToolTip("Live Copyright Safety & Originality Meter (word/n-gram independence from reference)")
-        self.lbl_originality_badge.setStyleSheet("font-size: 10px; font-weight: 800; color: #34d399; background: #064e3b; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669;")
+        set_role(self.lbl_originality_badge, "badge")
         r_header_row.addWidget(self.lbl_originality_badge)
 
-        self.lbl_clone_hit = QLabel("🌟 Hit: — | Vocal Safety: —")
-        self.lbl_clone_hit.setStyleSheet("font-size: 10px; font-weight: 800; color: #10b981; background: #064e3b; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669;")
+        self.lbl_clone_hit = QLabel("Hit —")
+        set_role(self.lbl_clone_hit, "badge")
         r_header_row.addWidget(self.lbl_clone_hit)
         r_layout.addLayout(r_header_row)
 
@@ -521,35 +492,27 @@ class SongDNAClonerView(QWidget):
         self.txt_clone_style = QLineEdit()
         self.txt_clone_style.setReadOnly(True)
         self.txt_clone_style.setPlaceholderText("Suno Style Prompt will be automatically generated here...")
-        self.txt_clone_style.setStyleSheet("padding: 4px 6px; font-size: 10.5px;")
         sp_row.addWidget(self.txt_clone_style, stretch=1)
 
-        self.btn_copy_style = QPushButton("📋 Copy Style")
+        self.btn_copy_style = QPushButton("Copy style")
         self.btn_copy_style.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_copy_style.setStyleSheet("background: #1e1b4b; color: #a5b4fc; border: 1px solid #4338ca; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
+        set_kind(self.btn_copy_style, "small")
         self.btn_copy_style.clicked.connect(self._copy_style)
         sp_row.addWidget(self.btn_copy_style)
 
-        self.btn_lock_all_meter = QPushButton("🔒 Lock 100% Meter")
-        self.btn_lock_all_meter.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_lock_all_meter.setToolTip("1-Click Auto-Lock: Match every cloned line's syllable count to the reference song for 100% karaoke sing-along fit")
-        self.btn_lock_all_meter.setStyleSheet("background: #082f49; color: #38bdf8; border: 1px solid #0284c7; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-        self.btn_lock_all_meter.clicked.connect(self._auto_lock_all_syllable_meter)
-        sp_row.addWidget(self.btn_lock_all_meter)
-
-        self.btn_scrub_copyright = QPushButton("🛡️ Scrub 100% Safe")
-        self.btn_scrub_copyright.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_scrub_copyright.setToolTip("1-Click Copyright De-Overlap Scrubber: Replace any shared reference words with syllable-matched poetic synonyms")
-        self.btn_scrub_copyright.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-        self.btn_scrub_copyright.clicked.connect(self._auto_scrub_copyright_overlaps)
-        sp_row.addWidget(self.btn_scrub_copyright)
-
-        self.btn_swap_chords = QPushButton("🎹 Swap Chords")
-        self.btn_swap_chords.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_swap_chords.setToolTip("Rotate inline chord progression to a fresh harmonic palette")
-        self.btn_swap_chords.setStyleSheet("background: #4a044e; color: #f0abfc; border: 1px solid #a21caf; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-        self.btn_swap_chords.clicked.connect(self._rotate_clone_chords)
-        sp_row.addWidget(self.btn_swap_chords)
+        self.btn_clone_improve = QPushButton("Improve ▾")
+        set_kind(self.btn_clone_improve, "small")
+        self.btn_clone_improve.setCursor(Qt.CursorShape.PointingHandCursor)
+        improve_menu = QMenu(self.btn_clone_improve)
+        improve_menu.setToolTipsVisible(True)
+        for label, tip, action in (
+            ("Match syllables", "Give every line the same syllable count as the reference", self._auto_lock_all_syllable_meter),
+            ("Remove overlaps", "Replace words shared with the reference", self._auto_scrub_copyright_overlaps),
+            ("Swap chords", "Use a different chord progression", self._rotate_clone_chords),
+        ):
+            improve_menu.addAction(label, action).setToolTip(tip)
+        self.btn_clone_improve.setMenu(improve_menu)
+        sp_row.addWidget(self.btn_clone_improve)
         r_layout.addLayout(sp_row)
 
         # 4-Flavor Quick Switch Ribbon (Optional selector)
@@ -558,20 +521,15 @@ class SongDNAClonerView(QWidget):
         f_layout.setContentsMargins(0, 0, 0, 0)
         f_layout.setSpacing(6)
 
-        lbl_f = QLabel("🎚️ 4 Flavors:")
-        lbl_f.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #a78bfa;")
+        lbl_f = QLabel("Version")
+        set_role(lbl_f, "field")
         f_layout.addWidget(lbl_f)
 
         self.flavor_buttons = {}
-        for f_key, f_name, f_color in [
-            ("pop", "📻 Radio Pop", "#2563eb"),
-            ("acoustic", "🎸 Acoustic", "#059669"),
-            ("trap", "🔥 808 Trap", "#dc2626"),
-            ("cinematic", "🎻 Cinematic", "#7c3aed")
-        ]:
+        for f_key, f_name in (("pop", "Radio pop"), ("acoustic", "Acoustic"), ("trap", "808 trap"), ("cinematic", "Cinematic")):
             b = QPushButton(f_name)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(f"font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 4px; border: 1px solid {f_color}; color: {f_color}; background: transparent;")
+            set_kind(b, "chip")
             b.clicked.connect(lambda _, k=f_key: self._switch_flavor(k))
             f_layout.addWidget(b)
             self.flavor_buttons[f_key] = b
@@ -582,33 +540,12 @@ class SongDNAClonerView(QWidget):
 
         # Dual View Tabs: [📝 Lyric Sheet & Chords] vs [🪞 Twin Prompter (Sing-Along)]
         self.view_tabs = QTabWidget()
-        self.view_tabs.setStyleSheet("""
-            QTabWidget::pane {
-                border: 1px solid #283256;
-                border-radius: 6px;
-                background-color: #0b0f19;
-            }
-            QTabBar::tab {
-                background: #161b30;
-                color: #94a3b8;
-                font-weight: 700;
-                font-size: 10.5px;
-                padding: 4px 12px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-            }
-            QTabBar::tab:selected {
-                background: #2563eb;
-                color: #ffffff;
-            }
-        """)
 
         # Tab 1: Lyrics Editor
         self.txt_clone_lyrics = QTextEdit()
         self.txt_clone_lyrics.setPlaceholderText("The semantic clone lyrics with section tags and chords will appear here...")
-        self.txt_clone_lyrics.setFont(QFont("Segoe UI", 10))
         self.txt_clone_lyrics.textChanged.connect(self._on_clone_text_changed)
-        self.view_tabs.addTab(self.txt_clone_lyrics, "📝 Lyric Sheet && Chords")
+        self.view_tabs.addTab(self.txt_clone_lyrics, "Lyrics")
 
         # Tab 2: Twin Prompter & Syllable Cadence Table
         self.table_twin = QTableWidget()
@@ -620,13 +557,12 @@ class SongDNAClonerView(QWidget):
         self.table_twin.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table_twin.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.table_twin.verticalHeader().setVisible(False)
-        self.view_tabs.addTab(self.table_twin, "🪞 Twin Prompter && Cadence")
+        self.view_tabs.addTab(self.table_twin, "Side by side")
 
         # Tab 3: Visual DNA & Copyright Clearance Audit Report
         self.txt_dna_audit = QTextEdit()
         self.txt_dna_audit.setReadOnly(True)
-        self.txt_dna_audit.setFont(QFont("Consolas", 10))
-        self.view_tabs.addTab(self.txt_dna_audit, "🧬 DNA && Copyright Audit")
+        self.view_tabs.addTab(self.txt_dna_audit, "Originality report")
 
         r_layout.addWidget(self.view_tabs, stretch=1)
 
@@ -634,59 +570,42 @@ class SongDNAClonerView(QWidget):
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
 
-        self.btn_copy_clone = QPushButton("📋 Copy Lyrics")
+        self.btn_copy_clone = QPushButton("Copy lyrics")
         self.btn_copy_clone.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_copy_clone.setStyleSheet("background: #f1f5f9; color: #334155; font-weight: 700; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
         self.btn_copy_clone.clicked.connect(self._copy_lyrics)
         act_row.addWidget(self.btn_copy_clone)
 
-        self.btn_send_editor = QPushButton("✍️ Send to Editor")
+        self.btn_send_editor = QPushButton("Open in Editor")
         self.btn_send_editor.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_send_editor.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: 800; font-size: 11px; padding: 6px 12px; border-radius: 5px;")
+        set_kind(self.btn_send_editor, "soft")
         self.btn_send_editor.clicked.connect(self._send_to_editor)
         act_row.addWidget(self.btn_send_editor)
 
-        self.btn_send_suno = QPushButton("🚀 Send to Suno")
+        self.btn_send_suno = QPushButton("Send to Suno")
         self.btn_send_suno.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_suno.setToolTip("Load cloned Title, Style Prompt & Lyrics directly into Suno Browser Studio [Mode 5]")
-        self.btn_send_suno.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
         self.btn_send_suno.clicked.connect(self._send_to_suno_tab)
         act_row.addWidget(self.btn_send_suno)
 
-        self.btn_send_batch = QPushButton("⚡ 20x in Batch")
+        self.btn_send_batch = QPushButton("Make 20 in Batch")
         self.btn_send_batch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send_batch.setToolTip("Send cloned DNA theme & style into Batch Studio Pro to generate a 20-song album")
-        self.btn_send_batch.setStyleSheet("background: #2e1065; color: #d8b4fe; border: 1px solid #7c3aed; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
         self.btn_send_batch.clicked.connect(self._send_to_batch_tab)
         act_row.addWidget(self.btn_send_batch)
 
-        self.btn_clone_vocal = QPushButton("🎤 Vocal")
-        self.btn_clone_vocal.setToolTip("Audition cloned lyrics with Neural Scratch Vocalist")
-        self.btn_clone_vocal.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clone_vocal.setStyleSheet("background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #bfdbfe;")
-        self.btn_clone_vocal.clicked.connect(self._audition_clone_vocal)
-        act_row.addWidget(self.btn_clone_vocal)
-
-        self.btn_clone_chords = QPushButton("🎹 Chords")
-        self.btn_clone_chords.setToolTip("Open Interactive Chord Soundboard")
-        self.btn_clone_chords.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clone_chords.setStyleSheet("background: #fdf4ff; color: #86198f; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #f0abfc;")
-        self.btn_clone_chords.clicked.connect(self._audition_clone_chords)
-        act_row.addWidget(self.btn_clone_chords)
-
+        self.btn_clone_more = QPushButton("More ▾")
+        self.btn_clone_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        more_menu = QMenu(self.btn_clone_more)
+        more_menu.addAction("Make 20 in Batch", self._send_to_batch_tab)
+        more_menu.addSeparator()
+        more_menu.addAction("Hear a scratch vocal", self._audition_clone_vocal)
+        more_menu.addAction("Chord soundboard", self._audition_clone_chords)
+        more_menu.addSeparator()
+        more_menu.addAction("Export subtitles (.srt)", self._export_srt)
+        more_menu.addAction("Export karaoke (.lrc)", self._export_lrc)
+        self.btn_clone_more.setMenu(more_menu)
+        act_row.addWidget(self.btn_clone_more)
         act_row.addStretch()
-
-        self.btn_export_srt = QPushButton("📄 Subtitles (.srt)")
-        self.btn_export_srt.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export_srt.setStyleSheet("background: #f1f5f9; color: #334155; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px;")
-        self.btn_export_srt.clicked.connect(self._export_srt)
-        act_row.addWidget(self.btn_export_srt)
-
-        self.btn_export_lrc = QPushButton("🎵 Karaoke (.lrc)")
-        self.btn_export_lrc.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_export_lrc.setStyleSheet("background: #f1f5f9; color: #334155; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px;")
-        self.btn_export_lrc.clicked.connect(self._export_lrc)
-        act_row.addWidget(self.btn_export_lrc)
 
         self.btn_close = QPushButton("Close")
         self.btn_close.clicked.connect(self._on_close_clicked)
@@ -700,8 +619,9 @@ class SongDNAClonerView(QWidget):
         main_layout.addLayout(split_layout, stretch=1)
         for cb in self.findChildren(QComboBox):
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            if cb.minimumContentsLength() == 0:
-                cb.setMinimumContentsLength(10)
+            if cb.minimumContentsLength() < 8:
+                cb.setMinimumContentsLength(8)
+        self.combo_presets.setMinimumContentsLength(18)
 
     def _set_clone_mode(self, mode_key: str):
         self.active_mode_key = mode_key
@@ -805,8 +725,8 @@ class SongDNAClonerView(QWidget):
         if not lyrics:
             return
         dna = CloneEngine.extract_song_dna(lyrics, self.reference_title)
-        self.lbl_dna_thesis.setText(f"🎯 Core Thesis: {dna['thesis']}")
-        self.lbl_dna_meta.setText(f"🎼 Sonic DNA: {dna['bpm']} BPM • {dna['key']} • {dna['genre']} • Flow: {dna['meter_pattern']}")
+        self.lbl_dna_thesis.setText(f"{dna['thesis']}")
+        self.lbl_dna_meta.setText(f"{dna['bpm']} BPM • {dna['key']} • {dna['genre']} • Flow: {dna['meter_pattern']}")
 
     def _start_cloning(self):
         ref_lyrics = self.txt_reference.toPlainText().strip()
@@ -814,7 +734,7 @@ class SongDNAClonerView(QWidget):
             QMessageBox.warning(self, "Missing Reference", "Please paste or select a reference song to clone.")
             return
 
-        self.btn_generate_clone.setText("⏳ Cloning Semantic DNA...")
+        self.btn_generate_clone.setText("Cloning…")
         self.btn_generate_clone.setEnabled(False)
 
         genre = self.combo_target_genre.currentText()
@@ -834,15 +754,15 @@ class SongDNAClonerView(QWidget):
             self.mode_frame.setVisible(not compact)
         if hasattr(self, "settings_frame"):
             self.settings_frame.setVisible(not compact)
-        self.btn_toggle_setup.setText("▼ Expand Setup" if compact else "▲ Compact")
+        self.btn_toggle_setup.setText("Show setup" if compact else "Hide setup")
 
     def _on_auto_humanize_toggled(self, checked: bool):
         if checked:
-            self.btn_auto_humanize.setText("👤 Auto-Humanize: ON")
-            self.btn_auto_humanize.setStyleSheet("background: #065f46; color: #ecfdf5; border: 1px solid #10b981; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 5px;")
+            self.btn_auto_humanize.setText("Humanize: on")
+            set_kind(self.btn_auto_humanize, "ghost")
         else:
-            self.btn_auto_humanize.setText("👤 Auto-Humanize: OFF")
-            self.btn_auto_humanize.setStyleSheet("background: #334155; color: #cbd5e1; border: 1px solid #475569; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 5px;")
+            self.btn_auto_humanize.setText("Humanize: off")
+            set_kind(self.btn_auto_humanize, "ghost")
 
     @staticmethod
     def _compute_originality_pct(ref_text: str, clone_text: str) -> int:
@@ -868,7 +788,7 @@ class SongDNAClonerView(QWidget):
         return max(0, min(100, int(round((1.0 - combined_overlap) * 100))))
 
     def _on_clone_success(self, title: str, style: str, lyrics: str, apply_humanize: bool = True):
-        self.btn_generate_clone.setText("⚡ Clone Song DNA")
+        self.btn_generate_clone.setText("Clone song")
         self.btn_generate_clone.setEnabled(True)
 
         if apply_humanize and hasattr(self, "btn_auto_humanize") and self.btn_auto_humanize.isChecked() and lyrics.strip():
@@ -882,6 +802,7 @@ class SongDNAClonerView(QWidget):
         self.generated_lyrics = lyrics
 
         self.txt_clone_style.setText(style)
+        self.txt_clone_style.setCursorPosition(0)
         self.txt_clone_lyrics.blockSignals(True)
         self.txt_clone_lyrics.setPlainText(lyrics)
         self.txt_clone_lyrics.blockSignals(False)
@@ -890,7 +811,7 @@ class SongDNAClonerView(QWidget):
         analysis = HitAnalyzer.analyze(lyrics, self.spin_target_bpm.value())
         score = analysis.get("hit_score", 95)
         safety = analysis.get("safety_score", 100)
-        self.lbl_clone_hit.setText(f"🌟 Hit: {score}% | Vocal Safety: {safety}%")
+        self.lbl_clone_hit.setText(f"Hit: {score}% | Vocal Safety: {safety}%")
 
         self._update_twin_prompter()
 
@@ -909,7 +830,7 @@ class SongDNAClonerView(QWidget):
         self.txt_clone_style.setText(f["style"])
         self.txt_clone_lyrics.setPlainText(f["lyrics"])
         self.spin_target_bpm.setValue(f.get("bpm", 120))
-        self.lbl_clone_hit.setText(f"🌟 Hit: {f.get('hit_score', '95%')} | Vocal Safety: 100%")
+        self.lbl_clone_hit.setText(f"Hit: {f.get('hit_score', '95%')} | Vocal Safety: 100%")
         self._update_twin_prompter()
 
     def _update_twin_prompter(self):
@@ -919,28 +840,22 @@ class SongDNAClonerView(QWidget):
             return
 
         comp = CloneEngine.analyze_singalong_compatibility(ref, clone)
-        self.lbl_singalong_badge.setText(comp.get("badge", f"🎯 Sing-Along: {comp.get('score', 90)}%"))
+        self.lbl_singalong_badge.setText(strip_emoji(comp.get("badge", f"Sing-along {comp.get('score', 90)}%")))
 
         # Update Originality & Copyright Safety Badge
         if hasattr(self, "lbl_originality_badge"):
             orig_pct = self._compute_originality_pct(ref, clone)
-            if orig_pct >= 85:
-                tag = f"🛡️ Original: {orig_pct}% Safe"
-                st = "font-size: 10px; font-weight: 800; color: #34d399; background: #064e3b; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669;" if self.is_dark else "font-size: 10px; font-weight: 800; color: #047857; background: #dcfce7; padding: 2px 6px; border-radius: 4px; border: 1px solid #86efac;"
-            elif orig_pct >= 70:
-                tag = f"🛡️ Original: {orig_pct}% Check"
-                st = "font-size: 10px; font-weight: 800; color: #fbbf24; background: #451a03; padding: 2px 6px; border-radius: 4px; border: 1px solid #d97706;" if self.is_dark else "font-size: 10px; font-weight: 800; color: #b45309; background: #fef3c7; padding: 2px 6px; border-radius: 4px; border: 1px solid #f59e0b;"
-            else:
-                tag = f"⚠️ Original: {orig_pct}% Close"
-                st = "font-size: 10px; font-weight: 800; color: #fca5a5; background: #450a0a; padding: 2px 6px; border-radius: 4px; border: 1px solid #dc2626;" if self.is_dark else "font-size: 10px; font-weight: 800; color: #b91c1c; background: #fee2e2; padding: 2px 6px; border-radius: 4px; border: 1px solid #fca5a5;"
-            self.lbl_originality_badge.setText(tag)
-            self.lbl_originality_badge.setStyleSheet(st)
+            tone, note = ("ok", "safe") if orig_pct >= 85 else (("warn", "check") if orig_pct >= 70 else ("bad", "too close"))
+            self.lbl_originality_badge.setText(f"Original {orig_pct}% · {note}")
+            set_role(self.lbl_originality_badge, f"badge-{tone}")
             if hasattr(self, "txt_dna_audit"):
                 mode_title = CLONE_MODES.get(self.active_mode_key, {}).get("title", "1:1 Parallel Twin")
                 self.txt_dna_audit.setPlainText(
                     CloneEngine.build_dna_audit_report(ref, clone, orig_pct, mode_title)
                 )
 
+        t = get_theme(getattr(self, "theme_key", self.is_dark))
+        ok_color, warn_color = QColor(tone_colors(t, "ok")[0]), QColor(tone_colors(t, "warn")[0])
         details = comp.get("details", [])
         self.table_twin.setRowCount(0)
         self.table_twin.clearContents()
@@ -961,27 +876,19 @@ class SongDNAClonerView(QWidget):
             self.table_twin.setItem(row, 2, it_clone)
 
             # Status Badge
-            it_stat = QTableWidgetItem(d["status"])
+            it_stat = QTableWidgetItem(strip_emoji(d["status"]))
             it_stat.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if d["diff"] == 0:
-                it_stat.setForeground(QColor("#34d399" if self.is_dark else "#059669"))
-            elif d["diff"] <= 1:
-                it_stat.setForeground(QColor("#38bdf8" if self.is_dark else "#0284c7"))
-            else:
-                it_stat.setForeground(QColor("#fbbf24" if self.is_dark else "#b45309"))
+            it_stat.setForeground(ok_color if d["diff"] <= 1 else warn_color)
             self.table_twin.setItem(row, 3, it_stat)
 
             # Action cell: Compact Click-to-Fix icon button for mismatched lines
             if d["diff"] > 1 and d["clone_line"]:
-                btn_fix = QPushButton("🔄")
-                btn_fix.setFixedSize(26, 22)
+                btn_fix = QPushButton()
+                btn_fix.setFixedSize(26, 24)
+                set_icon(btn_fix, "refine", t)
                 btn_fix.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn_fix.setToolTip(f"Fix Fit: Adjust this line toward {d['ref_syllables']} syllables to lock sing-along rhythm")
-                btn_fix.setStyleSheet(
-                    "background: #1e1b4b; color: #c4b5fd; border: 1px solid #6366f1; font-size: 10px; font-weight: 700; padding: 0px; border-radius: 4px;"
-                    if self.is_dark else
-                    "background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; font-size: 10px; font-weight: 700; padding: 0px; border-radius: 4px;"
-                )
+                set_kind(btn_fix, "icon")
                 btn_fix.clicked.connect(
                     lambda _, cl=d["clone_line"], rl=d["ref_line"], tgt=d["ref_syllables"]: self._reroll_twin_line(cl, rl, tgt)
                 )
@@ -990,7 +897,7 @@ class SongDNAClonerView(QWidget):
                 self.table_twin.removeCellWidget(row, 4)
                 it_ok = QTableWidgetItem("✓")
                 it_ok.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                it_ok.setForeground(QColor("#34d399" if self.is_dark else "#059669"))
+                it_ok.setForeground(ok_color)
                 self.table_twin.setItem(row, 4, it_ok)
 
     def _reroll_twin_line(self, clone_line: str, ref_line: str, target_syllables: int):
@@ -1043,7 +950,7 @@ class SongDNAClonerView(QWidget):
         self.txt_clone_lyrics.setPlainText(updated)
 
     def _on_clone_error(self, err_msg: str):
-        self.btn_generate_clone.setText("⚡ Clone Song DNA")
+        self.btn_generate_clone.setText("Clone song")
         self.btn_generate_clone.setEnabled(True)
         QMessageBox.warning(self, "Cloning Issue", f"Could not complete clone: {err_msg}")
 
@@ -1052,7 +959,7 @@ class SongDNAClonerView(QWidget):
         if style:
             QApplication.clipboard().setText(style)
             self.btn_copy_style.setText("✓ Copied!")
-            QTimer.singleShot(1500, lambda: self.btn_copy_style.setText("📋 Copy Style") if hasattr(self, "btn_copy_style") else None)
+            QTimer.singleShot(1500, lambda: self.btn_copy_style.setText("Copy style") if hasattr(self, "btn_copy_style") else None)
 
     def _paste_reference_clipboard(self):
         clip = QApplication.clipboard().text().strip()
@@ -1087,6 +994,20 @@ class SongDNAClonerView(QWidget):
         if idx >= 0:
             self.combo_presets.setCurrentIndex(idx)
 
+    def _flash_improve(self, text: str):
+        self.btn_clone_improve.setText(text)
+        QTimer.singleShot(1500, lambda: self.btn_clone_improve.setText("Improve ▾"))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        roomy = self.width() >= 960
+        self.btn_send_batch.setVisible(roomy)  # always in the More menu
+        self.lbl_clone_hit.setVisible(roomy)
+        # Narrow window: these three keep their icon and tooltip
+        self.btn_attach_audio.setText("Read from audio" if roomy else "")
+        self.btn_ref_paste.setText("Paste" if roomy else "")
+        self.btn_ref_random.setText("Random" if roomy else "")
+
     def _auto_lock_all_syllable_meter(self):
         ref = self.txt_reference.toPlainText().strip()
         clone = self.txt_clone_lyrics.toPlainText().strip()
@@ -1094,9 +1015,7 @@ class SongDNAClonerView(QWidget):
             return
         locked = CloneEngine.lock_all_lines_to_reference_meter(ref, clone)
         self.txt_clone_lyrics.setPlainText(locked)
-        if hasattr(self, "btn_lock_all_meter"):
-            self.btn_lock_all_meter.setText("✓ 100% Meter Locked!")
-            QTimer.singleShot(1500, lambda: self.btn_lock_all_meter.setText("🔒 Lock 100% Meter") if hasattr(self, "btn_lock_all_meter") else None)
+        self._flash_improve("✓ Matched")
 
     def _auto_scrub_copyright_overlaps(self):
         ref = self.txt_reference.toPlainText().strip()
@@ -1105,9 +1024,7 @@ class SongDNAClonerView(QWidget):
             return
         scrubbed = CloneEngine.scrub_copyright_overlaps(ref, clone)
         self.txt_clone_lyrics.setPlainText(scrubbed)
-        if hasattr(self, "btn_scrub_copyright"):
-            self.btn_scrub_copyright.setText("✓ 100% Copyright Safe!")
-            QTimer.singleShot(1500, lambda: self.btn_scrub_copyright.setText("🛡️ Scrub 100% Safe") if hasattr(self, "btn_scrub_copyright") else None)
+        self._flash_improve("✓ Removed")
 
     def _rotate_clone_chords(self):
         clone = self.txt_clone_lyrics.toPlainText().strip()
@@ -1115,9 +1032,7 @@ class SongDNAClonerView(QWidget):
             return
         rotated = CloneEngine.rotate_chord_progression(clone, step=1)
         self.txt_clone_lyrics.setPlainText(rotated)
-        if hasattr(self, "btn_swap_chords"):
-            self.btn_swap_chords.setText("✓ Chords Swapped!")
-            QTimer.singleShot(1400, lambda: self.btn_swap_chords.setText("🎹 Swap Chords") if hasattr(self, "btn_swap_chords") else None)
+        self._flash_improve("✓ Swapped")
 
     def _send_to_suno_tab(self):
         lyrics = self.txt_clone_lyrics.toPlainText().strip()
@@ -1138,7 +1053,7 @@ class SongDNAClonerView(QWidget):
         if lyrics:
             QApplication.clipboard().setText(lyrics)
             self.btn_copy_clone.setText("✓ Copied!")
-            QTimer.singleShot(1500, lambda: self.btn_copy_clone.setText("📋 Copy Lyrics") if hasattr(self, "btn_copy_clone") else None)
+            QTimer.singleShot(1500, lambda: self.btn_copy_clone.setText("Copy lyrics") if hasattr(self, "btn_copy_clone") else None)
 
     def _on_close_clicked(self):
         parent = self.parent()
@@ -1184,22 +1099,6 @@ class SongDNAClonerView(QWidget):
                 return
             parent = parent.parent()
 
-    def _audition_clone_vocal(self):
-        lyrics = self.txt_clone_lyrics.toPlainText().strip()
-        if not lyrics:
-            QMessageBox.warning(self, "No Lyrics", "Generate a cloned song first before auditioning.")
-            return
-        from app.ui.scratch_vocalist_dialog import ScratchVocalistDialog
-        title = self.generated_title or "Cloned Song"
-        dlg = ScratchVocalistDialog(self, is_dark=self.is_dark, lyrics=lyrics, title=title)
-        dlg.exec()
-
-    def _audition_clone_chords(self):
-        lyrics = self.txt_clone_lyrics.toPlainText().strip()
-        from app.ui.chord_soundboard_view import ChordSoundboardDialog
-        dlg = ChordSoundboardDialog(self, is_dark=self.is_dark, initial_lyrics=lyrics)
-        dlg.exec()
-
     def _export_srt(self):
         lyrics = self.txt_clone_lyrics.toPlainText().strip()
         if not lyrics:
@@ -1233,288 +1132,9 @@ class SongDNAClonerView(QWidget):
         self._analyze_reference()
 
     def _apply_styling(self):
-        t = getattr(self, "theme", get_theme(getattr(self, "is_dark", True)))
-        is_dark = t.get("is_dark", True)
-        self.is_dark = is_dark
-
-        bg = t["bg_window"]
-        card_bg = t["bg_card"]
-        border = t["border"]
-        text_primary = t["text_primary"]
-        input_bg = t["bg_input"]
-
-        self.setStyleSheet(f"""
-            SongDNAClonerView, QDialog {{
-                background-color: {bg};
-                color: {text_primary};
-                font-family: 'Segoe UI', sans-serif;
-            }}
-            QFrame#card {{
-                background-color: {card_bg};
-                border: 1px solid {border};
-                border-radius: 8px;
-            }}
-            QLabel {{
-                color: {text_primary};
-                background: transparent;
-                border: none;
-            }}
-            QTextEdit, QLineEdit, QComboBox, QSpinBox {{
-                background-color: {input_bg};
-                color: {text_primary};
-                border: 1px solid {border};
-                border-radius: 6px;
-            }}
-            QTableWidget {{
-                background-color: {input_bg};
-                color: {text_primary};
-                border: 1px solid {border};
-                border-radius: 6px;
-                gridline-color: {border};
-            }}
-            QTableWidget QHeaderView::section {{
-                background-color: {card_bg};
-                color: {text_primary};
-                font-weight: 700;
-                font-size: 10px;
-                padding: 4px;
-                border: 1px solid {border};
-            }}
-            QPushButton {{
-                border-radius: 5px;
-            }}
-        """)
-
-        # Style DNA capsule
-        if hasattr(self, "dna_capsule"):
-            if is_dark:
-                self.dna_capsule.setStyleSheet(f"background: {t['bg_card_alt']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 6px;")
-                if hasattr(self, "lbl_dna_thesis"):
-                    self.lbl_dna_thesis.setStyleSheet(f"font-size: 10.5px; font-weight: 700; color: {t['text_accent']};")
-                if hasattr(self, "lbl_dna_meta"):
-                    self.lbl_dna_meta.setStyleSheet(f"font-size: 10px; font-weight: 600; color: {t['text_secondary']};")
-            else:
-                self.dna_capsule.setStyleSheet("background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px;")
-                if hasattr(self, "lbl_dna_thesis"):
-                    self.lbl_dna_thesis.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #1d4ed8;")
-                if hasattr(self, "lbl_dna_meta"):
-                    self.lbl_dna_meta.setStyleSheet("font-size: 10px; font-weight: 600; color: #334155;")
-
-        # Style Generate Button
-        if hasattr(self, "btn_generate_clone"):
-            self.btn_generate_clone.setStyleSheet(f"""
-                QPushButton {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    font-weight: 800;
-                    font-size: 11.5px;
-                    padding: 6px 16px;
-                    border-radius: 6px;
-                    border: 1px solid {t['border_accent']};
-                }}
-                QPushButton:hover {{
-                    background: {t['accent_hover']};
-                }}
-            """)
-
-        # Style mode buttons
-        for k, btn in self.mode_buttons.items():
-            if is_dark:
-                btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {t['bg_card_alt']};
-                        color: {t['text_secondary']};
-                        border: 1px solid {t['border']};
-                        padding: 5px 8px;
-                        font-weight: 600;
-                        font-size: 10.5px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        background-color: {t['border']};
-                        border-color: {t['border_accent']};
-                        color: #ffffff;
-                    }}
-                    QPushButton:checked {{
-                        background: {t['accent_gradient']};
-                        color: #ffffff;
-                        font-weight: 800;
-                        border: 1px solid {t['border_accent']};
-                    }}
-                """)
-            else:
-                btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: #ffffff;
-                        color: #334155;
-                        border: 1px solid #cbd5e1;
-                        padding: 5px 8px;
-                        font-weight: 600;
-                        font-size: 10.5px;
-                        border-radius: 6px;
-                    }}
-                    QPushButton:hover {{
-                        background-color: #eff6ff;
-                        border-color: #3b82f6;
-                        color: #1d4ed8;
-                    }}
-                    QPushButton:checked {{
-                        background-color: {t['accent']};
-                        color: #ffffff;
-                        font-weight: 800;
-                        border: 1px solid {t['border_accent']};
-                    }}
-                """)
-
-        # Style Bottom Action Buttons
-        if hasattr(self, "btn_copy_clone"):
-            if is_dark:
-                self.btn_copy_clone.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; padding: 5px 10px; border-radius: 5px; border: 1px solid {t['border']};")
-            else:
-                self.btn_copy_clone.setStyleSheet("background: #ffffff; color: #0f172a; font-weight: 700; font-size: 10.5px; padding: 5px 10px; border-radius: 5px; border: 1px solid #cbd5e1;")
-
-        if hasattr(self, "btn_send_editor"):
-            self.btn_send_editor.setStyleSheet(f"background: {t['accent']}; color: #ffffff; font-weight: 800; font-size: 11px; padding: 6px 12px; border-radius: 5px; border: 1px solid {t['border_accent']};")
-
-        if hasattr(self, "btn_export_srt"):
-            if is_dark:
-                self.btn_export_srt.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_secondary']}; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid {t['border']};")
-            else:
-                self.btn_export_srt.setStyleSheet("background: #ffffff; color: #334155; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #cbd5e1;")
-
-        if hasattr(self, "btn_export_lrc"):
-            if is_dark:
-                self.btn_export_lrc.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_secondary']}; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid {t['border']};")
-            else:
-                self.btn_export_lrc.setStyleSheet("background: #ffffff; color: #334155; font-weight: 600; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #cbd5e1;")
-
-        if hasattr(self, "btn_close"):
-            if is_dark:
-                self.btn_close.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 5px 10px;")
-            else:
-                self.btn_close.setStyleSheet("background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 10px;")
-
-        if hasattr(self, "btn_attach_audio"):
-            if is_dark:
-                self.btn_attach_audio.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 700; font-size: 11px; padding: 5px 10px; border-radius: 5px;")
-            else:
-                self.btn_attach_audio.setStyleSheet("background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; font-weight: 700; font-size: 11px; padding: 5px 10px; border-radius: 5px;")
-
-        if hasattr(self, "btn_toggle_setup"):
-            if is_dark:
-                self.btn_toggle_setup.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_secondary']}; border: 1px solid {t['border']}; font-weight: 700; font-size: 10.5px; padding: 4px 8px; border-radius: 5px;")
-            else:
-                self.btn_toggle_setup.setStyleSheet("background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; font-weight: 700; font-size: 10.5px; padding: 4px 8px; border-radius: 5px;")
-
-        if hasattr(self, "lbl_singalong_badge"):
-            if is_dark:
-                self.lbl_singalong_badge.setStyleSheet("font-size: 10px; font-weight: 800; color: #38bdf8; background: #082f49; padding: 2px 6px; border-radius: 4px; border: 1px solid #0284c7;")
-            else:
-                self.lbl_singalong_badge.setStyleSheet("font-size: 10px; font-weight: 800; color: #0369a1; background: #e0f2fe; padding: 2px 6px; border-radius: 4px; border: 1px solid #7dd3fc;")
-
-        if hasattr(self, "lbl_clone_hit"):
-            if is_dark:
-                self.lbl_clone_hit.setStyleSheet("font-size: 10px; font-weight: 800; color: #10b981; background: #064e3b; padding: 2px 6px; border-radius: 4px; border: 1px solid #059669;")
-            else:
-                self.lbl_clone_hit.setStyleSheet("font-size: 10px; font-weight: 800; color: #047857; background: #dcfce7; padding: 2px 6px; border-radius: 4px; border: 1px solid #86efac;")
-
-        if hasattr(self, "btn_copy_style"):
-            if is_dark:
-                self.btn_copy_style.setStyleSheet(f"background: {t['subtle_pill_bg']}; color: {t['text_accent']}; border: 1px solid {t['border_accent']}; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-            else:
-                self.btn_copy_style.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-
-        for ref_b in [getattr(self, "btn_ref_paste", None), getattr(self, "btn_ref_pull_editor", None), getattr(self, "btn_ref_random", None)]:
-            if ref_b:
-                if is_dark:
-                    ref_b.setStyleSheet(f"background: {t['bg_card_alt']}; color: {t['text_accent']}; border: 1px solid {t['border']}; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
-                else:
-                    ref_b.setStyleSheet("background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
-
-        if hasattr(self, "btn_lock_all_meter"):
-            if is_dark:
-                self.btn_lock_all_meter.setStyleSheet("background: #082f49; color: #38bdf8; border: 1px solid #0284c7; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-            else:
-                self.btn_lock_all_meter.setStyleSheet("background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-
-        if hasattr(self, "btn_scrub_copyright"):
-            if is_dark:
-                self.btn_scrub_copyright.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-            else:
-                self.btn_scrub_copyright.setStyleSheet("background: #dcfce7; color: #047857; border: 1px solid #86efac; font-weight: 800; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-
-        if hasattr(self, "btn_swap_chords"):
-            if is_dark:
-                self.btn_swap_chords.setStyleSheet("background: #4a044e; color: #f0abfc; border: 1px solid #a21caf; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-            else:
-                self.btn_swap_chords.setStyleSheet("background: #fdf4ff; color: #86198f; border: 1px solid #f0abfc; font-weight: 700; font-size: 10px; padding: 4px 8px; border-radius: 4px;")
-
-        if hasattr(self, "btn_send_suno"):
-            if is_dark:
-                self.btn_send_suno.setStyleSheet("background: #064e3b; color: #34d399; border: 1px solid #059669; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
-            else:
-                self.btn_send_suno.setStyleSheet("background: #dcfce7; color: #047857; border: 1px solid #86efac; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
-
-        if hasattr(self, "btn_send_batch"):
-            if is_dark:
-                self.btn_send_batch.setStyleSheet("background: #2e1065; color: #d8b4fe; border: 1px solid #7c3aed; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
-            else:
-                self.btn_send_batch.setStyleSheet("background: #faf5ff; color: #6d28d9; border: 1px solid #d8b4fe; font-weight: 800; font-size: 10.5px; padding: 5px 10px; border-radius: 5px;")
-
-        if hasattr(self, "btn_clone_vocal"):
-            if is_dark:
-                self.btn_clone_vocal.setStyleSheet("background: #172554; color: #60a5fa; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #1d4ed8;")
-            else:
-                self.btn_clone_vocal.setStyleSheet("background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #bfdbfe;")
-
-        if hasattr(self, "btn_clone_chords"):
-            if is_dark:
-                self.btn_clone_chords.setStyleSheet("background: #4a044e; color: #f0abfc; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #a21caf;")
-            else:
-                self.btn_clone_chords.setStyleSheet("background: #fdf4ff; color: #86198f; font-weight: 700; font-size: 10px; padding: 5px 8px; border-radius: 4px; border: 1px solid #f0abfc;")
-
-        if hasattr(self, "view_tabs"):
-            if is_dark:
-                self.view_tabs.setStyleSheet(f"""
-                    QTabWidget::pane {{
-                        border: 1px solid {border};
-                        border-radius: 6px;
-                        background-color: {input_bg};
-                    }}
-                    QTabBar::tab {{
-                        background: {t['bg_card_alt']};
-                        color: {t['text_secondary']};
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 5px 12px;
-                        border-top-left-radius: 5px;
-                        border-top-right-radius: 5px;
-                    }}
-                    QTabBar::tab:selected {{
-                        background: {t['accent']};
-                        color: #ffffff;
-                    }}
-                """)
-            else:
-                self.view_tabs.setStyleSheet(f"""
-                    QTabWidget::pane {{
-                        border: 1px solid {border};
-                        border-radius: 6px;
-                        background-color: #ffffff;
-                    }}
-                    QTabBar::tab {{
-                        background: #f1f5f9;
-                        color: #475569;
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 5px 12px;
-                        border-top-left-radius: 5px;
-                        border-top-right-radius: 5px;
-                    }}
-                    QTabBar::tab:selected {{
-                        background: {t['accent']};
-                        color: #ffffff;
-                    }}
-                """)
+        t = get_theme(getattr(self, "theme_key", self.is_dark))
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
+        self._update_twin_prompter()
 
 

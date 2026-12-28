@@ -4,12 +4,13 @@ Engineered for clean UI fit, high contrast, responsive feedback, and seamless Li
 """
 
 from PyQt6.QtWidgets import (
+    QGridLayout,
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QGroupBox, QMessageBox, QFrame, QCheckBox,
     QTabWidget, QWidget, QSpinBox
 )
-from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QDesktopServices, QIcon
+from PyQt6.QtCore import QSize, Qt, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from app.config import (
     config_manager, OPENAI_PROVIDER_PRESETS, AI_MODELS, SUNO_PLANS, SUNO_ENGINES, DEFAULT_OPENAI_BASE_URL, DEFAULT_CLAUDE_BASE_URL, detect_provider_from_key,
     is_claude_model, is_local_openai_base, is_openai_model,
@@ -20,8 +21,14 @@ from app.ui.styles import STUDIO_THEMES, get_theme
 from app.gemini_client import ModelDetectWorker
 from app.ui.select_only_guard import enforce_select_only_on_tree
 from app.license_manager import license_manager
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role, strip_emoji
 
 class SettingsDialog(QDialog):
+    BUTTON_ICONS = {
+        "btn_toggle_key": "eye", "btn_toggle_openai_key": "eye", "btn_toggle_claude_key": "eye",
+        "btn_detect_models": "search", "btn_check_update": "reload",
+    }
+
     def __init__(self, parent=None, is_dark: bool = None):
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} — Settings")
@@ -54,6 +61,10 @@ class SettingsDialog(QDialog):
 
         self._init_ui()
         self.apply_theme(self.is_dark)
+        for field in (self.openai_key_input, self.openai_preset_combo, self.openai_base_url_input):
+            field.setMinimumHeight(30)
+        screen = self.screen().availableGeometry().height() - 60
+        self.resize(700, min(max(760, self.sizeHint().height()), screen))
 
     def _init_ui(self):
         outer_layout = QVBoxLayout(self)
@@ -61,8 +72,8 @@ class SettingsDialog(QDialog):
         outer_layout.setSpacing(10)
 
         # Header Title (Pinned Top)
-        self.title_lbl = QLabel("⚙️ AI Studio Settings")
-        self.title_lbl.setObjectName("headingLabel")
+        self.title_lbl = QLabel("AI Studio Settings")
+        set_role(self.title_lbl, "title")
         outer_layout.addWidget(self.title_lbl)
 
         # Selectable 3-Tab Settings Container (All options selectable by click/tab — Zero scrolling!)
@@ -97,7 +108,7 @@ class SettingsDialog(QDialog):
         g_layout.setSpacing(4)
 
         self.lbl_key_title = QLabel("Gemini API Key (Single or Multi-Key Pool):")
-        self.lbl_key_title.setStyleSheet("font-weight: 700; font-size: 11px;")
+        set_role(self.lbl_key_title, "field")
         g_layout.addWidget(self.lbl_key_title)
 
         key_row = QHBoxLayout()
@@ -110,7 +121,8 @@ class SettingsDialog(QDialog):
         self.key_input.textChanged.connect(self._on_key_text_changed)
         key_row.addWidget(self.key_input, stretch=1)
 
-        self.btn_toggle_key = QPushButton("👁")
+        self.btn_toggle_key = QPushButton("")
+        set_kind(self.btn_toggle_key, "icon")
         self.btn_toggle_key.setFixedSize(36, 28)
         self.btn_toggle_key.setCheckable(True)
         self.btn_toggle_key.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -118,8 +130,9 @@ class SettingsDialog(QDialog):
         self.btn_toggle_key.clicked.connect(self._toggle_key_visibility)
         key_row.addWidget(self.btn_toggle_key)
 
-        self.btn_pool = QPushButton("📋 Pool")
-        self.btn_pool.setFixedWidth(88)
+        self.btn_pool = QPushButton("Pool")
+        set_kind(self.btn_pool, "small")
+        self.btn_pool.setMinimumWidth(88)
         self.btn_pool.setFixedHeight(28)
         self.btn_pool.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pool.setToolTip("Manage multi-key rotation pool for high-volume batch generations")
@@ -132,7 +145,8 @@ class SettingsDialog(QDialog):
         gem_badge_row.setSpacing(8)
         self.lbl_key_badge = QLabel()
         gem_badge_row.addWidget(self.lbl_key_badge, stretch=1)
-        self.link_btn = QPushButton("🔑 Get Gemini Key")
+        self.link_btn = QPushButton("Get Gemini Key")
+        set_kind(self.link_btn, "link")
         self.link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey")))
         gem_badge_row.addWidget(self.link_btn)
@@ -140,13 +154,13 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.api_group)
 
         # OpenAI API Box Card
-        self.openai_group = QGroupBox("OpenAI & Multi-Provider API (Paid & Free: GPT / OpenRouter / GitHub / Groq / Ollama)")
+        self.openai_group = QGroupBox("OpenAI && Multi-Provider API (Paid && Free: GPT / OpenRouter / GitHub / Groq / Ollama)")
         o_layout = QVBoxLayout(self.openai_group)
         o_layout.setContentsMargins(10, 8, 10, 6)
         o_layout.setSpacing(4)
 
         self.lbl_openai_title = QLabel("OpenAI / Compatible Key (Paid sk-... or Free GitHub / OpenRouter / Groq):")
-        self.lbl_openai_title.setStyleSheet("font-weight: 700; font-size: 10.5px;")
+        set_role(self.lbl_openai_title, "field")
         o_layout.addWidget(self.lbl_openai_title)
 
         oai_row = QHBoxLayout()
@@ -159,7 +173,8 @@ class SettingsDialog(QDialog):
         self.openai_key_input.textChanged.connect(self._on_key_text_changed)
         oai_row.addWidget(self.openai_key_input, stretch=1)
 
-        self.btn_toggle_openai_key = QPushButton("👁")
+        self.btn_toggle_openai_key = QPushButton("")
+        set_kind(self.btn_toggle_openai_key, "icon")
         self.btn_toggle_openai_key.setFixedSize(36, 28)
         self.btn_toggle_openai_key.setCheckable(True)
         self.btn_toggle_openai_key.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -167,8 +182,9 @@ class SettingsDialog(QDialog):
         self.btn_toggle_openai_key.clicked.connect(self._toggle_openai_key_visibility)
         oai_row.addWidget(self.btn_toggle_openai_key)
 
-        self.btn_test_openai = QPushButton("⚡ Test OpenAI")
-        self.btn_test_openai.setFixedWidth(102)
+        self.btn_test_openai = QPushButton("Test OpenAI")
+        set_kind(self.btn_test_openai, "small")
+        self.btn_test_openai.setMinimumWidth(102)
         self.btn_test_openai.setFixedHeight(28)
         self.btn_test_openai.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test_openai.setToolTip("Test OpenAI Paid or Free Endpoint Chat Completions connection cleanly")
@@ -179,10 +195,10 @@ class SettingsDialog(QDialog):
         preset_row = QHBoxLayout()
         preset_row.setSpacing(6)
         self.lbl_openai_preset = QLabel("Tier / Mode:")
-        self.lbl_openai_preset.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        set_role(self.lbl_openai_preset, "field")
         preset_row.addWidget(self.lbl_openai_preset)
 
-        self.openai_preset_combo = QComboBox()
+        self.openai_preset_combo = PlainCombo()
         self.openai_preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.openai_preset_combo.setMinimumContentsLength(14)
         self.openai_preset_combo.addItems(list(OPENAI_PROVIDER_PRESETS.keys()) + ["Custom OpenAI-Compatible"])
@@ -200,7 +216,8 @@ class SettingsDialog(QDialog):
         self.openai_preset_combo.currentTextChanged.connect(self._on_openai_preset_changed)
         preset_row.addWidget(self.openai_preset_combo, stretch=1)
 
-        self.openai_link_btn = QPushButton("🔑 Get Key")
+        self.openai_link_btn = QPushButton("Get Key")
+        set_kind(self.openai_link_btn, "link")
         self.openai_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.openai_link_btn.setToolTip("Open API key page for the selected OpenAI Paid or Free tier")
         self.openai_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(getattr(self, "_openai_key_url", "https://platform.openai.com/api-keys"))))
@@ -210,7 +227,7 @@ class SettingsDialog(QDialog):
         base_row = QHBoxLayout()
         base_row.setSpacing(6)
         self.lbl_openai_base = QLabel("Base URL:")
-        self.lbl_openai_base.setStyleSheet("font-size: 10.5px; font-weight: 700;")
+        set_role(self.lbl_openai_base, "field")
         base_row.addWidget(self.lbl_openai_base)
         self.openai_base_url_input = QLineEdit()
         self.openai_base_url_input.setPlaceholderText(DEFAULT_OPENAI_BASE_URL)
@@ -230,7 +247,7 @@ class SettingsDialog(QDialog):
         c_layout.setSpacing(4)
 
         self.lbl_claude_title = QLabel("Anthropic Claude API Key (Single or Pool — sk-ant-api03-...):")
-        self.lbl_claude_title.setStyleSheet("font-weight: 700; font-size: 10.5px;")
+        set_role(self.lbl_claude_title, "field")
         c_layout.addWidget(self.lbl_claude_title)
 
         cl_row = QHBoxLayout()
@@ -242,7 +259,8 @@ class SettingsDialog(QDialog):
         self.claude_key_input.textChanged.connect(self._on_key_text_changed)
         cl_row.addWidget(self.claude_key_input, stretch=1)
 
-        self.btn_toggle_claude_key = QPushButton("👁")
+        self.btn_toggle_claude_key = QPushButton("")
+        set_kind(self.btn_toggle_claude_key, "icon")
         self.btn_toggle_claude_key.setFixedSize(36, 28)
         self.btn_toggle_claude_key.setCheckable(True)
         self.btn_toggle_claude_key.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -250,8 +268,9 @@ class SettingsDialog(QDialog):
         self.btn_toggle_claude_key.clicked.connect(self._toggle_claude_key_visibility)
         cl_row.addWidget(self.btn_toggle_claude_key)
 
-        self.btn_test_claude = QPushButton("⚡ Test Claude")
-        self.btn_test_claude.setFixedWidth(102)
+        self.btn_test_claude = QPushButton("Test Claude")
+        set_kind(self.btn_test_claude, "small")
+        self.btn_test_claude.setMinimumWidth(102)
         self.btn_test_claude.setFixedHeight(28)
         self.btn_test_claude.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test_claude.setToolTip("Test Anthropic Claude Messages API & auto-detect active Claude models")
@@ -263,7 +282,8 @@ class SettingsDialog(QDialog):
         cl_badge_row.setSpacing(8)
         self.lbl_claude_badge = QLabel()
         cl_badge_row.addWidget(self.lbl_claude_badge, stretch=1)
-        self.claude_link_btn = QPushButton("🔑 Get Claude Key")
+        self.claude_link_btn = QPushButton("Get Claude Key")
+        set_kind(self.claude_link_btn, "link")
         self.claude_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.claude_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://console.anthropic.com/settings/keys")))
         cl_badge_row.addWidget(self.claude_link_btn)
@@ -272,12 +292,12 @@ class SettingsDialog(QDialog):
 
         # Shared Model Engine & Connection Test Footer inside Tab 1
         self.lbl_model_title = QLabel("Active AI Model Engine (Gemini + OpenAI GPT + Anthropic Claude + Local):")
-        self.lbl_model_title.setStyleSheet("font-weight: 700; font-size: 11px;")
+        set_role(self.lbl_model_title, "field")
         layout.addWidget(self.lbl_model_title)
 
         model_row = QHBoxLayout()
         model_row.setSpacing(6)
-        self.model_combo = QComboBox()
+        self.model_combo = PlainCombo()
         self.model_combo.addItems(AI_MODELS)
         current_model = config_manager.get("gemini_model", "gemini-flash-lite-latest")
         idx = self.model_combo.findText(current_model)
@@ -288,8 +308,9 @@ class SettingsDialog(QDialog):
             self.model_combo.setCurrentText(current_model)
         model_row.addWidget(self.model_combo, stretch=1)
 
-        self.btn_detect_models = QPushButton("🔍 Detect Models")
-        self.btn_detect_models.setFixedWidth(128)
+        self.btn_detect_models = QPushButton("Detect Models")
+        set_kind(self.btn_detect_models, "small")
+        self.btn_detect_models.setMinimumWidth(128)
         self.btn_detect_models.setFixedHeight(28)
         self.btn_detect_models.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detect_models.setToolTip("Probe active key & endpoint to detect live models and Free vs Paid status")
@@ -298,42 +319,48 @@ class SettingsDialog(QDialog):
         layout.addLayout(model_row)
 
         self.tip_lbl = QLabel(
-            "⚡ Gemini ('gemini-4-hydrogen' / 'gemini-3.8-flash' Free, 'gemini-4-neon' Paid), OpenAI ('gpt-4.1-mini'/'gpt-5'), & Claude ('claude-sonnet-5-5').\n"
-            "💡 Use '🔍 Detect Models' to auto-fetch live models & verify Free vs. Paid credits on any key."
+            "Gemini ('gemini-4-hydrogen' / 'gemini-3.8-flash' Free, 'gemini-4-neon' Paid), OpenAI ('gpt-4.1-mini'/'gpt-5') & Claude ('claude-sonnet-5-5').\n"
+            "Use 'Detect Models' to auto-fetch live models & verify Free vs. Paid credits on any key."
         )
         self.tip_lbl.setWordWrap(True)
         layout.addWidget(self.tip_lbl)
 
         t_btn_row = QHBoxLayout()
         t_btn_row.setSpacing(8)
-        self.btn_test = QPushButton("⚡ Test Active Model")
+        self.btn_test = QPushButton("Test Active Model")
+        set_kind(self.btn_test, "soft")
         self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test.setFixedHeight(30)
         self.btn_test.clicked.connect(lambda: self._test_connection(provider="auto"))
         t_btn_row.addWidget(self.btn_test)
 
-        self.lbl_test_status = QLabel("⚪ Click to test connection")
+        self.lbl_test_status = QLabel("Click to test connection")
         t_btn_row.addWidget(self.lbl_test_status, stretch=1)
         layout.addLayout(t_btn_row)
         layout.addStretch(1)
         self._update_badge_style()
 
         # 🎨 Studio Theme & Appearance Group
-        self.theme_group = QGroupBox("🎨 Studio Theme && Appearance (5 Modern Clean Palettes)")
+        self.theme_group = QGroupBox("Theme")
         t_layout = QVBoxLayout(self.theme_group)
         t_layout.setContentsMargins(12, 14, 12, 12)
         t_layout.setSpacing(8)
 
-        t_cards_row = QHBoxLayout()
+        t_cards_row = QGridLayout()
         t_cards_row.setSpacing(8)
 
         for t_id, t_info in STUDIO_THEMES.items():
             card = QPushButton()
+            set_kind(card, "card")
+            card.setCheckable(True)
+            card.setIcon(self._theme_swatch(t_info))
+            card.setIconSize(QSize(30, 18))
             card.setCursor(Qt.CursorShape.PointingHandCursor)
-            card.setFixedHeight(68)
+            card.setFixedHeight(40)
             card.setToolTip(f"{t_info['name']}\n{t_info['tagline']}")
             card.clicked.connect(lambda _, k=t_id: self._select_theme_card(k))
-            t_cards_row.addWidget(card)
+            n = len(self.theme_cards)
+            t_cards_row.addWidget(card, n // 3, n % 3)
             self.theme_cards[t_id] = card
 
         t_layout.addLayout(t_cards_row)
@@ -341,7 +368,7 @@ class SettingsDialog(QDialog):
         self._update_theme_cards_ui()
 
         # ── 🎵 Suno Account Profile & Credit Tracker (Local — No Password Needed) ──
-        self.suno_group = QGroupBox("🎵 Suno Account Profile && Credit Tracker (Safe Companion Mode)")
+        self.suno_group = QGroupBox("Suno Account Profile && Credit Tracker (Safe Companion Mode)")
         suno_l = QVBoxLayout(self.suno_group)
         suno_l.setContentsMargins(14, 14, 14, 12)
         suno_l.setSpacing(8)
@@ -360,7 +387,7 @@ class SettingsDialog(QDialog):
         s_row2 = QHBoxLayout()
         s_row2.setSpacing(8)
         s_row2.addWidget(QLabel("Plan:"))
-        self.suno_plan_combo = QComboBox()
+        self.suno_plan_combo = PlainCombo()
         self.suno_plan_combo.addItems(list(SUNO_PLANS.keys()))
         p_idx = self.suno_plan_combo.findText(suno_profile["plan"])
         if p_idx >= 0:
@@ -369,7 +396,7 @@ class SettingsDialog(QDialog):
         s_row2.addWidget(self.suno_plan_combo, stretch=1)
 
         s_row2.addWidget(QLabel("Engine:"))
-        self.suno_engine_combo = QComboBox()
+        self.suno_engine_combo = PlainCombo()
         self.suno_engine_combo.addItems(SUNO_ENGINES)
         e_idx = self.suno_engine_combo.findText(suno_profile["engine"])
         if e_idx >= 0:
@@ -387,9 +414,10 @@ class SettingsDialog(QDialog):
         self.suno_credits_spin.setSuffix(" cr")
         s_row3.addWidget(self.suno_credits_spin)
 
-        self.btn_refill_credits = QPushButton("🔄 Refill Plan Credits")
+        self.btn_refill_credits = QPushButton("Refill Plan Credits")
+        set_kind(self.btn_refill_credits, "small")
         self.btn_refill_credits.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_refill_credits.setFixedHeight(26)
+        self.btn_refill_credits.setFixedHeight(28)
         self.btn_refill_credits.clicked.connect(self._refill_suno_credits)
         s_row3.addWidget(self.btn_refill_credits)
 
@@ -399,21 +427,24 @@ class SettingsDialog(QDialog):
 
         s_links = QHBoxLayout()
         s_links.setSpacing(6)
-        self.btn_suno_create_link = QPushButton("🌐 Open suno.com/create")
+        self.btn_suno_create_link = QPushButton("Open suno.com/create")
+        set_kind(self.btn_suno_create_link, "small")
         self.btn_suno_create_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_create_link.setFixedHeight(26)
+        self.btn_suno_create_link.setFixedHeight(28)
         self.btn_suno_create_link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://suno.com/create")))
         s_links.addWidget(self.btn_suno_create_link, stretch=1)
 
-        self.btn_suno_lib_link = QPushButton("📚 My Suno Library")
+        self.btn_suno_lib_link = QPushButton("My Suno Library")
+        set_kind(self.btn_suno_lib_link, "small")
         self.btn_suno_lib_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_lib_link.setFixedHeight(26)
+        self.btn_suno_lib_link.setFixedHeight(28)
         self.btn_suno_lib_link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://suno.com/me")))
         s_links.addWidget(self.btn_suno_lib_link, stretch=1)
 
-        self.btn_suno_acct_link = QPushButton("💳 Account & Plan")
+        self.btn_suno_acct_link = QPushButton("Account && Plan")
+        set_kind(self.btn_suno_acct_link, "small")
         self.btn_suno_acct_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_suno_acct_link.setFixedHeight(26)
+        self.btn_suno_acct_link.setFixedHeight(28)
         self.btn_suno_acct_link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://suno.com/account")))
         s_links.addWidget(self.btn_suno_acct_link, stretch=1)
         suno_l.addLayout(s_links)
@@ -423,7 +454,7 @@ class SettingsDialog(QDialog):
         layout_ts.addStretch(1)
 
         # ── 🚀 Application Updates & License Section ──
-        self.update_group = QGroupBox("🚀 Application Updates && License")
+        self.update_group = QGroupBox("Application Updates && License")
         u_layout = QVBoxLayout(self.update_group)
         u_layout.setContentsMargins(14, 12, 14, 12)
         u_layout.setSpacing(6)
@@ -441,7 +472,8 @@ class SettingsDialog(QDialog):
         self.chk_auto_update.setCursor(Qt.CursorShape.PointingHandCursor)
         u_row.addWidget(self.chk_auto_update)
 
-        self.btn_check_update = QPushButton("🔄 Check for Updates")
+        self.btn_check_update = QPushButton("Check for Updates")
+        set_kind(self.btn_check_update, "small")
         self.btn_check_update.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check_update.setFixedHeight(28)
         self.btn_check_update.clicked.connect(self._check_for_updates)
@@ -450,7 +482,7 @@ class SettingsDialog(QDialog):
         u_layout.addLayout(u_row)
 
         self.lbl_update_status = QLabel("● Ready to check for updates")
-        self.lbl_update_status.setStyleSheet("font-size: 10.5px;")
+        set_role(self.lbl_update_status, "hint")
         u_layout.addWidget(self.lbl_update_status)
 
         # ── License Status & Activation Row ──
@@ -466,7 +498,8 @@ class SettingsDialog(QDialog):
         self.lbl_license_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lic_row.addWidget(self.lbl_license_status, 1)
 
-        self.btn_manage_license = QPushButton("🔑 Activate Pro")
+        self.btn_manage_license = QPushButton("Activate Pro")
+        set_kind(self.btn_manage_license, "small")
         self.btn_manage_license.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_manage_license.setFixedHeight(28)
         self.btn_manage_license.clicked.connect(self._open_license_dialog)
@@ -488,7 +521,7 @@ class SettingsDialog(QDialog):
         btn_box.addWidget(self.btn_cancel)
 
         self.btn_save = QPushButton("Save Settings")
-        self.btn_save.setObjectName("primaryGenerateButton")
+        set_kind(self.btn_save, "primary")
         self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save.clicked.connect(self._save_settings)
         btn_box.addWidget(self.btn_save)
@@ -502,10 +535,10 @@ class SettingsDialog(QDialog):
         info = SUNO_PLANS.get(plan_text, {"commercial": True})
         if info.get("commercial", True):
             self.lbl_suno_rights.setText("✓ Commercial Rights Active")
-            self.lbl_suno_rights.setStyleSheet("color: #10b981; font-weight: 800; font-size: 10.5px; background: transparent;")
+            set_role(self.lbl_suno_rights, "ok")
         else:
-            self.lbl_suno_rights.setText("⚠ Personal Use Only (Upgrade to Pro for Monetization)")
-            self.lbl_suno_rights.setStyleSheet("color: #f59e0b; font-weight: 800; font-size: 10px; background: transparent;")
+            self.lbl_suno_rights.setText("Personal Use Only (Upgrade to Pro for Monetization)")
+            set_role(self.lbl_suno_rights, "warn")
 
     def _refill_suno_credits(self):
         plan_text = self.suno_plan_combo.currentText()
@@ -518,938 +551,35 @@ class SettingsDialog(QDialog):
         self.apply_theme(is_dark)
         self._update_theme_cards_ui()
 
+    @staticmethod
+    def _theme_swatch(t_info: dict) -> QIcon:
+        """Preview of a theme: its panel colour with an accent dot."""
+        pix = QPixmap(60, 36)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(t_info["border"]), 2))
+        p.setBrush(QColor(t_info["bg_card"]))
+        p.drawRoundedRect(1, 1, 50, 34, 8, 8)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t_info["accent"]))
+        p.drawEllipse(17, 9, 18, 18)
+        p.end()
+        return QIcon(pix)
+
     def _update_theme_cards_ui(self):
         for t_id, card in self.theme_cards.items():
             t_info = STUDIO_THEMES[t_id]
-            is_active = (t_id == self.selected_theme)
-            active_mark = "✓ Active" if is_active else "Select"
-            short_name = t_info["name"].split()[0]
-            card.setText(f"{t_info['icon']} {short_name}\n● ● ●\n{active_mark}")
-
-            accent = t_info["accent"]
-            if self.is_dark:
-                bg_surface = t_info["bg_card"] if is_active else t_info["bg_window"]
-                text_c = "#ffffff" if is_active else "#94a3b8"
-                border_c = accent if is_active else t_info["border"]
-            else:
-                bg_surface = "#eff6ff" if is_active else "#ffffff"
-                text_c = "#1d4ed8" if is_active else "#475569"
-                border_c = accent if is_active else "#cbd5e1"
-            border_w = "2px" if is_active else "1px"
-
-            card.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {bg_surface};
-                    color: {text_c};
-                    border: {border_w} solid {border_c};
-                    border-radius: 8px;
-                    font-size: 10px;
-                    font-weight: {'800' if is_active else '600'};
-                    padding: 5px;
-                    line-height: 1.3;
-                }}
-                QPushButton:hover {{
-                    border-color: {accent};
-                    color: {'#ffffff' if self.is_dark else '#0f172a'};
-                }}
-            """)
+            card.setText(strip_emoji(t_info["name"]))
+            card.setChecked(t_id == self.selected_theme)
 
     def apply_theme(self, theme_or_dark):
         t = get_theme(theme_or_dark)
         self.theme = t
-        self.theme_key = t.get("id", "obsidian")
-        is_dark = t.get("is_dark", True)
-        self.is_dark = is_dark
-        chevron_light = str(get_asset_path("chevron_down_light.svg")).replace(chr(92), "/")
-        chevron_dark = str(get_asset_path("chevron_down_dark.svg")).replace(chr(92), "/")
-
-        if is_dark:
-            self.setStyleSheet(f"""
-                QDialog {{
-                    background-color: {t['bg_window']};
-                    color: {t['text_primary']};
-                }}
-            """)
-            self.title_lbl.setStyleSheet(f"font-size: 15px; font-weight: 800; color: {t['text_primary']}; background: transparent;")
-            self.api_group.setStyleSheet(f"""
-                QGroupBox {{
-                    background-color: {t['bg_card']};
-                    border: 1px solid {t['border']};
-                    border-radius: 8px;
-                    margin-top: 10px;
-                    padding: 12px 12px 10px 12px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    color: {t['text_secondary']};
-                }}
-                QGroupBox::title {{
-                    subcontrol-origin: margin;
-                    subcontrol-position: top left;
-                    left: 10px;
-                    padding: 0 6px;
-                    background-color: {t['bg_card']};
-                    color: {t['text_accent']};
-                }}
-            """)
-            if hasattr(self, "openai_group"):
-                self.openai_group.setStyleSheet(f"""
-                    QGroupBox {{
-                        background-color: {t['bg_card']};
-                        border: 1px solid {t['border']};
-                        border-radius: 8px;
-                        margin-top: 10px;
-                        padding: 12px 12px 10px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: {t['text_secondary']};
-                    }}
-                    QGroupBox::title {{
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: {t['bg_card']};
-                        color: #34d399;
-                    }}
-                """)
-                self.lbl_openai_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
-                if hasattr(self, "lbl_openai_preset"):
-                    self.lbl_openai_preset.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
-                self.lbl_openai_base.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
-                oai_inp_qss = f"""
-                    QLineEdit {{
-                        background-color: {t['bg_input']};
-                        border: 1px solid {t['border']};
-                        border-radius: 6px;
-                        padding: 5px 9px;
-                        color: {t['text_primary']};
-                        font-family: Consolas, 'Fira Code', monospace;
-                        font-size: 11px;
-                    }}
-                    QLineEdit:focus {{ border-color: #10b981; }}
-                """
-                self.openai_key_input.setStyleSheet(oai_inp_qss)
-                self.openai_base_url_input.setStyleSheet(oai_inp_qss)
-                self.btn_toggle_openai_key.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {t['bg_card_alt']};
-                        color: {t['text_secondary']};
-                        border: 1px solid {t['border']};
-                        border-radius: 5px;
-                        font-size: 13px;
-                    }}
-                    QPushButton:hover {{ background-color: {t['border']}; color: #ffffff; border-color: #10b981; }}
-                    QPushButton:checked {{ background-color: #064e3b; color: #34d399; border-color: #10b981; }}
-                """)
-                self.btn_test_openai.setStyleSheet("""
-                    QPushButton {
-                        background-color: #064e3b;
-                        color: #34d399;
-                        border: 1px solid #059669;
-                        border-radius: 5px;
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 3px 6px;
-                    }
-                    QPushButton:hover { background-color: #059669; color: #ffffff; }
-                """)
-                self.openai_link_btn.setStyleSheet("""
-                    QPushButton {
-                        color: #34d399;
-                        text-decoration: underline;
-                        background: transparent;
-                        border: none;
-                        text-align: left;
-                        padding: 1px 0;
-                        font-size: 11px;
-                        font-weight: 600;
-                    }
-                    QPushButton:hover { color: #6ee7b7; }
-                """)
-            if hasattr(self, "claude_group"):
-                self.claude_group.setStyleSheet(f"""
-                    QGroupBox {{
-                        background-color: {t['bg_card']};
-                        border: 1px solid {t['border']};
-                        border-radius: 8px;
-                        margin-top: 8px;
-                        padding: 10px 10px 8px 10px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: {t['text_secondary']};
-                    }}
-                    QGroupBox::title {{
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: {t['bg_card']};
-                        color: #fbbf24;
-                    }}
-                """)
-                self.lbl_claude_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 10.5px; background: transparent;")
-                self.claude_key_input.setStyleSheet(f"""
-                    QLineEdit {{
-                        background-color: {t['bg_input']};
-                        border: 1px solid {t['border']};
-                        border-radius: 6px;
-                        padding: 5px 9px;
-                        color: {t['text_primary']};
-                        font-family: Consolas, 'Fira Code', monospace;
-                        font-size: 11px;
-                    }}
-                    QLineEdit:focus {{ border-color: #f59e0b; }}
-                """)
-                self.btn_toggle_claude_key.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {t['bg_card_alt']};
-                        color: {t['text_secondary']};
-                        border: 1px solid {t['border']};
-                        border-radius: 5px;
-                        font-size: 13px;
-                    }}
-                    QPushButton:hover {{ background-color: {t['border']}; color: #ffffff; border-color: #f59e0b; }}
-                    QPushButton:checked {{ background-color: #451a03; color: #fbbf24; border-color: #f59e0b; }}
-                """)
-                self.btn_test_claude.setStyleSheet("""
-                    QPushButton {
-                        background-color: #451a03;
-                        color: #fbbf24;
-                        border: 1px solid #d97706;
-                        border-radius: 5px;
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 3px 6px;
-                    }
-                    QPushButton:hover { background-color: #d97706; color: #ffffff; }
-                """)
-                self.claude_link_btn.setStyleSheet("""
-                    QPushButton {
-                        color: #fbbf24;
-                        text-decoration: underline;
-                        background: transparent;
-                        border: none;
-                        text-align: left;
-                        padding: 1px 0;
-                        font-size: 11px;
-                        font-weight: 600;
-                    }
-                    QPushButton:hover { color: #fde68a; }
-                """)
-            if hasattr(self, "btn_detect_models"):
-                self.btn_detect_models.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {t['subtle_pill_bg']};
-                        color: {t['text_accent']};
-                        border: 1px solid {t['border_accent']};
-                        border-radius: 6px;
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 4px 8px;
-                    }}
-                    QPushButton:hover {{ background-color: {t['border_accent']}; color: #ffffff; }}
-                """)
-            if hasattr(self, "theme_group"):
-                self.theme_group.setStyleSheet(f"""
-                    QGroupBox {{
-                        background-color: {t['bg_card']};
-                        border: 1px solid {t['border']};
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: {t['text_secondary']};
-                    }}
-                    QGroupBox::title {{
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: {t['bg_card']};
-                        color: {t['text_accent']};
-                    }}
-                """)
-            if hasattr(self, "suno_group"):
-                self.suno_group.setStyleSheet(f"""
-                    QGroupBox {{
-                        background-color: {t['bg_card']};
-                        border: 1px solid {t['border']};
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: {t['text_secondary']};
-                    }}
-                    QGroupBox::title {{
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: {t['bg_card']};
-                        color: {t['text_accent']};
-                    }}
-                    QLabel {{ color: {t['text_secondary']}; font-size: 10.5px; font-weight: 600; background: transparent; }}
-                    QLineEdit, QComboBox, QSpinBox {{
-                        background-color: {t['bg_input']};
-                        color: {t['text_primary']};
-                        border: 1px solid {t['border']};
-                        border-radius: 5px;
-                        padding: 4px 6px;
-                        font-size: 10.5px;
-                    }}
-                    QPushButton {{
-                        background-color: {t['bg_input']};
-                        color: {t['text_primary']};
-                        border: 1px solid {t['border']};
-                        border-radius: 5px;
-                        font-size: 10.5px;
-                        font-weight: 700;
-                        padding: 3px 8px;
-                    }}
-                    QPushButton:hover {{ border-color: {t['border_accent']}; color: #ffffff; }}
-                """)
-            if hasattr(self, "update_group"):
-                self.update_group.setStyleSheet(f"""
-                    QGroupBox {{
-                        background-color: {t['bg_card']};
-                        border: 1px solid {t['border']};
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: {t['text_secondary']};
-                    }}
-                    QGroupBox::title {{
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: {t['bg_card']};
-                        color: {t['text_accent']};
-                    }}
-                """)
-                self.lbl_app_ver.setStyleSheet(f"color: {t['text_primary']}; font-size: 11px; background: transparent;")
-                self.chk_auto_update.setStyleSheet(f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; background: transparent;")
-                self.btn_check_update.setStyleSheet(f"""
-                    QPushButton {{
-                        background-color: {t['bg_input']};
-                        color: {t['text_primary']};
-                        border: 1px solid {t['border']};
-                        border-radius: 6px;
-                        font-size: 11px;
-                        font-weight: 700;
-                        padding: 4px 12px;
-                    }}
-                    QPushButton:hover {{
-                        border-color: {t['border_accent']};
-                        color: #ffffff;
-                    }}
-                """)
-                self.lbl_update_status.setStyleSheet(f"color: {t['text_muted']}; font-size: 10px; background: transparent;")
-                if hasattr(self, "lic_separator"):
-                    self.lic_separator.setStyleSheet(f"color: {t['border']}; background-color: {t['border']}; max-height: 1px;")
-                if hasattr(self, "btn_manage_license"):
-                    self.btn_manage_license.setStyleSheet(f"""
-                        QPushButton {{
-                            background-color: {t['bg_input']};
-                            color: {t['text_primary']};
-                            border: 1px solid {t['border']};
-                            border-radius: 6px;
-                            font-size: 11px;
-                            font-weight: 700;
-                            padding: 4px 12px;
-                        }}
-                        QPushButton:hover {{
-                            border-color: {t['border_accent']};
-                            color: #ffffff;
-                        }}
-                    """)
-            self.lbl_key_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 11px; background: transparent;")
-            self.key_input.setStyleSheet(f"""
-                QLineEdit {{
-                    background-color: {t['bg_input']};
-                    border: 1px solid {t['border']};
-                    border-radius: 6px;
-                    padding: 6px 10px;
-                    color: {t['text_primary']};
-                    font-family: Consolas, 'Fira Code', monospace;
-                    font-size: 11px;
-                }}
-                QLineEdit:focus {{
-                    border-color: {t['border_accent']};
-                }}
-            """)
-            self.btn_toggle_key.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {t['bg_card_alt']};
-                    color: {t['text_secondary']};
-                    border: 1px solid {t['border']};
-                    border-radius: 5px;
-                    font-size: 13px;
-                }}
-                QPushButton:hover {{
-                    background-color: {t['border']};
-                    color: #ffffff;
-                    border-color: {t['border_accent']};
-                }}
-                QPushButton:checked {{
-                    background-color: {t['subtle_pill_bg']};
-                    color: {t['text_accent']};
-                    border-color: {t['border_accent']};
-                }}
-            """)
-            self.btn_pool.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {t['subtle_pill_bg']};
-                    color: {t['text_accent']};
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 5px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    padding: 4px 6px;
-                }}
-                QPushButton:hover {{
-                    background-color: {t['accent']};
-                    color: #ffffff;
-                }}
-            """)
-            self.link_btn.setStyleSheet(f"""
-                QPushButton {{
-                    color: {t['text_accent']};
-                    text-decoration: underline;
-                    background: transparent;
-                    border: none;
-                    text-align: left;
-                    padding: 1px 0;
-                    font-size: 11px;
-                    font-weight: 600;
-                }}
-                QPushButton:hover {{
-                    color: #ffffff;
-                }}
-            """)
-            self.lbl_model_title.setStyleSheet(f"color: {t['text_secondary']}; font-weight: 700; font-size: 11px; background: transparent;")
-            self.model_combo.setStyleSheet(f"""
-                QComboBox {{
-                    background-color: {t['bg_input']};
-                    border: 1px solid {t['border']};
-                    border-radius: 6px;
-                    padding: 6px 10px;
-                    color: {t['text_primary']};
-                    font-size: 11px;
-                    font-weight: 600;
-                }}
-                QComboBox:hover {{
-                    border-color: {t['border_accent']};
-                }}
-                QComboBox:focus {{
-                    border-color: {t['border_accent']};
-                }}
-                QComboBox::drop-down {{
-                    subcontrol-origin: padding;
-                    subcontrol-position: top right;
-                    width: 26px;
-                    border: none;
-                }}
-                QComboBox::down-arrow {{
-                    image: url("{chevron_dark}");
-                    width: 12px;
-                    height: 12px;
-                    margin-right: 8px;
-                }}
-                QComboBox QAbstractItemView {{
-                    background-color: {t['bg_card']};
-                    border: 1px solid {t['border']};
-                    color: {t['text_primary']};
-                    selection-background-color: {t['subtle_pill_bg']};
-                    selection-color: {t['text_accent']};
-                    padding: 4px;
-                }}
-            """)
-            self.tip_lbl.setStyleSheet(f"""
-                background-color: {t['bg_card_alt']};
-                color: {t['text_accent']};
-                border: 1px solid {t['border']};
-                border-radius: 6px;
-                padding: 7px 10px;
-                font-size: 9.5pt;
-                line-height: 1.35;
-            """)
-            self.btn_test.setStyleSheet(f"""
-                QPushButton {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 6px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    padding: 5px 14px;
-                }}
-                QPushButton:hover {{
-                    background: {t['accent_hover']};
-                }}
-                QPushButton:disabled {{
-                    background-color: {t['bg_card_alt']};
-                    color: {t['text_muted']};
-                    border-color: {t['border']};
-                }}
-            """)
-            self.lbl_test_status.setStyleSheet(f"color: {t['text_muted']}; font-size: 10.5px; background: transparent;")
-            self.btn_cancel.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {t['bg_card_alt']};
-                    color: {t['text_secondary']};
-                    border: 1px solid {t['border']};
-                    border-radius: 6px;
-                    padding: 6px 16px;
-                    font-weight: 600;
-                    font-size: 11px;
-                }}
-                QPushButton:hover {{
-                    background-color: {t['border']};
-                    color: #ffffff;
-                }}
-            """)
-            self.btn_save.setStyleSheet(f"""
-                QPushButton {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 6px;
-                    padding: 6px 20px;
-                    font-weight: 700;
-                    font-size: 11.5px;
-                }}
-                QPushButton:hover {{
-                    background: {t['accent_hover']};
-                }}
-            """)
-        else:
-            # Modern Pristine Light Theme
-            self.setStyleSheet("""
-                QDialog {
-                    background-color: #f8fafc;
-                    color: #0f172a;
-                }
-            """)
-            self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #0f172a; background: transparent;")
-            self.api_group.setStyleSheet("""
-                QGroupBox {
-                    background-color: #ffffff;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 8px;
-                    margin-top: 10px;
-                    padding: 12px 12px 10px 12px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    color: #0f172a;
-                }
-                QGroupBox::title {
-                    subcontrol-origin: margin;
-                    subcontrol-position: top left;
-                    left: 10px;
-                    padding: 0 6px;
-                    background-color: #ffffff;
-                    color: #1d4ed8;
-                }
-            """)
-            if hasattr(self, "openai_group"):
-                self.openai_group.setStyleSheet("""
-                    QGroupBox {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 8px;
-                        margin-top: 10px;
-                        padding: 12px 12px 10px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: #0f172a;
-                    }
-                    QGroupBox::title {
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: #ffffff;
-                        color: #047857;
-                    }
-                """)
-                self.lbl_openai_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 10.5px; background: transparent;")
-                if hasattr(self, "lbl_openai_preset"):
-                    self.lbl_openai_preset.setStyleSheet("color: #334155; font-weight: 700; font-size: 10.5px; background: transparent;")
-                self.lbl_openai_base.setStyleSheet("color: #334155; font-weight: 700; font-size: 10.5px; background: transparent;")
-                oai_l_qss = """
-                    QLineEdit {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 6px;
-                        padding: 5px 9px;
-                        color: #0f172a;
-                        font-family: Consolas, 'Fira Code', monospace;
-                        font-size: 11px;
-                    }
-                    QLineEdit:focus { border-color: #059669; }
-                """
-                self.openai_key_input.setStyleSheet(oai_l_qss)
-                self.openai_base_url_input.setStyleSheet(oai_l_qss)
-                self.btn_toggle_openai_key.setStyleSheet("""
-                    QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; }
-                    QPushButton:hover { background-color: #f1f5f9; color: #0f172a; border-color: #94a3b8; }
-                    QPushButton:checked { background-color: #ecfdf5; color: #047857; border-color: #10b981; }
-                """)
-                self.btn_test_openai.setStyleSheet("""
-                    QPushButton { background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; font-weight: 700; font-size: 10.5px; padding: 3px 6px; }
-                    QPushButton:hover { background-color: #d1fae5; border-color: #10b981; }
-                """)
-                self.openai_link_btn.setStyleSheet("""
-                    QPushButton { color: #047857; text-decoration: underline; background: transparent; border: none; text-align: left; padding: 1px 0; font-size: 11px; font-weight: 600; }
-                    QPushButton:hover { color: #065f46; }
-                """)
-            if hasattr(self, "claude_group"):
-                self.claude_group.setStyleSheet("""
-                    QGroupBox {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 8px;
-                        margin-top: 8px;
-                        padding: 10px 10px 8px 10px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: #0f172a;
-                    }
-                    QGroupBox::title {
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: #ffffff;
-                        color: #b45309;
-                    }
-                """)
-                self.lbl_claude_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 10.5px; background: transparent;")
-                cl_l_qss = """
-                    QLineEdit {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 6px;
-                        padding: 5px 9px;
-                        color: #0f172a;
-                        font-family: Consolas, 'Fira Code', monospace;
-                        font-size: 11px;
-                    }
-                    QLineEdit:focus { border-color: #d97706; }
-                """
-                self.claude_key_input.setStyleSheet(cl_l_qss)
-                self.btn_toggle_claude_key.setStyleSheet("""
-                    QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; }
-                    QPushButton:hover { background-color: #f1f5f9; color: #0f172a; border-color: #94a3b8; }
-                    QPushButton:checked { background-color: #fef3c7; color: #b45309; border-color: #f59e0b; }
-                """)
-                self.btn_test_claude.setStyleSheet("""
-                    QPushButton { background-color: #fef3c7; color: #b45309; border: 1px solid #fcd34d; border-radius: 5px; font-weight: 700; font-size: 10.5px; padding: 3px 6px; }
-                    QPushButton:hover { background-color: #fde68a; border-color: #f59e0b; }
-                """)
-                self.claude_link_btn.setStyleSheet("""
-                    QPushButton { color: #b45309; text-decoration: underline; background: transparent; border: none; text-align: left; padding: 1px 0; font-size: 11px; font-weight: 600; }
-                    QPushButton:hover { color: #92400e; }
-                """)
-            if hasattr(self, "btn_detect_models"):
-                self.btn_detect_models.setStyleSheet("""
-                    QPushButton {
-                        background-color: #eff6ff;
-                        color: #1d4ed8;
-                        border: 1px solid #bfdbfe;
-                        border-radius: 6px;
-                        font-weight: 700;
-                        font-size: 10.5px;
-                        padding: 4px 8px;
-                    }
-                    QPushButton:hover { background-color: #dbeafe; border-color: #60a5fa; }
-                """)
-            if hasattr(self, "theme_group"):
-                self.theme_group.setStyleSheet("""
-                    QGroupBox {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: #0f172a;
-                    }
-                    QGroupBox::title {
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: #ffffff;
-                        color: #1d4ed8;
-                    }
-                """)
-            if hasattr(self, "suno_group"):
-                self.suno_group.setStyleSheet("""
-                    QGroupBox {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: #0f172a;
-                    }
-                    QGroupBox::title {
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: #ffffff;
-                        color: #1d4ed8;
-                    }
-                    QLabel { color: #334155; font-size: 10.5px; font-weight: 600; background: transparent; }
-                    QLineEdit, QComboBox, QSpinBox {
-                        background-color: #ffffff;
-                        color: #0f172a;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 5px;
-                        padding: 4px 6px;
-                        font-size: 10.5px;
-                    }
-                    QPushButton {
-                        background-color: #f8fafc;
-                        color: #0f172a;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 5px;
-                        font-size: 10.5px;
-                        font-weight: 700;
-                        padding: 3px 8px;
-                    }
-                    QPushButton:hover { border-color: #2563eb; color: #1d4ed8; background-color: #eff6ff; }
-                """)
-            if hasattr(self, "update_group"):
-                self.update_group.setStyleSheet("""
-                    QGroupBox {
-                        background-color: #ffffff;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 8px;
-                        margin-top: 14px;
-                        padding: 14px 12px 12px 12px;
-                        font-weight: 700;
-                        font-size: 11px;
-                        color: #0f172a;
-                    }
-                    QGroupBox::title {
-                        subcontrol-origin: margin;
-                        subcontrol-position: top left;
-                        left: 10px;
-                        padding: 0 6px;
-                        background-color: #ffffff;
-                        color: #1d4ed8;
-                    }
-                """)
-                self.lbl_app_ver.setStyleSheet("color: #0f172a; font-size: 11px; background: transparent;")
-                self.chk_auto_update.setStyleSheet("color: #475569; font-size: 11px; font-weight: 600; background: transparent;")
-                self.btn_check_update.setStyleSheet("""
-                    QPushButton {
-                        background-color: #ffffff;
-                        color: #0f172a;
-                        border: 1px solid #cbd5e1;
-                        border-radius: 6px;
-                        font-size: 11px;
-                        font-weight: 700;
-                        padding: 4px 12px;
-                    }
-                    QPushButton:hover {
-                        border-color: #2563eb;
-                        color: #2563eb;
-                        background-color: #f1f5f9;
-                    }
-                """)
-                self.lbl_update_status.setStyleSheet("color: #64748b; font-size: 10px; background: transparent;")
-                if hasattr(self, "lic_separator"):
-                    self.lic_separator.setStyleSheet("color: #e2e8f0; background-color: #e2e8f0; max-height: 1px;")
-                if hasattr(self, "btn_manage_license"):
-                    self.btn_manage_license.setStyleSheet("""
-                        QPushButton {
-                            background-color: #ffffff;
-                            color: #0f172a;
-                            border: 1px solid #cbd5e1;
-                            border-radius: 6px;
-                            font-size: 11px;
-                            font-weight: 700;
-                            padding: 4px 12px;
-                        }
-                        QPushButton:hover {
-                            border-color: #2563eb;
-                            color: #2563eb;
-                            background-color: #f1f5f9;
-                        }
-                    """)
-            self.lbl_key_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 11px; background: transparent;")
-            self.key_input.setStyleSheet("""
-                QLineEdit {
-                    background-color: #ffffff;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 6px 10px;
-                    color: #0f172a;
-                    font-family: Consolas, 'Fira Code', monospace;
-                    font-size: 11px;
-                }
-                QLineEdit:focus {
-                    border-color: #2563eb;
-                }
-            """)
-            self.btn_toggle_key.setStyleSheet("""
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #475569;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 5px;
-                    font-size: 13px;
-                }
-                QPushButton:hover {
-                    background-color: #f1f5f9;
-                    color: #0f172a;
-                    border-color: #94a3b8;
-                }
-                QPushButton:checked {
-                    background-color: #eff6ff;
-                    color: #1d4ed8;
-                    border-color: #3b82f6;
-                }
-            """)
-            self.btn_pool.setStyleSheet("""
-                QPushButton {
-                    background-color: #eff6ff;
-                    color: #1d4ed8;
-                    border: 1px solid #bfdbfe;
-                    border-radius: 5px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    padding: 4px 6px;
-                }
-                QPushButton:hover {
-                    background-color: #dbeafe;
-                    border-color: #3b82f6;
-                }
-            """)
-            self.link_btn.setStyleSheet("""
-                QPushButton {
-                    color: #0284c7;
-                    text-decoration: underline;
-                    background: transparent;
-                    border: none;
-                    text-align: left;
-                    padding: 1px 0;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-                QPushButton:hover {
-                    color: #0369a1;
-                }
-            """)
-            self.lbl_model_title.setStyleSheet("color: #1e293b; font-weight: 700; font-size: 11px; background: transparent;")
-            self.model_combo.setStyleSheet(f"""
-                QComboBox {{
-                    background-color: #ffffff;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 6px 10px;
-                    color: #0f172a;
-                    font-size: 11px;
-                    font-weight: 600;
-                }}
-                QComboBox:hover {{
-                    border-color: #94a3b8;
-                }}
-                QComboBox:focus {{
-                    border-color: #2563eb;
-                }}
-                QComboBox::drop-down {{
-                    subcontrol-origin: padding;
-                    subcontrol-position: top right;
-                    width: 26px;
-                    border: none;
-                }}
-                QComboBox::down-arrow {{
-                    image: url("{chevron_light}");
-                    width: 12px;
-                    height: 12px;
-                    margin-right: 8px;
-                }}
-                QComboBox QAbstractItemView {{
-                    background-color: #ffffff;
-                    border: 1px solid #cbd5e1;
-                    color: #0f172a;
-                    selection-background-color: #eff6ff;
-                    selection-color: #1d4ed8;
-                    padding: 4px;
-                }}
-            """)
-            self.tip_lbl.setStyleSheet("""
-                background-color: #eff6ff;
-                color: #1d4ed8;
-                border: 1px solid #bfdbfe;
-                border-radius: 6px;
-                padding: 7px 10px;
-                font-size: 9.5pt;
-                line-height: 1.35;
-            """)
-            self.btn_test.setStyleSheet(f"""
-                QPushButton {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 6px;
-                    font-weight: 700;
-                    font-size: 11px;
-                    padding: 5px 14px;
-                }}
-                QPushButton:hover {{
-                    background: {t['accent_hover']};
-                }}
-                QPushButton:disabled {{
-                    background: #e2e8f0;
-                    color: #94a3b8;
-                    border-color: #cbd5e1;
-                }}
-            """)
-            self.lbl_test_status.setStyleSheet("color: #475569; font-size: 10.5px; background: transparent;")
-            self.btn_cancel.setStyleSheet("""
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #334155;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    padding: 6px 16px;
-                    font-weight: 600;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background-color: #f1f5f9;
-                    color: #0f172a;
-                }
-            """)
-            self.btn_save.setStyleSheet(f"""
-                QPushButton {{
-                    background: {t['accent_gradient']};
-                    color: #ffffff;
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 6px;
-                    padding: 6px 20px;
-                    font-weight: 700;
-                    font-size: 11.5px;
-                }}
-                QPushButton:hover {{
-                    background: {t['accent_hover']};
-                }}
-            """)
-
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self._update_badge_style()
         self._update_theme_cards_ui()
         self._refresh_license_status_label()
@@ -1477,48 +607,10 @@ class SettingsDialog(QDialog):
         t = getattr(self, "theme", get_theme(self.is_dark))
         if count > 0:
             self.lbl_key_badge.setText(f"✓ Key ត្រឹមត្រូវ — {count} គ្រាប់សកម្ម (Active Key Pool)")
-            if self.is_dark:
-                self.lbl_key_badge.setStyleSheet(f"""
-                    background-color: {t['subtle_pill_bg']};
-                    color: {t['text_accent']};
-                    border: 1px solid {t['border_accent']};
-                    border-radius: 5px;
-                    padding: 3px 8px;
-                    font-size: 11px;
-                    font-weight: 700;
-                """)
-            else:
-                self.lbl_key_badge.setStyleSheet("""
-                    background-color: #ecfdf5;
-                    color: #047857;
-                    border: 1px solid #a7f3d0;
-                    border-radius: 5px;
-                    padding: 3px 8px;
-                    font-size: 11px;
-                    font-weight: 700;
-                """)
+            set_role(self.lbl_key_badge, "ok")
         else:
-            self.lbl_key_badge.setText("🟡 Demo Mode (Add Key for Unlimited Live Generation)")
-            if self.is_dark:
-                self.lbl_key_badge.setStyleSheet(f"""
-                    background-color: {t['bg_card_alt']};
-                    color: {t['text_muted']};
-                    border: 1px solid {t['border']};
-                    border-radius: 5px;
-                    padding: 3px 8px;
-                    font-size: 11px;
-                    font-weight: 700;
-                """)
-            else:
-                self.lbl_key_badge.setStyleSheet("""
-                    background-color: #fef3c7;
-                    color: #92400e;
-                    border: 1px solid #fde68a;
-                    border-radius: 5px;
-                    padding: 3px 8px;
-                    font-size: 11px;
-                    font-weight: 700;
-                """)
+            self.lbl_key_badge.setText("Demo Mode (Add Key for Unlimited Live Generation)")
+            set_role(self.lbl_key_badge, "warn")
 
         if hasattr(self, "lbl_openai_badge") and hasattr(self, "openai_key_input"):
             o_keys = parse_openai_keys(self.openai_key_input.text().strip())
@@ -1535,43 +627,23 @@ class SettingsDialog(QDialog):
                     self.lbl_openai_badge.setText("✓ Local Ollama / LM Studio FREE Ready")
                 else:
                     self.lbl_openai_badge.setText(f"✓ OpenAI API Ready — {o_cnt} key(s) active ({fp_o['tier']})")
-                self.lbl_openai_badge.setStyleSheet(
-                    "background-color: rgba(6, 78, 59, 0.45); color: #34d399; border: 1px solid #059669; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    if self.is_dark else
-                    "background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                )
+                set_role(self.lbl_openai_badge, "ok")
             elif is_local:
                 self.lbl_openai_badge.setText("✓ Local Ollama FREE Ready (No API Key required)")
-                self.lbl_openai_badge.setStyleSheet(
-                    "background-color: rgba(6, 78, 59, 0.45); color: #34d399; border: 1px solid #059669; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    if self.is_dark else
-                    "background-color: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                )
+                set_role(self.lbl_openai_badge, "ok")
             else:
-                self.lbl_openai_badge.setText("⚪ Optional: Add Paid OpenAI Key (sk-...) or pick a FREE Tier preset above")
-                self.lbl_openai_badge.setStyleSheet(
-                    f"background-color: {t['bg_card_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    if self.is_dark else
-                    "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                )
+                self.lbl_openai_badge.setText("Optional: Add Paid OpenAI Key (sk-...) or pick a FREE Tier preset above")
+                set_role(self.lbl_openai_badge, "hint")
 
         if hasattr(self, "lbl_claude_badge") and hasattr(self, "claude_key_input"):
             c_keys = parse_claude_keys(self.claude_key_input.text().strip())
             c_cnt = len(c_keys)
             if c_cnt > 0:
                 self.lbl_claude_badge.setText(f"✓ Anthropic Claude Ready — {c_cnt} key(s) active (Paid / Credits)")
-                self.lbl_claude_badge.setStyleSheet(
-                    "background-color: rgba(69, 26, 3, 0.55); color: #fbbf24; border: 1px solid #d97706; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    if self.is_dark else
-                    "background-color: #fffbeb; color: #b45309; border: 1px solid #fcd34d; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                )
+                set_role(self.lbl_claude_badge, "ok")
             else:
-                self.lbl_claude_badge.setText("⚪ Optional: Add Paid Claude Key (sk-ant-...) or pick OpenRouter above")
-                self.lbl_claude_badge.setStyleSheet(
-                    f"background-color: {t['bg_card_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    if self.is_dark else
-                    "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                )
+                self.lbl_claude_badge.setText("Optional: Add Paid Claude Key (sk-ant-...) or pick OpenRouter above")
+                set_role(self.lbl_claude_badge, "hint")
 
     def _on_openai_preset_changed(self, preset_name: str):
         info = OPENAI_PROVIDER_PRESETS.get(preset_name)
@@ -1635,8 +707,8 @@ class SettingsDialog(QDialog):
 
         if hasattr(self, "btn_detect_models"):
             self.btn_detect_models.setEnabled(False)
-            self.btn_detect_models.setText("⏳ Probing...")
-        self.lbl_test_status.setText("🔍 Auto-detecting Free/Paid tier & live permitted models...")
+            self.btn_detect_models.setText("Probing...")
+        self.lbl_test_status.setText("Auto-detecting Free/Paid tier & live permitted models...")
         self.detect_worker = ModelDetectWorker(key=use_key, base_url=use_base, provider=prov, preferred_model=model, parent=self)
         self.detect_worker.finished_detect.connect(self._on_detect_models_finished)
         self.detect_worker.start()
@@ -1644,7 +716,7 @@ class SettingsDialog(QDialog):
     def _on_detect_models_finished(self, info: dict):
         if hasattr(self, "btn_detect_models"):
             self.btn_detect_models.setEnabled(True)
-            self.btn_detect_models.setText("🔍 Detect Models")
+            self.btn_detect_models.setText("Detect Models")
 
         live_models = list(info.get("models") or [])
         for m in reversed(live_models):
@@ -1660,14 +732,14 @@ class SettingsDialog(QDialog):
         tier = str(info.get("tier") or "")
         n_vis = len(live_models)
         if info.get("ok"):
-            self.lbl_test_status.setText(f"✅ {tier} • {n_vis} model(s) • Active: {work_m}")
-            self.lbl_test_status.setStyleSheet("color: #059669; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 700; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText(f"{tier} • {n_vis} model(s) • Active: {work_m}")
+            set_role(self.lbl_test_status, "ok")
         elif info.get("auth_valid"):
-            self.lbl_test_status.setText(f"🟡 {tier} • {n_vis} model(s) visible")
-            self.lbl_test_status.setStyleSheet("color: #d97706; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #fbbf24; font-weight: 700; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText(f"{tier} • {n_vis} model(s) visible")
+            set_role(self.lbl_test_status, "warn")
         else:
-            self.lbl_test_status.setText(f"❌ {tier}: {str(info.get('note') or '')[:90]}")
-            self.lbl_test_status.setStyleSheet("color: #dc2626; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #f87171; font-weight: 700; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText(f"{tier}: {str(info.get('note') or '')[:90]}")
+            set_role(self.lbl_test_status, "bad")
 
     def _test_connection(self, provider: str = "auto"):
         from app.gemini_client import ConnectionTestWorker
@@ -1685,14 +757,14 @@ class SettingsDialog(QDialog):
                 )
                 return
             test_model = model if is_claude_model(model) else "claude-sonnet-5-5"
-            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setText("Testing...")
             self.btn_test.setEnabled(False)
             if hasattr(self, "btn_test_claude"):
                 self.btn_test_claude.setEnabled(False)
             if hasattr(self, "btn_test_openai"):
                 self.btn_test_openai.setEnabled(False)
-            self.lbl_test_status.setText(f"⏳ Connecting to Anthropic Claude API ({test_model})...")
-            self.lbl_test_status.setStyleSheet("color: #b45309; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #fbbf24; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText(f"Connecting to Anthropic Claude API ({test_model})...")
+            set_role(self.lbl_test_status, "warn")
             self.test_worker = ConnectionTestWorker(key=key, model=test_model, parent=self, provider="claude", base_url=DEFAULT_CLAUDE_BASE_URL)
         elif use_openai:
             key = self.openai_key_input.text().strip()
@@ -1712,14 +784,14 @@ class SettingsDialog(QDialog):
                 test_model = preset_info["default_model"]
             else:
                 test_model = "gpt-4.1-mini"
-            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setText("Testing...")
             self.btn_test.setEnabled(False)
             if hasattr(self, "btn_test_openai"):
                 self.btn_test_openai.setEnabled(False)
             if hasattr(self, "btn_test_claude"):
                 self.btn_test_claude.setEnabled(False)
-            self.lbl_test_status.setText(f"⏳ Connecting to OpenAI / Compat API ({test_model})...")
-            self.lbl_test_status.setStyleSheet("color: #0284c7; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText(f"Connecting to OpenAI / Compat API ({test_model})...")
+            set_role(self.lbl_test_status, "hint")
             self.test_worker = ConnectionTestWorker(key=key or "ollama", model=test_model, parent=self, provider="openai", base_url=base_url)
         else:
             key = self.key_input.text().strip()
@@ -1734,14 +806,14 @@ class SettingsDialog(QDialog):
                     return
                 QMessageBox.warning(self, "Missing Key", "Please enter a Gemini, OpenAI, or Claude API key before testing.")
                 return
-            self.btn_test.setText("⏳ Testing...")
+            self.btn_test.setText("Testing...")
             self.btn_test.setEnabled(False)
             if hasattr(self, "btn_test_openai"):
                 self.btn_test_openai.setEnabled(False)
             if hasattr(self, "btn_test_claude"):
                 self.btn_test_claude.setEnabled(False)
-            self.lbl_test_status.setText("⏳ Connecting to Google Gemini API (timeout 10s)...")
-            self.lbl_test_status.setStyleSheet("color: #0284c7; font-weight: 600; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #38bdf8; font-weight: 600; font-size: 10.5px; background: transparent;")
+            self.lbl_test_status.setText("Connecting to Google Gemini API (timeout 10s)...")
+            set_role(self.lbl_test_status, "hint")
             self.test_worker = ConnectionTestWorker(key=key, model=model, parent=self, provider="gemini")
 
         self.test_worker.status_update.connect(self._on_test_status_update)
@@ -1750,7 +822,7 @@ class SettingsDialog(QDialog):
         self.test_worker.start()
 
     def _on_test_status_update(self, msg: str):
-        self.lbl_test_status.setText(f"⏳ {msg}")
+        self.lbl_test_status.setText(f"{msg}")
 
     def _on_test_success(self, resp_text: str, active_model: str, latency: float, pool_count: int):
         self.btn_test.setText("✓ Connected")
@@ -1759,20 +831,6 @@ class SettingsDialog(QDialog):
             self.btn_test_openai.setEnabled(True)
         if hasattr(self, "btn_test_claude"):
             self.btn_test_claude.setEnabled(True)
-        self.btn_test.setStyleSheet("""
-            QPushButton {
-                background: #064e3b;
-                color: #34d399;
-                border: 1px solid #059669;
-                border-radius: 6px;
-                font-weight: 700;
-                font-size: 11px;
-                padding: 5px 14px;
-            }
-            QPushButton:hover {
-                background: #047857;
-            }
-        """)
 
         if active_model != self.model_combo.currentText():
             idx = self.model_combo.findText(active_model)
@@ -1787,8 +845,8 @@ class SettingsDialog(QDialog):
             model_switched_note = ""
 
         pool_info = f"\n• Configured Pool: {pool_count} API key(s)" if pool_count > 1 else ""
-        self.lbl_test_status.setText(f"✅ Connected! Latency: {latency}s • {active_model}")
-        self.lbl_test_status.setStyleSheet("color: #059669; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #34d399; font-weight: 700; font-size: 10.5px; background: transparent;")
+        self.lbl_test_status.setText(f"Connected! Latency: {latency}s • {active_model}")
+        set_role(self.lbl_test_status, "ok")
 
         t_prov = getattr(self.test_worker, "provider", "") if hasattr(self, "test_worker") else ""
         if is_claude_model(active_model) or t_prov == "claude":
@@ -1808,15 +866,15 @@ class SettingsDialog(QDialog):
         )
 
     def _on_test_error(self, err_msg: str, category: str):
-        self.btn_test.setText("⚡ Test Active Model")
+        self.btn_test.setText("Test Active Model")
         self.btn_test.setEnabled(True)
         if hasattr(self, "btn_test_openai"):
             self.btn_test_openai.setEnabled(True)
         if hasattr(self, "btn_test_claude"):
             self.btn_test_claude.setEnabled(True)
         self.apply_theme(self.is_dark)
-        self.lbl_test_status.setText("❌ Connection Failed (Click to recheck)")
-        self.lbl_test_status.setStyleSheet("color: #dc2626; font-weight: 700; font-size: 10.5px; background: transparent;" if not self.is_dark else "color: #f87171; font-weight: 700; font-size: 10.5px; background: transparent;")
+        self.lbl_test_status.setText("Connection Failed (Click to recheck)")
+        set_role(self.lbl_test_status, "bad")
         QMessageBox.critical(self, "Connection Test Result", err_msg)
 
     def closeEvent(self, event):
@@ -1833,9 +891,9 @@ class SettingsDialog(QDialog):
 
     def _check_for_updates(self):
         self.btn_check_update.setEnabled(False)
-        self.btn_check_update.setText("⏳ Checking...")
-        self.lbl_update_status.setText("⏳ Connecting to update server...")
-        self.lbl_update_status.setStyleSheet("color: #38bdf8; font-size: 10.5px; font-weight: 600;" if self.is_dark else "color: #0284c7; font-size: 10.5px; font-weight: 600;")
+        self.btn_check_update.setText("Checking...")
+        self.lbl_update_status.setText("Connecting to update server...")
+        set_role(self.lbl_update_status, "hint")
 
         from app.updater import UpdateCheckWorker
         url = config_manager.get("update_url", DEFAULT_UPDATE_URL)
@@ -1847,10 +905,10 @@ class SettingsDialog(QDialog):
 
     def _on_update_available(self, manifest: dict):
         self.btn_check_update.setEnabled(True)
-        self.btn_check_update.setText("🚀 Update Ready!")
+        self.btn_check_update.setText("Update Ready!")
         new_v = manifest.get("version", "")
-        self.lbl_update_status.setText(f"🚀 New version v{new_v} is available! Click to inspect and install.")
-        self.lbl_update_status.setStyleSheet("color: #34d399; font-weight: 700; font-size: 10.5px;" if self.is_dark else "color: #059669; font-weight: 700; font-size: 10.5px;")
+        self.lbl_update_status.setText(f"New version v{new_v} is available! Click to inspect and install.")
+        set_role(self.lbl_update_status, "ok")
 
         from app.ui.update_dialog import StudioUpdateDialog
         dlg = StudioUpdateDialog(self, manifest=manifest, theme_key=self.selected_theme)
@@ -1858,15 +916,15 @@ class SettingsDialog(QDialog):
 
     def _on_up_to_date(self, remote_ver: str):
         self.btn_check_update.setEnabled(True)
-        self.btn_check_update.setText("🔄 Check for Updates")
+        self.btn_check_update.setText("Check for Updates")
         self.lbl_update_status.setText(f"✓ កម្មវិធីស្ថិតក្នុងកំណែថ្មីបំផុតហើយ (v{APP_VERSION} is the latest version)")
-        self.lbl_update_status.setStyleSheet("color: #34d399; font-weight: 700; font-size: 10.5px;" if self.is_dark else "color: #059669; font-weight: 700; font-size: 10.5px;")
+        set_role(self.lbl_update_status, "ok")
 
     def _on_check_failed(self, error_msg: str):
         self.btn_check_update.setEnabled(True)
-        self.btn_check_update.setText("🔄 Check for Updates")
-        self.lbl_update_status.setText(f"⚠️ Check failed: {error_msg}")
-        self.lbl_update_status.setStyleSheet("color: #f87171; font-weight: 600; font-size: 10.5px;" if self.is_dark else "color: #dc2626; font-weight: 600; font-size: 10.5px;")
+        self.btn_check_update.setText("Check for Updates")
+        self.lbl_update_status.setText(f"Check failed: {error_msg}")
+        set_role(self.lbl_update_status, "bad")
 
     def _open_license_dialog(self):
         from app.ui.activation_dialog import LicenseActivationDialog
@@ -1885,19 +943,13 @@ class SettingsDialog(QDialog):
         info = license_manager.get_license_info()
         machine_id = license_manager.get_machine_id()
         if info["is_active"]:
-            self.lbl_license_status.setText(f"💎 <b>{info['plan_name']}</b> — Active (ID: <code>{machine_id}</code>)")
-            if self.is_dark:
-                self.lbl_license_status.setStyleSheet("color: #34d399; font-size: 11px; background: transparent;")
-            else:
-                self.lbl_license_status.setStyleSheet("color: #059669; font-size: 11px; background: transparent;")
-            self.btn_manage_license.setText("💎 License Info")
+            self.lbl_license_status.setText(f"<b>{info['plan_name']}</b> — Active (ID: <code>{machine_id}</code>)")
+            set_role(self.lbl_license_status, "ok")
+            self.btn_manage_license.setText("License Info")
         else:
-            self.lbl_license_status.setText(f"🔒 <b>Demo Mode</b> (ID: <code>{machine_id}</code>)")
-            if self.is_dark:
-                self.lbl_license_status.setStyleSheet("color: #fbbf24; font-size: 11px; background: transparent;")
-            else:
-                self.lbl_license_status.setStyleSheet("color: #d97706; font-size: 11px; background: transparent;")
-            self.btn_manage_license.setText("🔑 Activate Pro")
+            self.lbl_license_status.setText(f"<b>Demo Mode</b> (ID: <code>{machine_id}</code>)")
+            set_role(self.lbl_license_status, "warn")
+            self.btn_manage_license.setText("Activate Pro")
 
     def _save_settings(self):
         key = self.key_input.text().strip()

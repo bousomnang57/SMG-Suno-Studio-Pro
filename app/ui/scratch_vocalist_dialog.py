@@ -19,10 +19,17 @@ from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
 from app.scratch_vocalist import (
     STUDIO_VOCALISTS, VOCAL_STYLES, ScratchVocalWorker, clean_lyrics_for_vocalist
 )
+from app.ui.styles import get_theme
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role, strip_emoji
 
 
 class ScratchVocalistDialog(QDialog):
     vocal_ready = pyqtSignal(str) # Path to generated audio file
+
+    BUTTON_ICONS = {
+        "btn_generate": "refine", "btn_play": "play", "btn_pause": "pause", "btn_stop": "stop",
+        "btn_export": "download",
+    }
 
     def __init__(self, parent=None, is_dark: bool = True, lyrics: str = "", title: str = "Untitled Song"):
         super().__init__(parent)
@@ -32,7 +39,7 @@ class ScratchVocalistDialog(QDialog):
         self.current_audio_path: Optional[str] = None
         self.worker: Optional[ScratchVocalWorker] = None
 
-        self.setWindowTitle(f"🎤 AI Scratch Vocalist Preview — {self.title}")
+        self.setWindowTitle(f"AI Scratch Vocalist Preview — {self.title}")
         self.resize(860, 680)
         self.setMinimumSize(780, 600)
 
@@ -57,17 +64,17 @@ class ScratchVocalistDialog(QDialog):
         # Header Title
         header_row = QHBoxLayout()
         title_box = QVBoxLayout()
-        self.lbl_title = QLabel("🎤 AI Scratch Vocalist & Cadence Preview")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 800;")
+        self.lbl_title = QLabel("AI Scratch Vocalist & Cadence Preview")
+        set_role(self.lbl_title, "title")
         self.lbl_subtitle = QLabel(f"Audition realistic vocal melody & cadence for '{self.title}' using neural studio singers.")
-        self.lbl_subtitle.setStyleSheet("font-size: 12px; color: #64748b;")
+        set_role(self.lbl_subtitle, "hint")
         title_box.addWidget(self.lbl_title)
         title_box.addWidget(self.lbl_subtitle)
         header_row.addLayout(title_box)
         header_row.addStretch()
 
         self.lbl_status = QLabel("Ready to synthesize")
-        self.lbl_status.setStyleSheet("color: #10b981; font-weight: 700; font-size: 12px;")
+        set_role(self.lbl_status, "ok")
         header_row.addWidget(self.lbl_status)
         main_layout.addLayout(header_row)
 
@@ -76,15 +83,16 @@ class ScratchVocalistDialog(QDialog):
         content_row.setSpacing(14)
 
         # Left Column: Studio Vocalist Selection
-        vocalist_group = QGroupBox("🎙️ Select Studio Singer")
+        vocalist_group = QGroupBox("Select Studio Singer")
         v_layout = QVBoxLayout(vocalist_group)
         v_layout.setContentsMargins(10, 12, 10, 10)
         v_layout.setSpacing(8)
 
         v_scroll = QScrollArea()
         v_scroll.setWidgetResizable(True)
-        v_scroll.setStyleSheet("border: none; background: transparent;")
         v_scroll_widget = QWidget()
+        set_role(v_scroll, "clear")
+        set_role(v_scroll_widget, "clear")
         self.vocalist_list_layout = QVBoxLayout(v_scroll_widget)
         self.vocalist_list_layout.setContentsMargins(0, 0, 0, 0)
         self.vocalist_list_layout.setSpacing(6)
@@ -94,7 +102,7 @@ class ScratchVocalistDialog(QDialog):
 
         for i, singer in enumerate(STUDIO_VOCALISTS):
             radio_card = QFrame()
-            radio_card.setFrameShape(QFrame.Shape.StyledPanel)
+            set_role(radio_card, "subpanel")
             rc_layout = QHBoxLayout(radio_card)
             rc_layout.setContentsMargins(10, 8, 10, 8)
             rc_layout.setSpacing(10)
@@ -106,10 +114,10 @@ class ScratchVocalistDialog(QDialog):
                 radio.setChecked(True)
 
             info_box = QVBoxLayout()
-            lbl_name = QLabel(f"<b>{singer['name']}</b>")
-            lbl_name.setStyleSheet("font-size: 13px;")
+            lbl_name = QLabel(strip_emoji(singer["name"]))
+            set_role(lbl_name, "value")
             lbl_desc = QLabel(singer["desc"])
-            lbl_desc.setStyleSheet("font-size: 10px; color: #64748b;")
+            set_role(lbl_desc, "hint")
             lbl_desc.setWordWrap(True)
             info_box.addWidget(lbl_name)
             info_box.addWidget(lbl_desc)
@@ -127,7 +135,7 @@ class ScratchVocalistDialog(QDialog):
         right_box.setSpacing(12)
 
         # Style & Tuning Group
-        tuning_group = QGroupBox("🎛️ Vocal Cadence & Tuning")
+        tuning_group = QGroupBox("Vocal Cadence && Tuning")
         t_layout = QVBoxLayout(tuning_group)
         t_layout.setContentsMargins(12, 12, 12, 12)
         t_layout.setSpacing(10)
@@ -135,8 +143,8 @@ class ScratchVocalistDialog(QDialog):
         # Style preset dropdown
         style_row = QHBoxLayout()
         lbl_style = QLabel("Vocal Style Preset:")
-        lbl_style.setStyleSheet("font-weight: 700; font-size: 11px;")
-        self.combo_style = QComboBox()
+        set_role(lbl_style, "field")
+        self.combo_style = PlainCombo()
         for k, v in VOCAL_STYLES.items():
             self.combo_style.addItem(v["name"], k)
         style_row.addWidget(lbl_style)
@@ -146,7 +154,7 @@ class ScratchVocalistDialog(QDialog):
         # Pitch Slider
         pitch_row = QHBoxLayout()
         self.lbl_pitch = QLabel("Pitch Offset: +0 Hz")
-        self.lbl_pitch.setStyleSheet("font-size: 11px; font-weight: 700;")
+        set_role(self.lbl_pitch, "field")
         self.slider_pitch = QSlider(Qt.Orientation.Horizontal)
         self.slider_pitch.setRange(-20, 20)
         self.slider_pitch.setValue(0)
@@ -158,7 +166,7 @@ class ScratchVocalistDialog(QDialog):
         # Speed / Pace Slider
         rate_row = QHBoxLayout()
         self.lbl_rate = QLabel("Delivery Speed: Normal (0%)")
-        self.lbl_rate.setStyleSheet("font-size: 11px; font-weight: 700;")
+        set_role(self.lbl_rate, "field")
         self.slider_rate = QSlider(Qt.Orientation.Horizontal)
         self.slider_rate.setRange(-30, 40)
         self.slider_rate.setValue(0)
@@ -170,7 +178,7 @@ class ScratchVocalistDialog(QDialog):
         right_box.addWidget(tuning_group)
 
         # Lyrics Preview Box
-        lyrics_group = QGroupBox("📜 Lyrics for Scratch Vocal")
+        lyrics_group = QGroupBox("Lyrics for Scratch Vocal")
         l_layout = QVBoxLayout(lyrics_group)
         l_layout.setContentsMargins(10, 10, 10, 10)
         self.txt_lyrics = QTextEdit()
@@ -183,7 +191,7 @@ class ScratchVocalistDialog(QDialog):
         main_layout.addLayout(content_row, stretch=1)
 
         # Bottom Audio Player & Action Controls
-        player_group = QGroupBox("🎧 Studio Vocal Audio Player")
+        player_group = QGroupBox("Studio Vocal Audio Player")
         p_layout = QVBoxLayout(player_group)
         p_layout.setContentsMargins(14, 14, 14, 14)
         p_layout.setSpacing(10)
@@ -191,12 +199,12 @@ class ScratchVocalistDialog(QDialog):
         # Timeline row: [Current Time] [Slider] [Total Duration]
         time_row = QHBoxLayout()
         self.lbl_time_current = QLabel("00:00")
-        self.lbl_time_current.setStyleSheet("font-family: monospace; font-weight: 700; color: #64748b;")
+        set_role(self.lbl_time_current, "field")
         self.timeline_slider = QSlider(Qt.Orientation.Horizontal)
         self.timeline_slider.setRange(0, 0)
         self.timeline_slider.sliderMoved.connect(self._on_seek)
         self.lbl_time_total = QLabel("00:00")
-        self.lbl_time_total.setStyleSheet("font-family: monospace; font-weight: 700; color: #64748b;")
+        set_role(self.lbl_time_total, "field")
         time_row.addWidget(self.lbl_time_current)
         time_row.addWidget(self.timeline_slider, stretch=1)
         time_row.addWidget(self.lbl_time_total)
@@ -206,36 +214,36 @@ class ScratchVocalistDialog(QDialog):
         act_row = QHBoxLayout()
         act_row.setSpacing(10)
 
-        self.btn_generate = QPushButton("✨ Generate Scratch Vocal")
+        self.btn_generate = QPushButton("Generate Scratch Vocal")
+        set_kind(self.btn_generate, "primary")
         self.btn_generate.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_generate.setFixedHeight(38)
-        self.btn_generate.setStyleSheet("background-color: #8b5cf6; color: white; font-weight: 700; border-radius: 6px; padding: 0 18px;")
         self.btn_generate.clicked.connect(self._start_vocal_synthesis)
 
-        self.btn_play = QPushButton("▶ Play")
+        self.btn_play = QPushButton("Play")
         self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play.setFixedHeight(38)
         self.btn_play.setEnabled(False)
-        self.btn_play.setStyleSheet("background-color: #3b82f6; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
+        set_kind(self.btn_play, "small")
         self.btn_play.clicked.connect(self._play_audio)
 
-        self.btn_pause = QPushButton("⏸ Pause")
+        self.btn_pause = QPushButton("Pause")
         self.btn_pause.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pause.setFixedHeight(38)
         self.btn_pause.setEnabled(False)
         self.btn_pause.clicked.connect(self._pause_audio)
 
-        self.btn_stop = QPushButton("⏹ Stop")
+        self.btn_stop = QPushButton("Stop")
         self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_stop.setFixedHeight(38)
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._stop_audio)
 
-        self.btn_export = QPushButton("💾 Export Audio (.mp3)")
+        self.btn_export = QPushButton("Export Audio (.mp3)")
         self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export.setFixedHeight(38)
         self.btn_export.setEnabled(False)
-        self.btn_export.setStyleSheet("background-color: #10b981; color: white; font-weight: 700; border-radius: 6px; padding: 0 16px;")
+        set_kind(self.btn_export, "small")
         self.btn_export.clicked.connect(self._export_audio)
 
         act_row.addWidget(self.btn_generate)
@@ -246,7 +254,8 @@ class ScratchVocalistDialog(QDialog):
         act_row.addStretch()
 
         # Volume slider
-        lbl_vol = QLabel("🔊")
+        lbl_vol = QLabel("Volume")
+        set_role(lbl_vol, "hint")
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
         self.slider_vol.setValue(85)
@@ -259,59 +268,12 @@ class ScratchVocalistDialog(QDialog):
         main_layout.addWidget(player_group)
 
     def apply_theme(self, is_dark: bool):
-        self.is_dark = is_dark
-        bg_col = "#0f172a" if is_dark else "#f8fafc"
-        card_bg = "#1e293b" if is_dark else "#ffffff"
-        text_col = "#f8fafc" if is_dark else "#0f172a"
-        border_col = "#334155" if is_dark else "#e2e8f0"
-
-        self.setStyleSheet(f"""
-            QDialog {{
-                background-color: {bg_col};
-                color: {text_col};
-            }}
-            QGroupBox {{
-                font-weight: 700;
-                font-size: 12px;
-                border: 1px solid {border_col};
-                border-radius: 8px;
-                margin-top: 10px;
-                padding-top: 12px;
-                background-color: {card_bg};
-                color: {text_col};
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 6px;
-                color: {text_col};
-            }}
-            QTextEdit {{
-                background-color: {bg_col};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                font-size: 13px;
-                line-height: 1.5;
-            }}
-            QComboBox {{
-                background-color: {bg_col};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 5px 10px;
-            }}
-            QPushButton {{
-                background-color: {card_bg};
-                color: {text_col};
-                border: 1px solid {border_col};
-                border-radius: 6px;
-                padding: 6px 12px;
-            }}
-            QPushButton:hover {{
-                border-color: #8b5cf6;
-            }}
-        """)
+        t = get_theme(is_dark)
+        self.theme = t
+        self.theme_key = t["id"]
+        self.is_dark = t["is_dark"]
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
 
     def _get_selected_voice_id(self) -> str:
         idx = self.vocalist_btn_group.checkedId()
@@ -325,8 +287,8 @@ class ScratchVocalistDialog(QDialog):
             QMessageBox.warning(self, "No Lyrics", "Please enter lyrics to generate a scratch vocal.")
             return
 
-        self.lbl_status.setText("⏳ Synthesizing vocal track...")
-        self.lbl_status.setStyleSheet("color: #f59e0b; font-weight: 700;")
+        self.lbl_status.setText("Synthesizing vocal track...")
+        set_role(self.lbl_status, "warn")
         self.btn_generate.setEnabled(False)
 
         voice_id = self._get_selected_voice_id()
@@ -348,8 +310,8 @@ class ScratchVocalistDialog(QDialog):
     def _on_synthesis_finished(self, audio_path: str):
         self.btn_generate.setEnabled(True)
         self.current_audio_path = audio_path
-        self.lbl_status.setText("🟢 Vocal Ready")
-        self.lbl_status.setStyleSheet("color: #10b981; font-weight: 700;")
+        self.lbl_status.setText("Vocal Ready")
+        set_role(self.lbl_status, "ok")
 
         self.btn_play.setEnabled(True)
         self.btn_stop.setEnabled(True)
@@ -361,8 +323,8 @@ class ScratchVocalistDialog(QDialog):
 
     def _on_synthesis_error(self, err_msg: str):
         self.btn_generate.setEnabled(True)
-        self.lbl_status.setText("❌ Synthesis Failed")
-        self.lbl_status.setStyleSheet("color: #ef4444; font-weight: 700;")
+        self.lbl_status.setText("Synthesis Failed")
+        set_role(self.lbl_status, "bad")
         QMessageBox.critical(self, "Vocal Synthesis Error", err_msg)
 
     def _play_audio(self):
@@ -382,14 +344,14 @@ class ScratchVocalistDialog(QDialog):
 
     def _on_playback_state_changed(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.lbl_status.setText("🎶 Playing Scratch Vocal")
-            self.lbl_status.setStyleSheet("color: #3b82f6; font-weight: 700;")
+            self.lbl_status.setText("Playing Scratch Vocal")
+            set_role(self.lbl_status, "hint")
         elif state == QMediaPlayer.PlaybackState.PausedState:
-            self.lbl_status.setText("⏸ Paused")
-            self.lbl_status.setStyleSheet("color: #f59e0b; font-weight: 700;")
+            self.lbl_status.setText("Paused")
+            set_role(self.lbl_status, "warn")
         else:
-            self.lbl_status.setText("⏹ Stopped")
-            self.lbl_status.setStyleSheet("color: #64748b; font-weight: 700;")
+            self.lbl_status.setText("Stopped")
+            set_role(self.lbl_status, "hint")
 
     def _on_position_changed(self, position_ms: int):
         if not self.timeline_slider.isSliderDown():

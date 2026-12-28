@@ -28,6 +28,12 @@ if sys.stderr is None:
         pass
 
 if getattr(sys, "frozen", False):
+    # Prevent external Python or Qt installations on other Windows PCs from hijacking DLLs/plugins
+    os.environ.pop("PYTHONPATH", None)
+    os.environ.pop("PYTHONHOME", None)
+    if "--smoke-test" not in sys.argv and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+        os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
+
     _dll_dirs = [
         Path(sys.executable).parent,
         Path(sys.executable).parent / "_internal",
@@ -44,6 +50,17 @@ if getattr(sys, "frozen", False):
                 pass
             if str(_dd) not in os.environ.get("PATH", ""):
                 os.environ["PATH"] = str(_dd) + os.pathsep + os.environ.get("PATH", "")
+
+    # Pin QT_PLUGIN_PATH strictly to the bundled PyQt6 plugins folder so external Qt apps never break startup
+    for _p_root in (
+        Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)),
+        Path(sys.executable).parent / "_internal",
+        Path(sys.executable).parent,
+    ):
+        _qt_plugs = _p_root / "PyQt6" / "Qt6" / "plugins"
+        if _qt_plugs.exists():
+            os.environ["QT_PLUGIN_PATH"] = str(_qt_plugs)
+            break
 
 try:
     import certifi
@@ -309,6 +326,7 @@ def main():
         from app.config import (
             AI_MODELS as _AIM,
             CLAUDE_MODELS as _CLM,
+            GEMINI_MODELS as _GEM,
             OPENAI_PROVIDER_PRESETS as _OAI_PRESETS,
             detect_provider_from_key as _dpk,
             is_claude_model as _is_cl,
@@ -318,31 +336,64 @@ def main():
             _filter_and_rank_chat_models as _rank_m,
             has_cloud_ai_for_model as _has_ai,
         )
-        from app.audio_mastering_engine import AudioMasteringEngine as _AME
+        from app.audio_mastering_engine import (
+            AudioMasteringEngine as _AME,
+            NEW_VOICE_REPLACE_CHAIN_NAME as _NVR_CHAIN,
+            FL_EDITION_PROFILES as _FLEP,
+        )
+        from app.mastering_presets import MASTERING_TARGETS as _MTGT
+        from app.ui.mastering_workers import (
+            BatchMasterPoolWorker as _BMPW,
+            VoiceReplaceWorker as _VRW,
+            VocalMixWorker as _VMW,
+        )
+        from app.anti_cliche_engine import (
+            AntiClicheEngine as _ACE_TITLE,
+            PRO_TITLE_STYLES as _PTS,
+        )
         from app.voice_replacer_engine import VoiceReplacerEngine as _VRE
         from app.mastering_pro_suite import MasteringProSuite as _MPS
         from app.account_profile_manager import AccountProfileStore as _APS
         from app.release_disclosure import ReleaseDisclosureManager as _RDM
         from app.daw_session_pack import DAWSessionPackExporter as _DAWE
+        from app.distro_packager import DistroStagePackager as _DSP
+        from app.studio_deep_features import (
+            AlbumCohesionEngine as _ACE,
+            CommercialReferenceLibrary as _CRL,
+            ReleaseVideoPackEngine as _RVPE,
+            StemProMixerEngine as _SPME,
+        )
+        from app.video_visualizer_engine import MusicVideoVisualizerEngine as _MVVE
         from app.dsp_fast_kernels import HAS_NUMBA as _HN
         from app.ui.settings_dialog import SettingsDialog as _SDlg
 
         _t = _np.zeros((2048, 2), dtype=_np.float32)
         _ = _VRE.apply_studio_vocal_silk_chain(_t.astype(_np.float64), 44100, smoothness_pct=80.0)
+        _ = _VRE.apply_chorus_harmony_stack(_t.astype(_np.float64), 44100, chorus_harmony_pct=30.0)
+        _ = _VRE.splice_replaced_region(_t, _t, 44100, 0.0, 0.02, xfade_ms=5.0)
         _wm = _AME.apply_watermark_phase_scrambler(_t, 44100, amount_pct=65.0)
         assert _wm.shape == _t.shape and _np.isfinite(_wm).all()
+        assert _NVR_CHAIN in _FLEP and len(_MTGT) >= 6
+        assert _AME.sanitize_master_filename_stem("Track_01_Suno_v4 (Suno)", strip_generator_tags=True) == "Track_01"
+        assert _BMPW is not None and _VRW is not None and _VMW is not None
+        assert len(_PTS) == 5 and _ACE_TITLE.polish_professional_title("leave the door open (Part 2).") == "Leave the Door Open"
+        assert _ACE_TITLE.is_title_too_similar("កាហ្វេត្រជាក់មុនភ្លៀង", ["កាហ្វេត្រជាក់ក្រោយភ្លៀង"])[0]
         _risk = _AME.scan_ai_distribution_risk(_wm, 44100)
         assert "hf_watermark_score" in _risk and "phase_rigidity_score" in _risk
         _ = _sp_ndi.gaussian_filter(_np.ones((8, 8)), sigma=1.0)
         assert _sp_sig.butter(2, 0.1, output="sos") is not None
         assert _iio_ff.get_ffmpeg_exe()
+        assert "gemini-4-hydrogen" in _GEM and "gemini-4-neon" in _GEM and "gemini-3.8-flash" in _GEM
         assert "gpt-4.1-mini" in _AIM and "claude-sonnet-5-5" in _CLM
         assert _is_oai("gpt-4o") and _is_cl("claude-sonnet-5-5") and len(_OAI_PRESETS) >= 7
         assert _dpk("sk-ant-test1234567890123456")["provider"] == "claude"
         assert "gpt-4.1-mini" in _rank_m(["whisper-1", "gpt-4.1-mini"], "openai")
         assert isinstance(_has_ai("gpt-4.1-mini"), tuple) and isinstance(_HN, bool)
         assert _sf is not None and _req is not None and _MPS is not None and _APS is not None
-        assert _RDM is not None and _DAWE is not None
+        assert _RDM is not None and _DAWE is not None and _DSP is not None
+        assert _SPME is not None and _CRL is not None and _ACE is not None and _RVPE is not None and _MVVE is not None
+        assert hasattr(window.distro_view, "btn_yt_safe_guard") and hasattr(window.batch_view, "combo_title_style")
+        assert hasattr(window.master_view, "btn_nv_preview_10s") and hasattr(window.master_view, "slider_nv_chorus_harmony")
         _sd = _SDlg(window, is_dark=True)
         assert hasattr(_sd, "openai_preset_combo") and hasattr(_sd, "claude_key_input") and hasattr(_sd, "btn_detect_models")
         assert _sd.settings_tabs.count() == 3

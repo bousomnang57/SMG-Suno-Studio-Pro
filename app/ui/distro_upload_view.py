@@ -269,6 +269,7 @@ class _StemProofAppealWorker(QThread):
 
 
 from app.upload_ready_vault import UploadReadyVault, get_default_vault
+from app.ui.ui_kit import PlainCombo, set_icon, set_kind, set_role
 
 
 class DistroUploadView(QWidget):
@@ -443,6 +444,16 @@ class DistroUploadView(QWidget):
         return d / "Preview_Cover_3000x3000.jpg"
 
     # ── Clean & Uncluttered UI Construction ──
+    BUTTON_ICONS = {
+        "btn_toggle_dock": "panel_left", "btn_account_add": "plus", "btn_reload": "reload", "btn_nav_tools": "more",
+        "btn_fullscreen": "focus", "btn_pull_menu": "download", "btn_turbo_stage_fill": "refine",
+        "btn_save_profile": "check", "btn_set_default_profile": "star", "btn_delete_profile": "trash", "btn_clear_cover": "close",
+        "btn_move_up": "chevron_up", "btn_move_down": "chevron_down", "btn_remove_track": "trash", "btn_remove_split": "trash",
+        "btn_attach_track_audio": "folder", "btn_preview_hook": "play", "btn_run_qc": "reload", "btn_copy_stage_path": "copy",
+        "btn_open_stage_dir": "folder", "btn_delete_staged": "trash", "btn_vault_refresh": "reload", "btn_vault_open_dir": "folder",
+        "btn_vault_open_dossier": "list", "btn_vault_delete": "trash",
+    }
+
     def _setup_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 4, 6, 6)
@@ -450,41 +461,45 @@ class DistroUploadView(QWidget):
 
         # ── 1. Streamlined Top Distributor, Account & Portal Bar ──
         self.nav_bar = QFrame()
-        self.nav_bar.setObjectName("distroNavBar")
-        self.nav_bar.setFixedHeight(38)
+        set_role(self.nav_bar, "panel")
+        self.nav_bar.setFixedHeight(42)
         nav = QHBoxLayout(self.nav_bar)
         nav.setContentsMargins(8, 4, 8, 4)
         nav.setSpacing(6)
 
-        self.btn_toggle_dock = QPushButton("◀ Dock")
+        self.btn_toggle_dock = QPushButton()
+        set_kind(self.btn_toggle_dock, "icon")
         self.btn_toggle_dock.setCheckable(True)
         self.btn_toggle_dock.setChecked(True)
-        self.btn_toggle_dock.setFixedHeight(26)
+        self.btn_toggle_dock.setFixedHeight(28)
         self.btn_toggle_dock.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_dock.setToolTip("Collapse or expand the Release Builder dock")
         self.btn_toggle_dock.clicked.connect(self._toggle_left_dock)
         nav.addWidget(self.btn_toggle_dock)
 
-        self.btn_plat_distrokid = QPushButton("🟦 DistroKid")
+        self.btn_plat_distrokid = QPushButton("DistroKid")
+        set_kind(self.btn_plat_distrokid, "ghost")
         self.btn_plat_distrokid.setCheckable(True)
         self.btn_plat_distrokid.setChecked(self.current_platform == "DistroKid")
-        self.btn_plat_distrokid.setFixedHeight(26)
+        self.btn_plat_distrokid.setFixedHeight(32)
         self.btn_plat_distrokid.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_plat_distrokid.setToolTip("Switch to DistroKid Single & Album Upload Portal")
         self.btn_plat_distrokid.clicked.connect(lambda: self.set_platform("DistroKid"))
         nav.addWidget(self.btn_plat_distrokid)
 
-        self.btn_plat_tunecore = QPushButton("🟪 TuneCore")
+        self.btn_plat_tunecore = QPushButton("TuneCore")
+        set_kind(self.btn_plat_tunecore, "ghost")
         self.btn_plat_tunecore.setCheckable(True)
         self.btn_plat_tunecore.setChecked(self.current_platform == "TuneCore")
-        self.btn_plat_tunecore.setFixedHeight(26)
+        self.btn_plat_tunecore.setFixedHeight(32)
         self.btn_plat_tunecore.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_plat_tunecore.setToolTip("Switch to TuneCore Single & Album Upload Portal")
         self.btn_plat_tunecore.clicked.connect(lambda: self.set_platform("TuneCore"))
         nav.addWidget(self.btn_plat_tunecore)
 
-        self.btn_plat_auto = QPushButton("🔍 Auto")
-        self.btn_plat_auto.setFixedHeight(26)
+        self.btn_plat_auto = QPushButton("Detect")
+        set_kind(self.btn_plat_auto, "ghost")
+        self.btn_plat_auto.setFixedHeight(32)
         self.btn_plat_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_plat_auto.setToolTip(
             "1-Click Auto-Detect Target Platform (DistroKid vs. TuneCore) from active track audio & metadata"
@@ -492,8 +507,8 @@ class DistroUploadView(QWidget):
         self.btn_plat_auto.clicked.connect(self.auto_detect_platform_for_tracks)
         nav.addWidget(self.btn_plat_auto)
 
-        self.combo_account_slot = QComboBox()
-        self.combo_account_slot.setFixedHeight(26)
+        self.combo_account_slot = PlainCombo()
+        self.combo_account_slot.setFixedHeight(28)
         self.combo_account_slot.setMinimumWidth(115)
         self.combo_account_slot.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_account_slot.setMinimumContentsLength(10)
@@ -501,8 +516,9 @@ class DistroUploadView(QWidget):
         self.combo_account_slot.currentIndexChanged.connect(self._on_account_combo_changed)
         nav.addWidget(self.combo_account_slot)
 
-        self.btn_account_add = QPushButton("＋")
-        self.btn_account_add.setFixedSize(26, 26)
+        self.btn_account_add = QPushButton()
+        set_kind(self.btn_account_add, "icon")
+        self.btn_account_add.setFixedSize(28, 28)
         self.btn_account_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_account_add.setToolTip("Add new isolated DistroKid / TuneCore account profile")
         self.btn_account_add.clicked.connect(self._prompt_add_account)
@@ -512,8 +528,8 @@ class DistroUploadView(QWidget):
         self.btn_account_delete = None
 
         # Clean Single Dropdown for Portal Destinations (replaces 4 crowded buttons!)
-        self.combo_portal_page = QComboBox()
-        self.combo_portal_page.setFixedHeight(26)
+        self.combo_portal_page = PlainCombo()
+        self.combo_portal_page.setFixedHeight(28)
         self.combo_portal_page.setMinimumWidth(128)
         self.combo_portal_page.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_portal_page.setMinimumContentsLength(10)
@@ -531,30 +547,32 @@ class DistroUploadView(QWidget):
         nav.addWidget(self.combo_portal_page)
 
         self.txt_url = QLineEdit(str(DISTRO_PLATFORMS[self.current_platform]["new_upload_url"]))
-        self.txt_url.setFixedHeight(26)
+        self.txt_url.setFixedHeight(28)
         self.txt_url.setMinimumWidth(80)
         self.txt_url.returnPressed.connect(lambda: self.navigate_to(self.txt_url.text().strip()))
         nav.addWidget(self.txt_url, stretch=1)
 
-        self.btn_reload = QPushButton("↻")
-        self.btn_reload.setFixedSize(26, 26)
+        self.btn_reload = QPushButton()
+        set_kind(self.btn_reload, "icon")
+        self.btn_reload.setFixedSize(28, 28)
         self.btn_reload.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reload.setToolTip("Reload page")
         self.btn_reload.clicked.connect(self._reload_page)
         nav.addWidget(self.btn_reload)
 
         # Grouped Secondary Account, Zoom & External Browser Tools
-        self.btn_nav_tools = QPushButton("🧰 ▾")
-        self.btn_nav_tools.setFixedHeight(26)
+        self.btn_nav_tools = QPushButton()
+        set_kind(self.btn_nav_tools, "icon")
+        self.btn_nav_tools.setFixedHeight(28)
         self.btn_nav_tools.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_tools.setToolTip("Account Rename/Delete, Page Zoom & External Browser")
         dtools_menu = QMenu(self)
-        act_ext = dtools_menu.addAction("↗ Open Current Page in External Browser")
+        act_ext = dtools_menu.addAction("Open page in your browser")
         act_ext.triggered.connect(self._open_external_browser)
         dtools_menu.addSeparator()
-        act_ren = dtools_menu.addAction("✎ Rename Current Account Profile")
+        act_ren = dtools_menu.addAction("Rename this account…")
         act_ren.triggered.connect(self._prompt_rename_account)
-        self.act_account_delete = dtools_menu.addAction("🗑 Delete Current Account Profile")
+        self.act_account_delete = dtools_menu.addAction("Delete this account…")
         self.act_account_delete.triggered.connect(self._prompt_delete_account)
         dtools_menu.addSeparator()
         zw = QWidget()
@@ -563,20 +581,22 @@ class DistroUploadView(QWidget):
         zlay.setSpacing(6)
         zlay.addWidget(QLabel("Zoom:"))
         self.btn_zoom_out = QPushButton("−")
-        self.btn_zoom_out.setFixedSize(24, 24)
+        set_kind(self.btn_zoom_out, "icon")
+        self.btn_zoom_out.setFixedSize(28, 28)
         self.btn_zoom_out.clicked.connect(lambda: self._adjust_zoom(-0.1))
         zlay.addWidget(self.btn_zoom_out)
         self.lbl_zoom = QLabel("100%")
         self.lbl_zoom.setFixedWidth(40)
         self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_zoom.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(self.lbl_zoom, "value")
         zlay.addWidget(self.lbl_zoom)
         self.btn_zoom_in = QPushButton("+")
-        self.btn_zoom_in.setFixedSize(24, 24)
+        set_kind(self.btn_zoom_in, "icon")
+        self.btn_zoom_in.setFixedSize(28, 28)
         self.btn_zoom_in.clicked.connect(lambda: self._adjust_zoom(0.1))
         zlay.addWidget(self.btn_zoom_in)
         btn_zr = QPushButton("100%")
-        btn_zr.setFixedHeight(24)
+        btn_zr.setFixedHeight(28)
         btn_zr.clicked.connect(lambda: self._adjust_zoom(1.0 - self._zoom_factor))
         zlay.addWidget(btn_zr)
         zact = QWidgetAction(self)
@@ -587,8 +607,9 @@ class DistroUploadView(QWidget):
         self.btn_ext_browser = None
         self._rebuild_account_combo()
 
-        self.btn_fullscreen = QPushButton("⛶ Full")
-        self.btn_fullscreen.setFixedHeight(26)
+        self.btn_fullscreen = QPushButton("Full Screen")
+        set_kind(self.btn_fullscreen, "ghost")
+        self.btn_fullscreen.setFixedHeight(32)
         self.btn_fullscreen.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fullscreen.setToolTip("Toggle Full Screen for Distributor Browser [F11 / Esc]")
         self.btn_fullscreen.clicked.connect(self._toggle_fullscreen_view)
@@ -600,7 +621,7 @@ class DistroUploadView(QWidget):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
         self.dock_card = QFrame()
-        self.dock_card.setObjectName("distroDockCard")
+        set_role(self.dock_card, "panel")
         self.dock_card.setMinimumWidth(415)
         self.dock_card.setMaximumWidth(560)
         d_lay = QVBoxLayout(self.dock_card)
@@ -610,19 +631,21 @@ class DistroUploadView(QWidget):
         # Row 1: Single Song vs. Full Album / EP Switcher
         mode_row = QHBoxLayout()
         mode_row.setSpacing(5)
-        self.btn_mode_single = QPushButton("🎵 Single (1 Track)")
+        self.btn_mode_single = QPushButton("Single")
+        set_kind(self.btn_mode_single, "ghost")
         self.btn_mode_single.setCheckable(True)
         self.btn_mode_single.setChecked(True)
-        self.btn_mode_single.setFixedHeight(26)
+        self.btn_mode_single.setFixedHeight(32)
         self.btn_mode_single.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mode_single.setToolTip("Prepare & auto-fill a 1-track Single release")
         self.btn_mode_single.clicked.connect(lambda: self.set_release_mode("single"))
         mode_row.addWidget(self.btn_mode_single, stretch=1)
 
-        self.btn_mode_album = QPushButton("💿 Album / EP (2–30)")
+        self.btn_mode_album = QPushButton("Album or EP")
+        set_kind(self.btn_mode_album, "ghost")
         self.btn_mode_album.setCheckable(True)
         self.btn_mode_album.setChecked(False)
-        self.btn_mode_album.setFixedHeight(26)
+        self.btn_mode_album.setFixedHeight(32)
         self.btn_mode_album.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mode_album.setToolTip("Prepare & auto-fill a multi-track EP (2–6 tracks) or Album (7–30 tracks)")
         self.btn_mode_album.clicked.connect(lambda: self.set_release_mode("album"))
@@ -633,16 +656,17 @@ class DistroUploadView(QWidget):
         sync_row = QHBoxLayout()
         sync_row.setSpacing(4)
 
-        self.btn_pull_menu = QPushButton("📥 Pull Track ▾")
-        self.btn_pull_menu.setFixedHeight(23)
+        self.btn_pull_menu = QPushButton("Get song ▾")
+        set_kind(self.btn_pull_menu, "small")
+        self.btn_pull_menu.setFixedHeight(28)
         self.btn_pull_menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pull_menu.setToolTip("Import audio & metadata from Mode 6 Mastering, Mode 2 Batch, or Mode 3 Editor")
         pull_menu = QMenu(self)
-        act_p_m6 = QAction("🎛️ Pull from Mode 6 Mastering", self)
+        act_p_m6 = QAction("Pull from Mode 6 Mastering", self)
         act_p_m6.triggered.connect(self.pull_from_master_requested.emit)
-        act_p_m2 = QAction("⚡ Pull from Mode 2 Batch Studio", self)
+        act_p_m2 = QAction("Pull from Mode 2 Batch Studio", self)
         act_p_m2.triggered.connect(self.pull_from_batch_requested.emit)
-        act_p_m3 = QAction("✍️ Pull from Mode 3 Editor", self)
+        act_p_m3 = QAction("Pull from Mode 3 Editor", self)
         act_p_m3.triggered.connect(self.pull_from_editor_requested.emit)
         pull_menu.addAction(act_p_m6)
         pull_menu.addAction(act_p_m2)
@@ -650,8 +674,9 @@ class DistroUploadView(QWidget):
         self.btn_pull_menu.setMenu(pull_menu)
         sync_row.addWidget(self.btn_pull_menu, stretch=1)
 
-        self.btn_fix_titles = QPushButton("✨ Fix Titles")
-        self.btn_fix_titles.setFixedHeight(23)
+        self.btn_fix_titles = QPushButton("Fix titles")
+        set_kind(self.btn_fix_titles, "small")
+        self.btn_fix_titles.setFixedHeight(28)
         self.btn_fix_titles.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fix_titles.setToolTip(
             "1-Click Store Title Shield: fixes ALL CAPS, strips '_Mastered_Pro' / '01 - ' suffixes, "
@@ -660,24 +685,25 @@ class DistroUploadView(QWidget):
         self.btn_fix_titles.clicked.connect(self.auto_fix_all_store_titles)
         sync_row.addWidget(self.btn_fix_titles, stretch=1)
 
-        self.btn_reset_menu = QPushButton("🧹 Reset")
-        self.btn_reset_menu.setFixedHeight(23)
+        self.btn_reset_menu = QPushButton("Reset ▾")
+        set_kind(self.btn_reset_menu, "small")
+        self.btn_reset_menu.setFixedHeight(28)
         self.btn_reset_menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_menu.setToolTip("Clear Form, Delete Tracks/Staged Pack, Set Current as Default, or Restore Factory Defaults")
         reset_menu = QMenu(self)
-        act_clear_form = QAction("🧹 Clear Release Form (Keep Artist Default)", self)
+        act_clear_form = QAction("Clear Release Form (Keep Artist Default)", self)
         act_clear_form.triggered.connect(self.clear_release_form)
-        act_clear_tracks = QAction("🗑️ Clear Tracklist (Reset to 1 Empty Track)", self)
+        act_clear_tracks = QAction("Clear Tracklist (Reset to 1 Empty Track)", self)
         act_clear_tracks.triggered.connect(self.clear_all_tracks)
-        act_clear_lyrics = QAction("📝 Clear All Track Lyrics", self)
+        act_clear_lyrics = QAction("Clear All Track Lyrics", self)
         act_clear_lyrics.triggered.connect(self.clear_all_track_lyrics)
-        act_clear_cover = QAction("🖼️ Clear Cover Art", self)
+        act_clear_cover = QAction("Clear Cover Art", self)
         act_clear_cover.triggered.connect(self.clear_cover_art)
-        act_clear_cookies = QAction("🍪 Clear Browser Profile Cookies", self)
+        act_clear_cookies = QAction("Clear Browser Profile Cookies", self)
         act_clear_cookies.triggered.connect(self.clear_browser_profile_data)
-        act_set_def = QAction("⭐ Set Current Metadata as Default", self)
+        act_set_def = QAction("Set Current Metadata as Default", self)
         act_set_def.triggered.connect(self.set_current_as_default)
-        act_load_def = QAction("🔄 Load Saved Default", self)
+        act_load_def = QAction("Load Saved Default", self)
         act_load_def.triggered.connect(lambda: self.apply_saved_defaults(silent=False))
         act_factory = QAction("↺ Restore Factory Defaults", self)
         act_factory.triggered.connect(self.restore_factory_defaults)
@@ -692,23 +718,23 @@ class DistroUploadView(QWidget):
 
         # Clean 5-Step Sub-Tabs wrapped vertically in slim QScrollArea (hScroll=False, zero clipping!)
         self.dock_tabs = QTabWidget()
+        set_role(self.dock_tabs, "compact")
         self.dock_tabs.setUsesScrollButtons(False)
         self.dock_tabs.tabBar().setExpanding(True)
-        self.dock_tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 3px 4px; font-size: 11px; font-weight: 800; }")
 
         def _wrap_distro_tab(w: QWidget) -> QScrollArea:
             sa = QScrollArea()
             sa.setFrameShape(QFrame.Shape.NoFrame)
             sa.setWidgetResizable(True)
             sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            sa.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+            set_role(sa, "clear")
             sa.setWidget(w)
             return sa
 
         self.dock_tabs.addTab(_wrap_distro_tab(self._build_step1_release_tab()), "1.Release")
         self.dock_tabs.addTab(_wrap_distro_tab(self._build_step2_tracklist_tab()), "2.Tracks")
         self.dock_tabs.addTab(_wrap_distro_tab(self._build_step3_splits_stores_tab()), "3.Splits")
-        self.dock_tabs.addTab(_wrap_distro_tab(self._build_step4_qc_tab()), "4.QC")
+        self.dock_tabs.addTab(_wrap_distro_tab(self._build_step4_qc_tab()), "4.Check")
         self.dock_tabs.addTab(_wrap_distro_tab(self._build_step5_vault_tab()), "5.Vault(0)")
         self._wrap_distro_tab = _wrap_distro_tab
         self.master_release_tab_index = -1
@@ -716,13 +742,14 @@ class DistroUploadView(QWidget):
 
         # ── Pinned Turbo + 2-Step Upload Action Footer (Always Visible, Never Clipped) ──
         self.action_footer = QFrame()
-        self.action_footer.setObjectName("distroActionFooter")
+        set_role(self.action_footer, "subpanel")
         af_lay = QVBoxLayout(self.action_footer)
         af_lay.setContentsMargins(6, 5, 6, 5)
         af_lay.setSpacing(4)
 
-        self.btn_turbo_stage_fill = QPushButton("🚀⚡ 1-Click Fast Stage + Auto-Fill")
-        self.btn_turbo_stage_fill.setFixedHeight(28)
+        self.btn_turbo_stage_fill = QPushButton("Build and fill")
+        set_kind(self.btn_turbo_stage_fill, "primary")
+        self.btn_turbo_stage_fill.setFixedHeight(36)
         self.btn_turbo_stage_fill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_turbo_stage_fill.setToolTip(
             "Fastest 1-Click Workflow:\n"
@@ -734,8 +761,8 @@ class DistroUploadView(QWidget):
 
         step_row = QHBoxLayout()
         step_row.setSpacing(5)
-        self.btn_build_stage = QPushButton("📦 Step 1: Build Pack")
-        self.btn_build_stage.setFixedHeight(26)
+        self.btn_build_stage = QPushButton("1. Build pack")
+        self.btn_build_stage.setFixedHeight(32)
         self.btn_build_stage.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_build_stage.setToolTip(
             "Validates metadata, prepares zero-EXIF 3000×3000 RGB Cover, "
@@ -744,8 +771,8 @@ class DistroUploadView(QWidget):
         self.btn_build_stage.clicked.connect(self._start_build_staged_release_pack_async)
         step_row.addWidget(self.btn_build_stage, stretch=1)
 
-        self.btn_autofill_form = QPushButton("⚡ Step 2: Auto-Fill DistroKid")
-        self.btn_autofill_form.setFixedHeight(26)
+        self.btn_autofill_form = QPushButton("2. Fill DistroKid")
+        self.btn_autofill_form.setFixedHeight(32)
         self.btn_autofill_form.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_form.setToolTip(
             "Populates Artist, Release Title, Genre, Release Date, Legal Songwriter, Track Titles, "
@@ -757,8 +784,9 @@ class DistroUploadView(QWidget):
 
         sub_act_row = QHBoxLayout()
         sub_act_row.setSpacing(4)
-        self.btn_upload_cover_portal = QPushButton("🖼️ Cover")
-        self.btn_upload_cover_portal.setFixedHeight(23)
+        self.btn_upload_cover_portal = QPushButton("Cover")
+        set_kind(self.btn_upload_cover_portal, "small")
+        self.btn_upload_cover_portal.setFixedHeight(28)
         self.btn_upload_cover_portal.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_upload_cover_portal.setToolTip(
             "Automatically upload your 3000×3000px RGB Cover Art directly into TuneCore / DistroKid Upload Artwork"
@@ -766,21 +794,23 @@ class DistroUploadView(QWidget):
         self.btn_upload_cover_portal.clicked.connect(lambda: self.upload_cover_art_to_portal(auto_trigger_picker_fallback=True))
         sub_act_row.addWidget(self.btn_upload_cover_portal, stretch=1)
 
-        self.btn_autofill_lyrics = QPushButton("📝 Lyrics")
-        self.btn_autofill_lyrics.setFixedHeight(23)
+        self.btn_autofill_lyrics = QPushButton("Lyrics")
+        set_kind(self.btn_autofill_lyrics, "small")
+        self.btn_autofill_lyrics.setFixedHeight(28)
         self.btn_autofill_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autofill_lyrics.setToolTip("Inject clean plain-text lyrics (no [Tags]) into open store lyrics box & copy")
         self.btn_autofill_lyrics.clicked.connect(self.autofill_current_track_lyrics)
         sub_act_row.addWidget(self.btn_autofill_lyrics, stretch=1)
 
-        self.btn_footer_tools = QPushButton("📂 Tools ▾")
-        self.btn_footer_tools.setFixedHeight(23)
+        self.btn_footer_tools = QPushButton("Tools ▾")
+        set_kind(self.btn_footer_tools, "small")
+        self.btn_footer_tools.setFixedHeight(28)
         self.btn_footer_tools.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_footer_tools.setToolTip("Open staged release folder or reset Auto-Attach file queue")
         ft_menu = QMenu(self)
-        act_ft_open = QAction("📂 Open Staged Release Folder", self)
+        act_ft_open = QAction("Open Staged Release Folder", self)
         act_ft_open.triggered.connect(self._open_staged_folder)
-        act_ft_videos = QAction("🎬 Export YouTube (16:9) + Shorts (9:16) Lyric Videos", self)
+        act_ft_videos = QAction("Export YouTube (16:9) + Shorts (9:16) Lyric Videos", self)
         act_ft_videos.triggered.connect(self._start_export_release_video_pack)
         act_ft_reset = QAction("↺ Reset Next-Audio Auto-Attach Queue", self)
         act_ft_reset.triggered.connect(self._reset_upload_file_queue)
@@ -794,13 +824,13 @@ class DistroUploadView(QWidget):
 
         attach_opts = QHBoxLayout()
         attach_opts.setSpacing(6)
-        self.chk_auto_attach = QCheckBox("📎 Auto-Attach")
+        self.chk_auto_attach = QCheckBox("Attach files")
         self.chk_auto_attach.setChecked(True)
         self.chk_auto_attach.setToolTip("When clicking Cover or Track file pickers on DistroKid/TuneCore, auto-supply staged 3000px Cover & WAVs")
-        self.chk_auto_step_fill = QCheckBox("Auto-Steps")
+        self.chk_auto_step_fill = QCheckBox("Fill each step")
         self.chk_auto_step_fill.setChecked(False)
         self.chk_auto_step_fill.setToolTip("Automatically run form Auto-Fill after navigating to each TuneCore / DistroKid step page")
-        self.chk_fast_pack = QCheckBox("⚡ Fast Pack")
+        self.chk_fast_pack = QCheckBox("Fast pack")
         self.chk_fast_pack.setChecked(bool(config_manager.get("distro_fast_pack", True)))
         self.chk_fast_pack.setToolTip(
             "Turbo Packaging (~1-2s): skips optional 9:16 Spotify promo canvases & back cover during Step 1 "
@@ -812,7 +842,7 @@ class DistroUploadView(QWidget):
         attach_opts.addWidget(self.chk_fast_pack)
         af_lay.addLayout(attach_opts)
 
-        self.lbl_status = QLabel("📥 Tip: Drag & drop WAV/MP3 + Cover Art here, or click Step 1 & Step 2")
+        self.lbl_status = QLabel("Tip: Drag & drop WAV/MP3 + Cover Art here, or click Step 1 & Step 2")
         self.lbl_status.setWordWrap(True)
         self.lbl_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         af_lay.addWidget(self.lbl_status)
@@ -821,47 +851,49 @@ class DistroUploadView(QWidget):
 
         # ── Right Pane: Embedded Distributor Browser ──
         self.browser_container = QFrame()
-        self.browser_container.setObjectName("distroBrowserContainer")
+        set_role(self.browser_container, "panel")
         self.browser_layout = QVBoxLayout(self.browser_container)
         self.browser_layout.setContentsMargins(0, 0, 0, 0)
         self.browser_layout.setSpacing(0)
 
         self.lbl_browser_placeholder = QLabel(
-            f"🚀 Embedded {self.current_platform} Upload Browser\n\n"
+            f"Embedded {self.current_platform} Upload Browser\n\n"
             f"Persistent Login Profile: {self.current_account_slot}\n"
             f"Sign into your {self.current_platform} account here to upload Singles & Full Albums."
         )
+        self.lbl_browser_placeholder.setWordWrap(True)
         self.lbl_browser_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.browser_layout.addWidget(self.lbl_browser_placeholder)
 
         # Floating Overlay Bar for Full Screen Mode
         self.floating_fs_bar = QFrame(self.browser_container)
-        self.floating_fs_bar.setObjectName("distroFloatingFsBar")
+        set_role(self.floating_fs_bar, "panel")
         fs_lay = QHBoxLayout(self.floating_fs_bar)
         fs_lay.setContentsMargins(10, 4, 10, 4)
         fs_lay.setSpacing(8)
 
-        self.lbl_fs_info = QLabel("🚀 Distro Upload Full Screen")
-        self.lbl_fs_info.setStyleSheet("color: #38bdf8; font-weight: 800; font-size: 11px;")
+        self.lbl_fs_info = QLabel("Distro upload")
+        set_role(self.lbl_fs_info, "section")
         fs_lay.addWidget(self.lbl_fs_info)
 
-        self.btn_fs_toggle_dock = QPushButton("◀ Show Dock")
-        self.btn_fs_toggle_dock.setFixedHeight(24)
+        self.btn_fs_toggle_dock = QPushButton("Show release panel")
+        self.btn_fs_toggle_dock.setFixedHeight(32)
         self.btn_fs_toggle_dock.clicked.connect(self._toggle_left_dock)
         fs_lay.addWidget(self.btn_fs_toggle_dock)
 
-        self.btn_fs_autofill = QPushButton("⚡ Auto-Fill Form")
-        self.btn_fs_autofill.setFixedHeight(24)
+        self.btn_fs_autofill = QPushButton("Fill form")
+        self.btn_fs_autofill.setFixedHeight(32)
         self.btn_fs_autofill.clicked.connect(self.autofill_active_portal_form)
         fs_lay.addWidget(self.btn_fs_autofill)
 
-        self.btn_fs_upload_cover = QPushButton("🖼️ Upload Cover")
-        self.btn_fs_upload_cover.setFixedHeight(24)
+        self.btn_fs_upload_cover = QPushButton("Upload cover")
+        self.btn_fs_upload_cover.setFixedHeight(32)
         self.btn_fs_upload_cover.clicked.connect(lambda: self.upload_cover_art_to_portal(auto_trigger_picker_fallback=True))
         fs_lay.addWidget(self.btn_fs_upload_cover)
 
-        self.btn_fs_exit = QPushButton("⛷️ Exit Full Screen (Esc / F11)")
-        self.btn_fs_exit.setFixedHeight(24)
+        self.btn_fs_exit = QPushButton("Exit (Esc)")
+        set_kind(self.btn_fs_exit, "soft")
+        self.btn_fs_exit.setFixedHeight(32)
         self.btn_fs_exit.clicked.connect(self._exit_fullscreen_view)
         fs_lay.addWidget(self.btn_fs_exit)
         self.floating_fs_bar.hide()
@@ -919,34 +951,37 @@ class DistroUploadView(QWidget):
         # Saved Artist Profile Bar (1-Click Load / Save Artist Identity)
         prof_row = QHBoxLayout()
         prof_row.setSpacing(4)
-        lbl_prof = QLabel("👤 Preset:")
-        lbl_prof.setStyleSheet("font-size: 11px; font-weight: 800;")
+        lbl_prof = QLabel("Preset")
+        set_role(lbl_prof, "field")
         prof_row.addWidget(lbl_prof)
 
-        self.combo_artist_profile = QComboBox()
-        self.combo_artist_profile.setFixedHeight(22)
+        self.combo_artist_profile = PlainCombo()
+        self.combo_artist_profile.setFixedHeight(28)
         self.combo_artist_profile.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_artist_profile.setMinimumContentsLength(6)
         self.combo_artist_profile.addItems(list(self.artist_profiles.keys()))
         self.combo_artist_profile.activated.connect(self._on_artist_profile_selected)
         prof_row.addWidget(self.combo_artist_profile, stretch=1)
 
-        self.btn_save_profile = QPushButton("💾")
-        self.btn_save_profile.setFixedSize(26, 22)
+        self.btn_save_profile = QPushButton("")
+        set_kind(self.btn_save_profile, "icon")
+        self.btn_save_profile.setFixedSize(28, 28)
         self.btn_save_profile.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_profile.setToolTip("Save current Artist Name, Legal Songwriter, Label & Genre into preset list")
         self.btn_save_profile.clicked.connect(self.save_current_artist_profile)
         prof_row.addWidget(self.btn_save_profile)
 
-        self.btn_set_default_profile = QPushButton("⭐")
-        self.btn_set_default_profile.setFixedSize(26, 22)
+        self.btn_set_default_profile = QPushButton("")
+        set_kind(self.btn_set_default_profile, "icon")
+        self.btn_set_default_profile.setFixedSize(28, 28)
         self.btn_set_default_profile.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_set_default_profile.setToolTip("Set current Artist, Songwriter, Label, Genres & Platform as startup Default")
         self.btn_set_default_profile.clicked.connect(self.set_current_as_default)
         prof_row.addWidget(self.btn_set_default_profile)
 
-        self.btn_delete_profile = QPushButton("🗑️")
-        self.btn_delete_profile.setFixedSize(26, 22)
+        self.btn_delete_profile = QPushButton("")
+        set_kind(self.btn_delete_profile, "icon")
+        self.btn_delete_profile.setFixedSize(28, 28)
         self.btn_delete_profile.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete_profile.setToolTip("Delete currently selected Artist Preset")
         self.btn_delete_profile.clicked.connect(self.delete_selected_artist_profile)
@@ -955,37 +990,33 @@ class DistroUploadView(QWidget):
 
         # Live Distributor Recommendation & Smart Auto-Fill Guide Card
         self.platform_guide_bar = QFrame()
-        self.platform_guide_bar.setObjectName("distroCoverCard")
+        set_role(self.platform_guide_bar, "subpanel")
         pg_lay = QVBoxLayout(self.platform_guide_bar)
         pg_lay.setContentsMargins(8, 5, 8, 5)
         pg_lay.setSpacing(4)
         self.lbl_platform_guide = QLabel("")
         self.lbl_platform_guide.setWordWrap(True)
         self.lbl_platform_guide.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_platform_guide.setStyleSheet("font-size: 11px; font-weight: 700; color: #c4b5fd;")
+        set_role(self.lbl_platform_guide, "hint")
         pg_lay.addWidget(self.lbl_platform_guide)
 
         pg_btn_row = QHBoxLayout()
         pg_btn_row.setContentsMargins(0, 0, 0, 0)
         pg_btn_row.setSpacing(6)
-        self.btn_ai_meta = QPushButton("🤖 AI Meta")
-        self.btn_ai_meta.setFixedHeight(24)
+        self.btn_ai_meta = QPushButton("Detect from audio")
+        self.btn_ai_meta.setFixedHeight(28)
         self.btn_ai_meta.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ai_meta.setStyleSheet(
-            "background: #0284c7; color: #ffffff; font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 6px;"
-        )
+        set_kind(self.btn_ai_meta, "small")
         self.btn_ai_meta.setToolTip(
             "AI Auto-Detect Genre, Secondary Genre, Language (Khmer/English), Explicit & Instrumental tags from Audio + Lyrics"
         )
         self.btn_ai_meta.clicked.connect(self.auto_detect_all_release_metadata)
         pg_btn_row.addWidget(self.btn_ai_meta, stretch=1)
 
-        self.btn_smart_fill_info = QPushButton("✨ Smart Fill")
-        self.btn_smart_fill_info.setFixedHeight(24)
+        self.btn_smart_fill_info = QPushButton("Fill DistroKid info")
+        self.btn_smart_fill_info.setFixedHeight(28)
         self.btn_smart_fill_info.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_smart_fill_info.setStyleSheet(
-            "background: #7c3aed; color: #ffffff; font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 6px;"
-        )
+        set_kind(self.btn_smart_fill_info, "small")
         self.btn_smart_fill_info.setToolTip(
             "Smart-populate recommended TuneCore/DistroKid metadata (Release Date +14d, ©/℗ Owner, Performer/Producer, Clean Lyrics & Hook MM:SS)"
         )
@@ -997,12 +1028,12 @@ class DistroUploadView(QWidget):
 
         # ── Card 1: Release Basics ──
         basics_card = QFrame()
-        basics_card.setObjectName("distroSectionCard")
+        set_role(basics_card, "subpanel")
         bc_lay = QVBoxLayout(basics_card)
         bc_lay.setContentsMargins(8, 7, 8, 7)
         bc_lay.setSpacing(5)
-        lbl_basics_hdr = QLabel("1. Release Basics")
-        lbl_basics_hdr.setProperty("modernSection", True)
+        lbl_basics_hdr = QLabel("Release")
+        lbl_basics_hdr.setProperty("role", "section")
         bc_lay.addWidget(lbl_basics_hdr)
 
         grid = QGridLayout()
@@ -1011,49 +1042,49 @@ class DistroUploadView(QWidget):
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
 
-        self.lbl_release_title = QLabel("Single:")
-        self.lbl_release_title.setStyleSheet("font-size: 11px; font-weight: 700;")
+        self.lbl_release_title = QLabel("Title")
+        set_role(self.lbl_release_title, "field")
         self.txt_release_title = QLineEdit("Midnight Neon Lights")
-        self.txt_release_title.setFixedHeight(26)
+        self.txt_release_title.setFixedHeight(28)
         self.txt_release_title.setPlaceholderText("Song Title (Single) or Album / EP Title...")
         self.txt_release_title.textChanged.connect(self._on_release_title_edited)
         grid.addWidget(self.lbl_release_title, 0, 0)
         grid.addWidget(self.txt_release_title, 0, 1, 1, 2)
 
-        lbl_art = QLabel("Artist:")
-        lbl_art.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_art = QLabel("Artist")
+        set_role(lbl_art, "field")
         self.txt_artist_name = QLineEdit("SMG Studio Artist")
-        self.txt_artist_name.setFixedHeight(26)
+        self.txt_artist_name.setFixedHeight(28)
         self.txt_artist_name.setPlaceholderText("Primary Stage / Band Name...")
         self.txt_artist_name.textChanged.connect(lambda _: self._schedule_preflight_qc())
         grid.addWidget(lbl_art, 1, 0)
         grid.addWidget(self.txt_artist_name, 1, 1, 1, 2)
 
-        lbl_sw = QLabel("Writer:")
-        lbl_sw.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_sw = QLabel("Writer")
+        set_role(lbl_sw, "field")
         lbl_sw.setToolTip("Mandatory: DistroKid & TuneCore require the songwriter's REAL legal First & Last Name")
         self.txt_sw_first = QLineEdit("Alex")
-        self.txt_sw_first.setFixedHeight(26)
+        self.txt_sw_first.setFixedHeight(28)
         self.txt_sw_first.setPlaceholderText("Legal First Name")
         self.txt_sw_first.textChanged.connect(lambda _: self._schedule_preflight_qc())
         self.txt_sw_last = QLineEdit("Rivers")
-        self.txt_sw_last.setFixedHeight(26)
+        self.txt_sw_last.setFixedHeight(28)
         self.txt_sw_last.setPlaceholderText("Legal Last Name")
         self.txt_sw_last.textChanged.connect(lambda _: self._schedule_preflight_qc())
         grid.addWidget(lbl_sw, 2, 0)
         grid.addWidget(self.txt_sw_first, 2, 1)
         grid.addWidget(self.txt_sw_last, 2, 2)
 
-        lbl_gen = QLabel("Genres:")
-        lbl_gen.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.combo_genre = QComboBox()
-        self.combo_genre.setFixedHeight(26)
+        lbl_gen = QLabel("Genres")
+        set_role(lbl_gen, "field")
+        self.combo_genre = PlainCombo()
+        self.combo_genre.setFixedHeight(28)
         self.combo_genre.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_genre.setMinimumContentsLength(5)
         self.combo_genre.addItems(DISTRO_GENRES)
         self.combo_genre.currentIndexChanged.connect(lambda _: self._refresh_platform_guide())
-        self.combo_secondary_genre = QComboBox()
-        self.combo_secondary_genre.setFixedHeight(26)
+        self.combo_secondary_genre = PlainCombo()
+        self.combo_secondary_genre.setFixedHeight(28)
         self.combo_secondary_genre.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_secondary_genre.setMinimumContentsLength(5)
         self.combo_secondary_genre.addItems(["None (Optional)"] + DISTRO_GENRES)
@@ -1063,16 +1094,16 @@ class DistroUploadView(QWidget):
         grid.addWidget(self.combo_secondary_genre, 3, 2)
 
         default_date = (datetime.date.today() + datetime.timedelta(days=7)).isoformat()
-        lbl_ld = QLabel("Lang / Date:")
-        lbl_ld.setStyleSheet("font-size: 11px; font-weight: 700;")
-        self.combo_language = QComboBox()
-        self.combo_language.setFixedHeight(26)
+        lbl_ld = QLabel("Language, date")
+        set_role(lbl_ld, "field")
+        self.combo_language = PlainCombo()
+        self.combo_language.setFixedHeight(28)
         self.combo_language.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_language.setMinimumContentsLength(5)
         self.combo_language.addItems(DISTRO_LANGUAGES)
         self.combo_language.setCurrentText("English")
         self.txt_release_date = QLineEdit(default_date)
-        self.txt_release_date.setFixedHeight(26)
+        self.txt_release_date.setFixedHeight(28)
         self.txt_release_date.setPlaceholderText("Release YYYY-MM-DD")
         grid.addWidget(lbl_ld, 4, 0)
         grid.addWidget(self.combo_language, 4, 1)
@@ -1082,22 +1113,21 @@ class DistroUploadView(QWidget):
 
         # ── Card 2: Collapsible Credits, UPC & AI Disclosure ──
         credits_card = QFrame()
-        credits_card.setObjectName("distroSectionCard")
+        set_role(credits_card, "subpanel")
         cr_outer = QVBoxLayout(credits_card)
         cr_outer.setContentsMargins(8, 6, 8, 7)
         cr_outer.setSpacing(5)
 
-        self.btn_toggle_credits_card = QPushButton("▾  3. Credits, Label & AI Disclosure")
+        self.btn_toggle_credits_card = QPushButton("Credits, label and AI disclosure ▴")
         self.btn_toggle_credits_card.setCheckable(True)
         self.btn_toggle_credits_card.setChecked(True)
-        self.btn_toggle_credits_card.setFixedHeight(24)
+        self.btn_toggle_credits_card.setFixedHeight(32)
         self.btn_toggle_credits_card.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_credits_card.setStyleSheet(
-            "text-align: left; border: none; background: transparent; font-size: 11.5px; font-weight: 800; padding: 1px 2px;"
-        )
+        set_kind(self.btn_toggle_credits_card, "link")
         cr_outer.addWidget(self.btn_toggle_credits_card)
 
         self.credits_body = QWidget()
+        set_role(self.credits_body, "clear")
         cr_body_lay = QVBoxLayout(self.credits_body)
         cr_body_lay.setContentsMargins(0, 0, 0, 0)
         cr_body_lay.setSpacing(5)
@@ -1108,38 +1138,38 @@ class DistroUploadView(QWidget):
         grid_adv.setColumnStretch(1, 1)
         grid_adv.setColumnStretch(2, 1)
 
-        lbl_dt = QLabel("Label / ©:")
-        lbl_dt.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_dt = QLabel("Label, ©")
+        set_role(lbl_dt, "field")
         self.txt_record_label = QLineEdit("SMG Independent Records")
-        self.txt_record_label.setFixedHeight(26)
+        self.txt_record_label.setFixedHeight(28)
         self.txt_record_label.setPlaceholderText("Record Label")
         self.txt_copyright_holder = QLineEdit("SMG Independent Records")
-        self.txt_copyright_holder.setFixedHeight(26)
+        self.txt_copyright_holder.setFixedHeight(28)
         self.txt_copyright_holder.setPlaceholderText("© / ℗ Owner")
         grid_adv.addWidget(lbl_dt, 0, 0)
         grid_adv.addWidget(self.txt_record_label, 0, 1)
         grid_adv.addWidget(self.txt_copyright_holder, 0, 2)
 
-        lbl_up = QLabel("UPC / Orig:")
-        lbl_up.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_up = QLabel("UPC, original date")
+        set_role(lbl_up, "field")
         self.txt_upc = QLineEdit("")
-        self.txt_upc.setFixedHeight(26)
+        self.txt_upc.setFixedHeight(28)
         self.txt_upc.setPlaceholderText("UPC (Blank=Auto)")
         self.txt_upc.textChanged.connect(lambda _: self._schedule_preflight_qc())
         self.txt_original_release_date = QLineEdit("")
-        self.txt_original_release_date.setFixedHeight(26)
+        self.txt_original_release_date.setFixedHeight(28)
         self.txt_original_release_date.setPlaceholderText("Orig Date (Re-Rel)")
         self.txt_original_release_date.setEnabled(False)
         grid_adv.addWidget(lbl_up, 1, 0)
         grid_adv.addWidget(self.txt_upc, 1, 1)
         grid_adv.addWidget(self.txt_original_release_date, 1, 2)
 
-        lbl_perf = QLabel("Performer:")
-        lbl_perf.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_perf = QLabel("Performer")
+        set_role(lbl_perf, "field")
         lbl_perf.setToolTip("Required by Apple Music / DistroKid: at least one Performer role & name per song")
-        self.combo_performer_role = QComboBox()
+        self.combo_performer_role = PlainCombo()
         self.combo_performer_role.setEditable(True)
-        self.combo_performer_role.setFixedHeight(26)
+        self.combo_performer_role.setFixedHeight(28)
         self.combo_performer_role.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_performer_role.setMinimumContentsLength(5)
         self.combo_performer_role.addItems(DISTRO_PERFORMER_ROLES)
@@ -1150,19 +1180,19 @@ class DistroUploadView(QWidget):
         self.combo_performer_role.currentTextChanged.connect(lambda _: self._schedule_preflight_qc())
         self.combo_performer_role.editTextChanged.connect(lambda _: self._schedule_preflight_qc())
         self.txt_performer_name = QLineEdit("")
-        self.txt_performer_name.setFixedHeight(26)
+        self.txt_performer_name.setFixedHeight(28)
         self.txt_performer_name.setPlaceholderText("Name (Auto=Artist)")
         self.txt_performer_name.textChanged.connect(lambda _: self._schedule_preflight_qc())
         grid_adv.addWidget(lbl_perf, 2, 0)
         grid_adv.addWidget(self.combo_performer_role, 2, 1)
         grid_adv.addWidget(self.txt_performer_name, 2, 2)
 
-        lbl_prod = QLabel("Producer:")
-        lbl_prod.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_prod = QLabel("Producer")
+        set_role(lbl_prod, "field")
         lbl_prod.setToolTip("Required by Apple Music / DistroKid: at least one Producer role & name per song")
-        self.combo_producer_role = QComboBox()
+        self.combo_producer_role = PlainCombo()
         self.combo_producer_role.setEditable(True)
-        self.combo_producer_role.setFixedHeight(26)
+        self.combo_producer_role.setFixedHeight(28)
         self.combo_producer_role.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_producer_role.setMinimumContentsLength(5)
         self.combo_producer_role.addItems(DISTRO_PRODUCER_ROLES)
@@ -1173,7 +1203,7 @@ class DistroUploadView(QWidget):
         self.combo_producer_role.currentTextChanged.connect(lambda _: self._schedule_preflight_qc())
         self.combo_producer_role.editTextChanged.connect(lambda _: self._schedule_preflight_qc())
         self.txt_producer_name = QLineEdit("")
-        self.txt_producer_name.setFixedHeight(26)
+        self.txt_producer_name.setFixedHeight(28)
         self.txt_producer_name.setPlaceholderText("Name (Auto=Writer)")
         self.txt_producer_name.textChanged.connect(lambda _: self._schedule_preflight_qc())
         grid_adv.addWidget(lbl_prod, 3, 0)
@@ -1181,17 +1211,18 @@ class DistroUploadView(QWidget):
         grid_adv.addWidget(self.txt_producer_name, 3, 2)
 
         from app.release_disclosure import AI_DISCLOSURE_LEVELS
-        lbl_disc = QLabel("AI Rights:")
-        lbl_disc.setStyleSheet("font-size: 11px; font-weight: 700;")
+        lbl_disc = QLabel("AI use")
+        set_role(lbl_disc, "field")
         lbl_disc.setToolTip("Declare AI involvement honestly for DistroKid, TuneCore & streaming platforms")
-        self.combo_ai_disclosure = QComboBox()
-        self.combo_ai_disclosure.setFixedHeight(26)
+        self.combo_ai_disclosure = PlainCombo()
+        self.combo_ai_disclosure.setFixedHeight(28)
         self.combo_ai_disclosure.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_ai_disclosure.setMinimumContentsLength(6)
         self.combo_ai_disclosure.addItems(AI_DISCLOSURE_LEVELS)
         self.combo_ai_disclosure.currentIndexChanged.connect(lambda _: self._schedule_preflight_qc())
-        self.btn_ai_policy_log = QPushButton("🧾 Log")
-        self.btn_ai_policy_log.setFixedHeight(26)
+        self.btn_ai_policy_log = QPushButton("AI policy log")
+        set_kind(self.btn_ai_policy_log, "small")
+        self.btn_ai_policy_log.setFixedHeight(28)
         self.btn_ai_policy_log.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ai_policy_log.setToolTip(
             "Open Per-Distributor AI Policy Checklist & Timestamped Human Authorship Contribution Log"
@@ -1206,11 +1237,11 @@ class DistroUploadView(QWidget):
         flags_row.setSpacing(8)
         self.chk_explicit = QCheckBox("Explicit")
         self.chk_explicit.setChecked(False)
-        self.chk_previously_released = QCheckBox("Prev Released")
+        self.chk_previously_released = QCheckBox("Released before")
         self.chk_previously_released.setChecked(False)
         self.chk_previously_released.setToolTip("Check only if this song was previously released (enables Original Release Date)")
         self.chk_previously_released.toggled.connect(self.txt_original_release_date.setEnabled)
-        self.chk_auto_master = QCheckBox("24b WAV")
+        self.chk_auto_master = QCheckBox("24-bit WAV")
         self.chk_auto_master.setToolTip("24-bit WAV (-14 LUFS) Store Mastering")
         self.chk_auto_master.setChecked(True)
         flags_row.addWidget(self.chk_explicit)
@@ -1223,7 +1254,7 @@ class DistroUploadView(QWidget):
             lambda checked: (
                 self.credits_body.setVisible(checked),
                 self.btn_toggle_credits_card.setText(
-                    "▾  3. Credits, Label & AI Disclosure" if checked else "▸  3. Credits, Label & AI Disclosure"
+                    "Credits, label and AI disclosure " + ("▴" if checked else "▾")
                 ),
             )
         )
@@ -1231,7 +1262,7 @@ class DistroUploadView(QWidget):
 
         # 3000x3000 Store-Compliant Cover Art Card
         self.cover_card = QFrame()
-        self.cover_card.setObjectName("distroCoverCard")
+        set_role(self.cover_card, "subpanel")
         cc_lay = QHBoxLayout(self.cover_card)
         cc_lay.setContentsMargins(6, 3, 6, 3)
         cc_lay.setSpacing(6)
@@ -1239,21 +1270,19 @@ class DistroUploadView(QWidget):
         self.lbl_cover_thumb = QLabel("3000×3000\nRGB")
         self.lbl_cover_thumb.setFixedSize(64, 64)
         self.lbl_cover_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_cover_thumb.setStyleSheet(
-            "border: 1px solid #38bdf8; border-radius: 8px; font-size: 11px; font-weight: 800;"
-        )
+        set_role(self.lbl_cover_thumb, "badge")
         cc_lay.addWidget(self.lbl_cover_thumb)
 
         cov_right = QVBoxLayout()
         cov_right.setSpacing(4)
-        lbl_cov_hdr = QLabel("2. 🖼️ Cover Art (3000×3000 RGB)")
-        lbl_cov_hdr.setProperty("modernSection", True)
+        lbl_cov_hdr = QLabel("Cover art")
+        lbl_cov_hdr.setProperty("role", "section")
         cov_right.addWidget(lbl_cov_hdr)
 
         style_row = QHBoxLayout()
         style_row.setSpacing(5)
-        self.combo_cover_style = QComboBox()
-        self.combo_cover_style.setFixedHeight(26)
+        self.combo_cover_style = PlainCombo()
+        self.combo_cover_style.setFixedHeight(28)
         self.combo_cover_style.setMinimumWidth(78)
         self.combo_cover_style.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_cover_style.setMinimumContentsLength(5)
@@ -1261,8 +1290,8 @@ class DistroUploadView(QWidget):
             self.combo_cover_style.addItem(s_info["name"], s_key)
         style_row.addWidget(self.combo_cover_style, stretch=3)
 
-        self.combo_cover_layout = QComboBox()
-        self.combo_cover_layout.setFixedHeight(26)
+        self.combo_cover_layout = PlainCombo()
+        self.combo_cover_layout.setFixedHeight(28)
         self.combo_cover_layout.setMinimumWidth(74)
         self.combo_cover_layout.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_cover_layout.setMinimumContentsLength(5)
@@ -1272,7 +1301,7 @@ class DistroUploadView(QWidget):
         style_row.addWidget(self.combo_cover_layout, stretch=2)
 
         self.chk_cover_use_ai_art = QCheckBox("AI")
-        self.chk_cover_use_ai_art.setFixedWidth(36)
+        self.chk_cover_use_ai_art.setFixedWidth(44)
         self.chk_cover_use_ai_art.setToolTip(
             "Use Gemini AI Image API (gemini-2.5-flash-image) to generate Suno & TuneCore-grade 3000px artwork on 'Feed All Music' or '3000px'"
         )
@@ -1281,8 +1310,9 @@ class DistroUploadView(QWidget):
 
         cov_btns = QHBoxLayout()
         cov_btns.setSpacing(4)
-        self.btn_cover_from_music = QPushButton("🎵 Auto")
-        self.btn_cover_from_music.setFixedHeight(23)
+        self.btn_cover_from_music = QPushButton("Design from song")
+        set_kind(self.btn_cover_from_music, "small")
+        self.btn_cover_from_music.setFixedHeight(28)
         self.btn_cover_from_music.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cover_from_music.setToolTip(
             "Analyze all tracks' audio (BPM, Key, Energy, Brightness) + lyrics on this release to design a unified 3000×3000 cover & palette"
@@ -1290,16 +1320,17 @@ class DistroUploadView(QWidget):
         self.btn_cover_from_music.clicked.connect(self.design_cover_from_all_music)
         cov_btns.addWidget(self.btn_cover_from_music, stretch=1)
 
-        self.btn_cover_menu = QPushButton("🎨 Art ▾")
-        self.btn_cover_menu.setFixedHeight(23)
+        self.btn_cover_menu = QPushButton("Cover ▾")
+        set_kind(self.btn_cover_menu, "small")
+        self.btn_cover_menu.setFixedHeight(28)
         self.btn_cover_menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cover_menu.setToolTip("Render 3000×3000 preset, open Interactive Cover Art Designer, or load an image file")
         cov_menu = QMenu(self)
-        act_c_3k = QAction("🎨 Render 3000×3000 Cover Preset", self)
+        act_c_3k = QAction("Render 3000×3000 Cover Preset", self)
         act_c_3k.triggered.connect(self._generate_3000_cover)
-        act_c_des = QAction("✏️ Open Interactive Cover Designer", self)
+        act_c_des = QAction("Open Interactive Cover Designer", self)
         act_c_des.triggered.connect(self.open_cover_designer)
-        act_c_img = QAction("📂 Pick Image File (JPG/PNG)...", self)
+        act_c_img = QAction("Pick Image File (JPG/PNG)...", self)
         act_c_img.triggered.connect(self._browse_and_fit_cover)
         cov_menu.addAction(act_c_3k)
         cov_menu.addAction(act_c_des)
@@ -1308,17 +1339,18 @@ class DistroUploadView(QWidget):
         self.btn_cover_menu.setMenu(cov_menu)
         cov_btns.addWidget(self.btn_cover_menu, stretch=1)
 
-        self.btn_clear_cover = QPushButton("✕")
-        self.btn_clear_cover.setFixedSize(23, 23)
+        self.btn_clear_cover = QPushButton("")
+        set_kind(self.btn_clear_cover, "icon")
+        self.btn_clear_cover.setFixedSize(28, 28)
         self.btn_clear_cover.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear_cover.setToolTip("Clear current cover artwork")
         self.btn_clear_cover.clicked.connect(self.clear_cover_art)
         cov_btns.addWidget(self.btn_clear_cover)
         cov_right.addLayout(cov_btns)
 
-        self.lbl_cover_status = QLabel("✅ Verified 3000×3000 px RGB")
+        self.lbl_cover_status = QLabel("Verified 3000×3000 px RGB")
         self.lbl_cover_status.setWordWrap(True)
-        self.lbl_cover_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #10b981;")
+        set_role(self.lbl_cover_status, "ok")
         cov_right.addWidget(self.lbl_cover_status)
 
         cc_lay.addLayout(cov_right, stretch=1)
@@ -1335,29 +1367,32 @@ class DistroUploadView(QWidget):
 
         top_hdr = QVBoxLayout()
         top_hdr.setSpacing(3)
-        self.lbl_tracklist_banner = QLabel("🎵 Single (1 Track)")
+        self.lbl_tracklist_banner = QLabel("Single")
         self.lbl_tracklist_banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_tracklist_banner.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(self.lbl_tracklist_banner, "section")
         top_hdr.addWidget(self.lbl_tracklist_banner)
 
         top_bar = QHBoxLayout()
         top_bar.setSpacing(4)
 
-        self.btn_add_audio = QPushButton("+ Audio")
-        self.btn_add_audio.setFixedHeight(23)
+        self.btn_add_audio = QPushButton("Add audio")
+        set_kind(self.btn_add_audio, "small")
+        self.btn_add_audio.setFixedHeight(28)
         self.btn_add_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_audio.setToolTip("Add WAV/MP3/FLAC file(s) — 2+ files automatically switch to Album/EP mode")
         self.btn_add_audio.clicked.connect(self._browse_add_audio_tracks)
         top_bar.addWidget(self.btn_add_audio)
 
-        self.btn_add_empty_track = QPushButton("+ Track")
-        self.btn_add_empty_track.setFixedHeight(23)
+        self.btn_add_empty_track = QPushButton("Add track")
+        set_kind(self.btn_add_empty_track, "small")
+        self.btn_add_empty_track.setFixedHeight(28)
         self.btn_add_empty_track.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_empty_track.clicked.connect(self._add_blank_album_track)
         top_bar.addWidget(self.btn_add_empty_track)
 
-        self.btn_detect_hooks = QPushButton("🎯 Hooks")
-        self.btn_detect_hooks.setFixedHeight(23)
+        self.btn_detect_hooks = QPushButton("Hooks")
+        set_kind(self.btn_detect_hooks, "small")
+        self.btn_detect_hooks.setFixedHeight(28)
         self.btn_detect_hooks.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detect_hooks.setToolTip(
             "Auto-detect the best 15s-30s Chorus / TikTok Preview Clip start timestamp (MM:SS) for every track"
@@ -1365,26 +1400,30 @@ class DistroUploadView(QWidget):
         self.btn_detect_hooks.clicked.connect(self.detect_all_track_hooks)
         top_bar.addWidget(self.btn_detect_hooks)
 
-        self.btn_auto_order = QPushButton("🎹 Order")
-        self.btn_auto_order.setFixedHeight(23)
+        self.btn_auto_order = QPushButton("Auto-order")
+        set_kind(self.btn_auto_order, "small")
+        self.btn_auto_order.setFixedHeight(28)
         self.btn_auto_order.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_auto_order.setToolTip("AI Album Sequencer: Order Album/EP tracks by BPM & energy arc (Opener -> Climax -> Closer)")
         self.btn_auto_order.clicked.connect(self.auto_order_album_tracks)
         top_bar.addWidget(self.btn_auto_order)
         top_bar.addStretch(1)
 
-        self.btn_move_up = QPushButton("▲")
-        self.btn_move_up.setFixedSize(24, 23)
+        self.btn_move_up = QPushButton()
+        set_kind(self.btn_move_up, "icon")
+        self.btn_move_up.setFixedSize(28, 28)
         self.btn_move_up.clicked.connect(lambda: self._move_selected_track(-1))
         top_bar.addWidget(self.btn_move_up)
 
-        self.btn_move_down = QPushButton("▼")
-        self.btn_move_down.setFixedSize(24, 23)
+        self.btn_move_down = QPushButton()
+        set_kind(self.btn_move_down, "icon")
+        self.btn_move_down.setFixedSize(28, 28)
         self.btn_move_down.clicked.connect(lambda: self._move_selected_track(1))
         top_bar.addWidget(self.btn_move_down)
 
-        self.btn_remove_track = QPushButton("✕")
-        self.btn_remove_track.setFixedSize(24, 23)
+        self.btn_remove_track = QPushButton("")
+        set_kind(self.btn_remove_track, "icon")
+        self.btn_remove_track.setFixedSize(28, 28)
         self.btn_remove_track.setToolTip("Remove selected track")
         self.btn_remove_track.clicked.connect(self._remove_selected_track)
         top_bar.addWidget(self.btn_remove_track)
@@ -1397,7 +1436,7 @@ class DistroUploadView(QWidget):
         self.table_tracks.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table_tracks.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table_tracks.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table_tracks.setFixedHeight(112)
+        self.table_tracks.setFixedHeight(130)
         hdr = self.table_tracks.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.table_tracks.setColumnWidth(0, 24)
@@ -1417,52 +1456,60 @@ class DistroUploadView(QWidget):
         tr_grid.setVerticalSpacing(4)
         tr_grid.setColumnStretch(1, 1)
 
-        tr_grid.addWidget(QLabel("Title:"), 0, 0)
+        lbl_tr_title = QLabel("Title")
+        set_role(lbl_tr_title, "field")
+        tr_grid.addWidget(lbl_tr_title, 0, 0)
         self.txt_track_title = QLineEdit()
-        self.txt_track_title.setFixedHeight(25)
+        self.txt_track_title.setFixedHeight(28)
         self.txt_track_title.setPlaceholderText("Track Title...")
         self.txt_track_title.textChanged.connect(self._on_inspector_track_edited)
         tr_grid.addWidget(self.txt_track_title, 0, 1)
 
         self.txt_track_isrc = QLineEdit()
-        self.txt_track_isrc.setFixedHeight(25)
+        self.txt_track_isrc.setFixedHeight(28)
         self.txt_track_isrc.setPlaceholderText("ISRC Opt.")
-        self.txt_track_isrc.setFixedWidth(72)
+        self.txt_track_isrc.setFixedWidth(120)
         self.txt_track_isrc.textChanged.connect(self._on_inspector_track_edited)
         tr_grid.addWidget(self.txt_track_isrc, 0, 2, 1, 2)
 
-        tr_grid.addWidget(QLabel("Audio:"), 1, 0)
+        lbl_tr_audio = QLabel("Audio")
+        set_role(lbl_tr_audio, "field")
+        tr_grid.addWidget(lbl_tr_audio, 1, 0)
         self.txt_track_audio = QLineEdit()
-        self.txt_track_audio.setFixedHeight(25)
+        self.txt_track_audio.setFixedHeight(28)
         self.txt_track_audio.setPlaceholderText("Attach .wav / .mp3 file...")
         self.txt_track_audio.textChanged.connect(self._on_inspector_track_edited)
         tr_grid.addWidget(self.txt_track_audio, 1, 1)
 
-        self.btn_attach_track_audio = QPushButton("📂 File")
-        self.btn_attach_track_audio.setFixedHeight(25)
+        self.btn_attach_track_audio = QPushButton("File")
+        set_kind(self.btn_attach_track_audio, "small")
+        self.btn_attach_track_audio.setFixedHeight(28)
         self.btn_attach_track_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_attach_track_audio.clicked.connect(self._attach_audio_for_selected_track)
         tr_grid.addWidget(self.btn_attach_track_audio, 1, 2)
 
-        self.btn_preview_hook = QPushButton("▶ Hook")
-        self.btn_preview_hook.setFixedHeight(25)
+        self.btn_preview_hook = QPushButton("Hook")
+        set_kind(self.btn_preview_hook, "small")
+        self.btn_preview_hook.setFixedHeight(28)
         self.btn_preview_hook.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_preview_hook.setToolTip("Audition attached audio starting right at the TikTok / Store Preview Hook timestamp")
         self.btn_preview_hook.clicked.connect(self._toggle_preview_hook_audio)
         tr_grid.addWidget(self.btn_preview_hook, 1, 3)
 
-        tr_grid.addWidget(QLabel("Credits:"), 2, 0)
+        lbl_tr_credits = QLabel("Credits")
+        set_role(lbl_tr_credits, "field")
+        tr_grid.addWidget(lbl_tr_credits, 2, 0)
         cred_row = QHBoxLayout()
         cred_row.setSpacing(4)
         self.txt_track_performer = QLineEdit()
-        self.txt_track_performer.setFixedHeight(24)
+        self.txt_track_performer.setFixedHeight(28)
         self.txt_track_performer.setPlaceholderText("Performer (e.g. Synthesizer: Name)")
         self.txt_track_performer.setToolTip(
             "Optional per-song Performer override for DistroKid 'Add credits for each song': e.g. 'Synthesizer: Somnang Bou' or 'Vocals, Synthesizer'"
         )
         self.txt_track_performer.textChanged.connect(self._on_inspector_track_edited)
         self.txt_track_producer = QLineEdit()
-        self.txt_track_producer.setFixedHeight(24)
+        self.txt_track_producer.setFixedHeight(28)
         self.txt_track_producer.setPlaceholderText("Producer (e.g. Producer: Name)")
         self.txt_track_producer.setToolTip(
             "Optional per-song Producer override for DistroKid 'Add credits for each song': e.g. 'Producer: Somnang Bou' or 'Producer, Mixing Engineer'"
@@ -1477,23 +1524,23 @@ class DistroUploadView(QWidget):
         # Hook Timestamp + Clean Lyrics Header Split cleanly onto 2 slim rows (zero horizontal scroll!)
         hook_row = QHBoxLayout()
         hook_row.setSpacing(5)
-        lbl_hk = QLabel("TikTok Hook:")
-        lbl_hk.setStyleSheet("font-size: 11px; font-weight: 800;")
+        lbl_hk = QLabel("Preview starts")
+        set_role(lbl_hk, "field")
         hook_row.addWidget(lbl_hk)
 
         self.txt_track_hook = QLineEdit("00:42")
-        self.txt_track_hook.setFixedSize(56, 24)
+        self.txt_track_hook.setFixedSize(64, 28)
         self.txt_track_hook.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.txt_track_hook.setToolTip("TikTok / Apple Music Preview Clip Start Time (MM:SS) — auto-filled on upload form!")
         self.txt_track_hook.textChanged.connect(self._on_inspector_track_edited)
         hook_row.addWidget(self.txt_track_hook)
 
-        self.chk_track_explicit = QCheckBox("Expl")
+        self.chk_track_explicit = QCheckBox("Explicit")
         self.chk_track_explicit.setToolTip("Mark selected track as Explicit Lyrics")
         self.chk_track_explicit.toggled.connect(self._on_inspector_track_edited)
         hook_row.addWidget(self.chk_track_explicit)
 
-        self.chk_track_instrumental = QCheckBox("Inst")
+        self.chk_track_instrumental = QCheckBox("Instrumental")
         self.chk_track_instrumental.setToolTip("Mark selected track as Instrumental (no sung lyrics)")
         self.chk_track_instrumental.toggled.connect(self._on_inspector_track_edited)
         hook_row.addWidget(self.chk_track_instrumental)
@@ -1502,12 +1549,13 @@ class DistroUploadView(QWidget):
 
         lyr_hdr = QHBoxLayout()
         lyr_hdr.setSpacing(5)
-        lbl_lyr = QLabel("Lyrics:")
-        lbl_lyr.setStyleSheet("font-size: 11px; font-weight: 800;")
+        lbl_lyr = QLabel("Lyrics")
+        set_role(lbl_lyr, "field")
         lyr_hdr.addWidget(lbl_lyr, stretch=1)
 
-        self.btn_clean_lyrics = QPushButton("🧹 Clean Lyrics")
-        self.btn_clean_lyrics.setFixedHeight(23)
+        self.btn_clean_lyrics = QPushButton("Clean lyrics")
+        set_kind(self.btn_clean_lyrics, "small")
+        self.btn_clean_lyrics.setFixedHeight(28)
         self.btn_clean_lyrics.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clean_lyrics.setToolTip("Strip [Verse], [Chorus], [Am] chords & punctuation for Apple Music / Spotify compliance")
         self.btn_clean_lyrics.clicked.connect(self.clean_all_track_lyrics)
@@ -1528,14 +1576,14 @@ class DistroUploadView(QWidget):
 
         # Store Delivery & Promo Assets Card
         st_card = QFrame()
-        st_card.setObjectName("distroCoverCard")
+        set_role(st_card, "subpanel")
         st_lay = QVBoxLayout(st_card)
         st_lay.setContentsMargins(8, 7, 8, 7)
         st_lay.setSpacing(5)
 
-        lbl_st_hdr = QLabel("🌍 Store Delivery, Content ID & Promo")
+        lbl_st_hdr = QLabel("Stores and promo")
         lbl_st_hdr.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lbl_st_hdr.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(lbl_st_hdr, "section")
         st_lay.addWidget(lbl_st_hdr)
 
         self.chk_store_all = QCheckBox("150+ Stores (Spotify, Apple, Tidal)")
@@ -1543,7 +1591,7 @@ class DistroUploadView(QWidget):
         self.chk_store_all.setChecked(True)
         st_lay.addWidget(self.chk_store_all)
 
-        self.chk_store_social = QCheckBox("TikTok, Reels & YouTube Shorts")
+        self.chk_store_social = QCheckBox("TikTok, Reels and YouTube Shorts")
         self.chk_store_social.setToolTip("TikTok, Instagram Reels & YouTube Shorts Viral Audio Pack")
         self.chk_store_social.setChecked(True)
         st_lay.addWidget(self.chk_store_social)
@@ -1551,9 +1599,33 @@ class DistroUploadView(QWidget):
         self.chk_store_cid = QCheckBox("YouTube Content ID Monetization")
         self.chk_store_cid.setToolTip("YouTube Content ID & Social Monetization (100% Original Audio)")
         self.chk_store_cid.setChecked(False)
+        self.chk_store_cid.toggled.connect(lambda _: self._update_yt_guard_badge())
         st_lay.addWidget(self.chk_store_cid)
 
-        self.chk_export_canvas = QCheckBox("9:16 Canvas (1080×1920) & Copy")
+        yt_guard_row = QHBoxLayout()
+        yt_guard_row.setContentsMargins(0, 0, 0, 0)
+        yt_guard_row.setSpacing(4)
+        self.lbl_yt_guard_badge = QLabel("YT 7/11 Safe (Audio/Red/Ads/Shorts ON • ContentID OFF)")
+        self.lbl_yt_guard_badge.setWordWrap(True)
+        self.lbl_yt_guard_badge.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        set_role(self.lbl_yt_guard_badge, "ok")
+        yt_guard_row.addWidget(self.lbl_yt_guard_badge, stretch=1)
+
+        self.btn_yt_safe_guard = QPushButton("Use safe settings")
+        self.btn_yt_safe_guard.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_yt_safe_guard.setFixedHeight(28)
+        set_kind(self.btn_yt_safe_guard, "small")
+        self.btn_yt_safe_guard.setToolTip(
+            "1-Click TuneCore & DistroKid Safe YouTube Preset:\n"
+            "• Keeps ON: 150+ Stores, TikTok/Reels/YouTube Shorts, YouTube (Audio / Red / Ads)\n"
+            "• Sets Content ID & Creator Music OFF unless 100% Human Recorded (prevents rejections/holds)"
+        )
+        self.btn_yt_safe_guard.clicked.connect(self._apply_safe_youtube_guard)
+        yt_guard_row.addWidget(self.btn_yt_safe_guard)
+        st_lay.addLayout(yt_guard_row)
+        self._update_yt_guard_badge()
+
+        self.chk_export_canvas = QCheckBox("Vertical canvas (1080×1920) and captions")
         self.chk_export_canvas.setToolTip("Generate 9:16 Vertical Canvas (1080×1920) & Social Launch Copy")
         self.chk_export_canvas.setChecked(True)
         st_lay.addWidget(self.chk_export_canvas)
@@ -1570,35 +1642,39 @@ class DistroUploadView(QWidget):
         # Collaborator Royalty Splits (DistroKid Teams / TuneCore Splits)
         sp_hdr = QVBoxLayout()
         sp_hdr.setSpacing(3)
-        self.lbl_splits_total = QLabel("🤝 Royalty Splits: 100% ✅")
+        self.lbl_splits_total = QLabel("Royalty Splits: 100%")
         self.lbl_splits_total.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_splits_total.setStyleSheet("font-size: 10.5px; font-weight: 800; color: #10b981;")
+        set_role(self.lbl_splits_total, "ok")
         sp_hdr.addWidget(self.lbl_splits_total)
 
         sp_btns = QHBoxLayout()
         sp_btns.setSpacing(4)
-        self.btn_add_split = QPushButton("+ Co-Writer")
-        self.btn_add_split.setFixedHeight(23)
+        self.btn_add_split = QPushButton("Add co-writer")
+        set_kind(self.btn_add_split, "small")
+        self.btn_add_split.setFixedHeight(28)
         self.btn_add_split.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_split.clicked.connect(self._add_collaborator_split)
         sp_btns.addWidget(self.btn_add_split)
 
-        self.btn_even_splits = QPushButton("⚖️ Even %")
-        self.btn_even_splits.setFixedHeight(23)
+        self.btn_even_splits = QPushButton("Split evenly")
+        set_kind(self.btn_even_splits, "small")
+        self.btn_even_splits.setFixedHeight(28)
         self.btn_even_splits.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_even_splits.setToolTip("Divide 100% equally across all listed collaborators")
         self.btn_even_splits.clicked.connect(self._balance_even_splits)
         sp_btns.addWidget(self.btn_even_splits)
         sp_btns.addStretch(1)
 
-        self.btn_remove_split = QPushButton("✕")
-        self.btn_remove_split.setFixedSize(24, 23)
+        self.btn_remove_split = QPushButton("")
+        set_kind(self.btn_remove_split, "icon")
+        self.btn_remove_split.setFixedSize(28, 28)
         self.btn_remove_split.setToolTip("Delete selected collaborator split row")
         self.btn_remove_split.clicked.connect(self._remove_selected_split)
         sp_btns.addWidget(self.btn_remove_split)
 
-        self.btn_reset_splits = QPushButton("↺ 100%")
-        self.btn_reset_splits.setFixedHeight(23)
+        self.btn_reset_splits = QPushButton("Reset")
+        set_kind(self.btn_reset_splits, "small")
+        self.btn_reset_splits.setFixedHeight(28)
         self.btn_reset_splits.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_splits.setToolTip("Clear co-writers and reset to 100% Primary Artist")
         self.btn_reset_splits.clicked.connect(self.reset_splits_to_owner)
@@ -1626,13 +1702,14 @@ class DistroUploadView(QWidget):
         lay.setSpacing(6)
 
         hdr_row = QHBoxLayout()
-        self.lbl_qc_score = QLabel("🛡️ Store Pre-Flight Score: 100/100")
+        self.lbl_qc_score = QLabel("Store check: 100/100")
         self.lbl_qc_score.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_qc_score.setStyleSheet("font-size: 10.5px; font-weight: 800;")
+        set_role(self.lbl_qc_score, "section")
         hdr_row.addWidget(self.lbl_qc_score, stretch=1)
 
-        self.btn_run_qc = QPushButton("🔄 QC")
-        self.btn_run_qc.setFixedHeight(24)
+        self.btn_run_qc = QPushButton("Check again")
+        set_kind(self.btn_run_qc, "small")
+        self.btn_run_qc.setFixedHeight(28)
         self.btn_run_qc.setToolTip("Run Store Pre-Flight QC Check")
         self.btn_run_qc.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_run_qc.clicked.connect(self.run_preflight_qc)
@@ -1641,58 +1718,55 @@ class DistroUploadView(QWidget):
 
         self.txt_qc_report = QTextEdit()
         self.txt_qc_report.setReadOnly(True)
-        self.txt_qc_report.setStyleSheet("font-family: 'Consolas', monospace; font-size: 11px;")
         lay.addWidget(self.txt_qc_report, stretch=1)
 
-        self.lbl_stage_path = QLabel("📁 Staged Release Folder: Not built yet (Click Step 1 below)")
+        self.lbl_stage_path = QLabel("Staged Release Folder: Not built yet (Click Step 1 below)")
         self.lbl_stage_path.setWordWrap(True)
         self.lbl_stage_path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_stage_path.setStyleSheet("font-size: 11px; font-weight: 700;")
+        set_role(self.lbl_stage_path, "hint")
         lay.addWidget(self.lbl_stage_path)
 
         st_btns = QHBoxLayout()
         st_btns.setSpacing(4)
-        self.btn_copy_stage_path = QPushButton("📋 Copy")
-        self.btn_copy_stage_path.setFixedHeight(24)
+        self.btn_copy_stage_path = QPushButton("Copy")
+        set_kind(self.btn_copy_stage_path, "small")
+        self.btn_copy_stage_path.setFixedHeight(28)
         self.btn_copy_stage_path.setToolTip("Copy Staged Release Folder path")
         self.btn_copy_stage_path.clicked.connect(self._copy_stage_path)
         st_btns.addWidget(self.btn_copy_stage_path, stretch=1)
 
-        self.btn_open_stage_dir = QPushButton("📂 Folder")
-        self.btn_open_stage_dir.setFixedHeight(24)
+        self.btn_open_stage_dir = QPushButton("Folder")
+        set_kind(self.btn_open_stage_dir, "small")
+        self.btn_open_stage_dir.setFixedHeight(28)
         self.btn_open_stage_dir.clicked.connect(self._open_staged_folder)
         st_btns.addWidget(self.btn_open_stage_dir, stretch=1)
 
-        self.btn_delete_staged = QPushButton("🗑️ Delete")
-        self.btn_delete_staged.setFixedHeight(24)
+        self.btn_delete_staged = QPushButton("Delete")
+        set_kind(self.btn_delete_staged, "small")
+        self.btn_delete_staged.setFixedHeight(28)
         self.btn_delete_staged.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete_staged.setToolTip("Delete the exported staged release folder from disk")
         self.btn_delete_staged.clicked.connect(self.delete_staged_release_dir)
         st_btns.addWidget(self.btn_delete_staged, stretch=1)
         lay.addLayout(st_btns)
 
-        self.btn_export_stem_proof = QPushButton("🛡️ Stem-Proof Appeal ZIP")
-        self.btn_export_stem_proof.setFixedHeight(25)
+        self.btn_export_stem_proof = QPushButton("Export proof pack for appeals")
+        self.btn_export_stem_proof.setFixedHeight(32)
         self.btn_export_stem_proof.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export_stem_proof.setToolTip(
             "Extracts 24-bit multi-track WAV stems + SHA-256 DSP Edit Proof ZIP for TuneCore, Believe, AWAL, CD Baby & DistroKid appeals"
         )
-        self.btn_export_stem_proof.setStyleSheet(
-            "background: #1d4ed8; color: #ffffff; font-weight: 800; font-size: 11px; border-radius: 5px; padding: 3px 8px;"
-        )
         self.btn_export_stem_proof.clicked.connect(self.export_stem_proof_appeal_pack)
         lay.addWidget(self.btn_export_stem_proof)
 
-        self.btn_mark_uploaded = QPushButton("✅ Mark Uploaded & Archive")
-        self.btn_mark_uploaded.setFixedHeight(26)
+        self.btn_mark_uploaded = QPushButton("Mark as uploaded")
+        self.btn_mark_uploaded.setFixedHeight(32)
         self.btn_mark_uploaded.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_mark_uploaded.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mark_uploaded.setToolTip(
             "Record that this Single/Album was submitted to DistroKid/TuneCore and archive its kept folder to Uploaded_Archive/ to prevent duplicate uploads"
         )
-        self.btn_mark_uploaded.setStyleSheet(
-            "background: #0f766e; color: #ffffff; font-weight: 800; font-size: 11px; border-radius: 5px; padding: 3px 8px;"
-        )
+        set_kind(self.btn_mark_uploaded, "soft")
         self.btn_mark_uploaded.clicked.connect(self.mark_current_release_uploaded)
         lay.addWidget(self.btn_mark_uploaded)
         return w
@@ -1705,19 +1779,20 @@ class DistroUploadView(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(5)
-        self.lbl_vault_hdr = QLabel("📦 Upload-Ready Vault")
+        self.lbl_vault_hdr = QLabel("Ready to upload")
         self.lbl_vault_hdr.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_vault_hdr.setStyleSheet("font-size: 10px; font-weight: 800;")
+        set_role(self.lbl_vault_hdr, "section")
         top.addWidget(self.lbl_vault_hdr, stretch=1)
 
-        self.combo_vault_filter = QComboBox()
-        self.combo_vault_filter.setFixedHeight(23)
+        self.combo_vault_filter = PlainCombo()
+        self.combo_vault_filter.setFixedHeight(28)
         self.combo_vault_filter.addItems(["All", "Ready", "Queued", "Staged", "Uploaded"])
         self.combo_vault_filter.currentTextChanged.connect(lambda _t: self.refresh_vault_table())
         top.addWidget(self.combo_vault_filter)
 
-        self.btn_vault_refresh = QPushButton("↻")
-        self.btn_vault_refresh.setFixedSize(23, 23)
+        self.btn_vault_refresh = QPushButton()
+        set_kind(self.btn_vault_refresh, "icon")
+        self.btn_vault_refresh.setFixedSize(28, 28)
         self.btn_vault_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_refresh.setToolTip("Reload Upload-Ready Vault index from disk")
         self.btn_vault_refresh.clicked.connect(self.refresh_vault_table)
@@ -1725,15 +1800,15 @@ class DistroUploadView(QWidget):
         lay.addLayout(top)
 
         self.txt_vault_search = QLineEdit()
-        self.txt_vault_search.setFixedHeight(23)
-        self.txt_vault_search.setPlaceholderText("🔍 Search Title, Artist, ISRC, UPC...")
+        self.txt_vault_search.setFixedHeight(28)
+        self.txt_vault_search.setPlaceholderText("Search Title, Artist, ISRC, UPC...")
         self.txt_vault_search.textChanged.connect(lambda _t: self.refresh_vault_table())
         lay.addWidget(self.txt_vault_search)
 
         self.table_vault = QTableWidget(0, 4)
         self.table_vault.setHorizontalHeaderLabels(["Title", "LUFS / QC", "Status", "Artist"])
         self.table_vault.verticalHeader().setVisible(False)
-        self.table_vault.verticalHeader().setDefaultSectionSize(22)
+        self.table_vault.verticalHeader().setDefaultSectionSize(26)
         self.table_vault.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table_vault.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table_vault.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1750,22 +1825,24 @@ class DistroUploadView(QWidget):
 
         row1 = QHBoxLayout()
         row1.setSpacing(4)
-        self.btn_vault_load_single = QPushButton("🎵 Single")
-        self.btn_vault_load_single.setFixedHeight(25)
+        self.btn_vault_load_single = QPushButton("Load as single")
+        set_kind(self.btn_vault_load_single, "soft")
+        self.btn_vault_load_single.setFixedHeight(32)
         self.btn_vault_load_single.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_load_single.setToolTip("Load selected kept master into Mode 7 as a Single release")
         self.btn_vault_load_single.clicked.connect(lambda: self.load_selected_vault_entry(append=False))
         row1.addWidget(self.btn_vault_load_single, stretch=1)
 
-        self.btn_vault_add_album = QPushButton("💿 +Album")
-        self.btn_vault_add_album.setFixedHeight(25)
+        self.btn_vault_add_album = QPushButton("Add to album")
+        self.btn_vault_add_album.setFixedHeight(32)
         self.btn_vault_add_album.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_add_album.setToolTip("Append selected kept master to the current Mode 7 Album/EP queue")
         self.btn_vault_add_album.clicked.connect(lambda: self.load_selected_vault_entry(append=True))
         row1.addWidget(self.btn_vault_add_album, stretch=1)
 
-        self.btn_vault_keep_current = QPushButton("📌 Keep")
-        self.btn_vault_keep_current.setFixedHeight(25)
+        self.btn_vault_keep_current = QPushButton("Save current")
+        set_kind(self.btn_vault_keep_current, "small")
+        self.btn_vault_keep_current.setFixedHeight(28)
         self.btn_vault_keep_current.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_keep_current.setToolTip("Save the active Mode 7 track & artwork directly into the Upload-Ready Vault")
         self.btn_vault_keep_current.clicked.connect(self.keep_active_mode7_track_to_vault)
@@ -1774,64 +1851,51 @@ class DistroUploadView(QWidget):
 
         row2 = QHBoxLayout()
         row2.setSpacing(4)
-        self.btn_vault_mark_uploaded = QPushButton("✅ Uploaded")
-        self.btn_vault_mark_uploaded.setFixedHeight(25)
+        self.btn_vault_mark_uploaded = QPushButton("Mark uploaded")
+        set_kind(self.btn_vault_mark_uploaded, "small")
+        self.btn_vault_mark_uploaded.setFixedHeight(28)
         self.btn_vault_mark_uploaded.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_mark_uploaded.setToolTip("Mark selected vault entry Uploaded and archive its folder into Uploaded_Archive/")
         self.btn_vault_mark_uploaded.clicked.connect(self.mark_selected_vault_uploaded)
         row2.addWidget(self.btn_vault_mark_uploaded, stretch=1)
 
-        self.btn_vault_open_dir = QPushButton("📂 Folder")
-        self.btn_vault_open_dir.setFixedHeight(25)
+        self.btn_vault_open_dir = QPushButton()
+        set_kind(self.btn_vault_open_dir, "icon")
+        self.btn_vault_open_dir.setFixedSize(28, 28)
+        self.btn_vault_open_dir.setToolTip("Open this entry's folder")
         self.btn_vault_open_dir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_open_dir.clicked.connect(self.open_selected_vault_folder)
-        row2.addWidget(self.btn_vault_open_dir, stretch=1)
+        row2.addWidget(self.btn_vault_open_dir)
 
-        self.btn_vault_open_dossier = QPushButton("📜 Dossier")
-        self.btn_vault_open_dossier.setFixedHeight(25)
+        self.btn_vault_open_dossier = QPushButton()
+        set_kind(self.btn_vault_open_dossier, "icon")
+        self.btn_vault_open_dossier.setFixedSize(28, 28)
         self.btn_vault_open_dossier.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_open_dossier.setToolTip("Open transparent Rights_and_Provenance_Dossier.txt for the selected kept master")
         self.btn_vault_open_dossier.clicked.connect(self.open_selected_vault_dossier)
-        row2.addWidget(self.btn_vault_open_dossier, stretch=1)
+        row2.addWidget(self.btn_vault_open_dossier)
 
-        self.btn_vault_delete = QPushButton("🗑️")
-        self.btn_vault_delete.setFixedSize(26, 25)
+        self.btn_vault_delete = QPushButton("")
+        set_kind(self.btn_vault_delete, "icon")
+        self.btn_vault_delete.setFixedSize(28, 28)
         self.btn_vault_delete.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_vault_delete.setToolTip("Remove selected entry from Upload-Ready Vault")
         self.btn_vault_delete.clicked.connect(self.delete_selected_vault_entry)
         row2.addWidget(self.btn_vault_delete)
         lay.addLayout(row2)
 
-        row3 = QHBoxLayout()
-        row3.setSpacing(4)
-        self.btn_vault_make_video = QPushButton("🎬 Video")
-        self.btn_vault_make_video.setFixedHeight(25)
-        self.btn_vault_make_video.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_vault_make_video.setToolTip("Render 16:9 YouTube Visualizer Video or 9:16 TikTok 30s Hook Reel")
-        self.btn_vault_make_video.clicked.connect(self.open_video_studio_for_active)
-        row3.addWidget(self.btn_vault_make_video, stretch=1)
-
-        self.btn_vault_promo_kit = QPushButton("📣 Promo")
-        self.btn_vault_promo_kit.setFixedHeight(25)
-        self.btn_vault_promo_kit.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_vault_promo_kit.setToolTip("Generate Spotify Editorial Pitch, YouTube SEO, TikTok/FB Captions & Split Sheet")
-        self.btn_vault_promo_kit.clicked.connect(self.open_promo_kit_for_active)
-        row3.addWidget(self.btn_vault_promo_kit, stretch=1)
-
-        self.btn_vault_daw_session = QPushButton("🎤 DAW")
-        self.btn_vault_daw_session.setFixedHeight(25)
-        self.btn_vault_daw_session.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_vault_daw_session.setToolTip("Export 24-bit Human Vocal Recording & DAW Session Pack (Instrumental + Guide Vocal + Click Track + Checklist)")
-        self.btn_vault_daw_session.clicked.connect(self.open_daw_session_for_active)
-        row3.addWidget(self.btn_vault_daw_session, stretch=1)
-
-        self.btn_vault_export_csv = QPushButton("📊 CSV")
-        self.btn_vault_export_csv.setFixedHeight(25)
-        self.btn_vault_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_vault_export_csv.setToolTip("Export full Release Catalog Ledger (ISRC, UPC, LUFS, Distributor, Status) as CSV")
-        self.btn_vault_export_csv.clicked.connect(self.export_vault_catalog_csv)
-        row3.addWidget(self.btn_vault_export_csv, stretch=1)
-        lay.addLayout(row3)
+        make_menu = QMenu(self)
+        self.btn_vault_make_video = make_menu.addAction("Video or 30-second reel", self.open_video_studio_for_active)
+        self.btn_vault_promo_kit = make_menu.addAction("Promo kit (pitch, captions, split sheet)", self.open_promo_kit_for_active)
+        self.btn_vault_daw_session = make_menu.addAction("Recording session for your DAW", self.open_daw_session_for_active)
+        make_menu.addSeparator()
+        self.btn_vault_export_csv = make_menu.addAction("Release catalog (.csv)", self.export_vault_catalog_csv)
+        self.btn_vault_create = QPushButton("Create ▾")
+        set_kind(self.btn_vault_create, "small")
+        self.btn_vault_create.setFixedHeight(28)
+        self.btn_vault_create.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_vault_create.setMenu(make_menu)
+        row2.insertWidget(1, self.btn_vault_create, stretch=1)
         return w
 
     # ── Drag & Drop Release Dropzone (Cover Art + Single/Album Audio Routing) ──
@@ -1871,7 +1935,7 @@ class DistroUploadView(QWidget):
 
         if image_files or audio_files:
             self.lbl_status.setText(
-                f"📥 Dropped {len(audio_files)} audio track(s) & {len(image_files)} cover image(s) — auto-formatted!"
+                f"Dropped {len(audio_files)} audio track(s) & {len(image_files)} cover image(s) — auto-formatted!"
             )
 
     # ── Saved Artist Profiles & Store Title Shield ──
@@ -1897,7 +1961,7 @@ class DistroUploadView(QWidget):
         self.combo_artist_profile.addItems(list(self.artist_profiles.keys()))
         self.combo_artist_profile.setCurrentText(artist)
         self.combo_artist_profile.blockSignals(False)
-        self.lbl_status.setText(f"💾 Saved Artist Profile '{artist}' for 1-click reuse on future Singles & Albums!")
+        self.lbl_status.setText(f"Saved Artist Profile '{artist}' for 1-click reuse on future Singles & Albums!")
 
     def _on_artist_profile_selected(self, _idx: int):
         prof_name = self.combo_artist_profile.currentText()
@@ -1928,12 +1992,12 @@ class DistroUploadView(QWidget):
         if "producer_name" in prof:
             self.txt_producer_name.setText(str(prof.get("producer_name", "")))
         self.run_preflight_qc()
-        self.lbl_status.setText(f"👤 Loaded Artist Profile: {prof_name}")
+        self.lbl_status.setText(f"Loaded Artist Profile: {prof_name}")
 
     def delete_selected_artist_profile(self):
         prof_name = self.combo_artist_profile.currentText()
         if not prof_name or len(self.artist_profiles) <= 1:
-            self.lbl_status.setText("⚠️ Keep at least 1 Artist Profile in presets.")
+            self.lbl_status.setText("Keep at least 1 Artist Profile in presets.")
             return
         self.artist_profiles.pop(prof_name, None)
         config_manager.set("distro_artist_profiles", self.artist_profiles)
@@ -1943,7 +2007,7 @@ class DistroUploadView(QWidget):
         self.combo_artist_profile.setCurrentIndex(0)
         self.combo_artist_profile.blockSignals(False)
         self._on_artist_profile_selected(0)
-        self.lbl_status.setText(f"🗑️ Deleted Artist Profile: {prof_name}")
+        self.lbl_status.setText(f"Deleted Artist Profile: {prof_name}")
 
     def set_current_as_default(self):
         defaults = {
@@ -1974,14 +2038,14 @@ class DistroUploadView(QWidget):
         config_manager.set("distro_defaults", defaults)
         self.save_current_artist_profile()
         self.lbl_status.setText(
-            f"⭐ Saved '{defaults['artist_name']}' ({defaults['platform']} • {defaults['primary_genre']}) as startup Default!"
+            f"Saved '{defaults['artist_name']}' ({defaults['platform']} • {defaults['primary_genre']}) as startup Default!"
         )
 
     def apply_saved_defaults(self, silent: bool = False):
         defaults = config_manager.get("distro_defaults", None)
         if not isinstance(defaults, dict) or not defaults:
             if not silent:
-                self.lbl_status.setText("ℹ️ No custom default saved yet — click '⭐ Default' to set one.")
+                self.lbl_status.setText("ℹ No custom default saved yet — click ' Default' to set one.")
             return
         if defaults.get("platform") in DISTRO_PLATFORMS:
             self.set_platform(str(defaults["platform"]))
@@ -2024,16 +2088,16 @@ class DistroUploadView(QWidget):
             self._refresh_splits_table()
         if not silent:
             self.run_preflight_qc()
-            self.lbl_status.setText("🔄 Loaded your saved Default Artist & Release preferences!")
+            self.lbl_status.setText("Loaded your saved Default Artist & Release preferences!")
 
     def clear_cover_art(self):
         self.cover_path = ""
         self.lbl_cover_thumb.setPixmap(QPixmap())
         self.lbl_cover_thumb.setText("No Cover\n(3000×3000)")
-        self.lbl_cover_status.setText("⚠️ No cover selected — click 'Generate 3000px' or 'Browse Image'")
-        self.lbl_cover_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #f59e0b;")
+        self.lbl_cover_status.setText("No cover selected — click 'Generate 3000px' or 'Browse Image'")
+        set_role(self.lbl_cover_status, "warn")
         self.run_preflight_qc()
-        self.lbl_status.setText("🧹 Cleared cover artwork.")
+        self.lbl_status.setText("Cleared cover artwork.")
 
     def clear_all_track_lyrics(self):
         for tr in self.tracks:
@@ -2041,7 +2105,7 @@ class DistroUploadView(QWidget):
         self._load_track_into_inspector(self.selected_track_idx)
         self._refresh_track_table()
         self.run_preflight_qc()
-        self.lbl_status.setText("🗑️ Cleared lyrics across all tracks.")
+        self.lbl_status.setText("Cleared lyrics across all tracks.")
 
     def clear_all_tracks(self):
         self.tracks = [{
@@ -2060,7 +2124,7 @@ class DistroUploadView(QWidget):
         self._refresh_track_table()
         self._load_track_into_inspector(0)
         self.run_preflight_qc()
-        self.lbl_status.setText("🗑️ Cleared tracklist back to 1 empty track.")
+        self.lbl_status.setText("Cleared tracklist back to 1 empty track.")
 
     def reset_splits_to_owner(self):
         sw_full = f"{self.txt_sw_first.text().strip()} {self.txt_sw_last.text().strip()}".strip()
@@ -2085,12 +2149,12 @@ class DistroUploadView(QWidget):
         self.txt_original_release_date.setText("")
         self.txt_release_date.setText((datetime.date.today() + datetime.timedelta(days=7)).isoformat())
         self.last_stage_dir = ""
-        self.lbl_stage_path.setText("📁 Staged Release Folder: Not built yet (Click Step 1 below)")
+        self.lbl_stage_path.setText("Staged Release Folder: Not built yet (Click Step 1 below)")
         self.clear_all_tracks()
         self.clear_cover_art()
         self.reset_splits_to_owner()
         self.run_preflight_qc()
-        self.lbl_status.setText("🧹 Cleared release form for a fresh release (kept your Artist Default)!")
+        self.lbl_status.setText("Cleared release form for a fresh release (kept your Artist Default)!")
 
     def restore_factory_defaults(self):
         config_manager.set("distro_defaults", None)
@@ -2141,7 +2205,7 @@ class DistroUploadView(QWidget):
         self.selected_track_idx = 0
         self._next_audio_upload_idx = 0
         self.last_stage_dir = ""
-        self.lbl_stage_path.setText("📁 Staged Release Folder: Not built yet (Click Step 1 below)")
+        self.lbl_stage_path.setText("Staged Release Folder: Not built yet (Click Step 1 below)")
         self._generate_3000_cover()
         self.reset_splits_to_owner()
         self._refresh_track_table()
@@ -2152,12 +2216,12 @@ class DistroUploadView(QWidget):
     def delete_staged_release_dir(self):
         target = self.last_stage_dir
         if not target or not Path(target).exists():
-            self.lbl_status.setText("ℹ️ No staged release folder on disk to delete.")
+            self.lbl_status.setText("ℹ No staged release folder on disk to delete.")
             return
         shutil.rmtree(target, ignore_errors=True)
         self.last_stage_dir = ""
-        self.lbl_stage_path.setText("📁 Staged Release Folder: Deleted from disk")
-        self.lbl_status.setText(f"🗑️ Deleted staged release folder: {Path(target).name}")
+        self.lbl_stage_path.setText("Staged Release Folder: Deleted from disk")
+        self.lbl_status.setText(f"Deleted staged release folder: {Path(target).name}")
 
     def clear_browser_profile_data(self):
         if self.web_profile is not None:
@@ -2173,7 +2237,7 @@ class DistroUploadView(QWidget):
                 shutil.rmtree(sub_p, ignore_errors=True)
         if self.web_view is not None and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             self.web_view.reload()
-        self.lbl_status.setText(f"🍪 Cleared cookies & cache for profile '{self.current_account_slot}'.")
+        self.lbl_status.setText(f"Cleared cookies & cache for profile '{self.current_account_slot}'.")
 
     def auto_fix_all_store_titles(self):
         fixed_rel = format_store_compliant_title(self.txt_release_title.text())
@@ -2190,7 +2254,7 @@ class DistroUploadView(QWidget):
         self._refresh_track_table()
         self._load_track_into_inspector(self.selected_track_idx)
         self.run_preflight_qc()
-        self.lbl_status.setText("✨ Applied Apple Music / Spotify Title Case & stripped forbidden mastering suffixes!")
+        self.lbl_status.setText("Applied Apple Music / Spotify Title Case & stripped forbidden mastering suffixes!")
 
     # ── Collaborator Royalty Splits Management ──
     def _refresh_splits_table(self):
@@ -2230,10 +2294,8 @@ class DistroUploadView(QWidget):
     def _update_splits_total_badge(self):
         tot = round(sum(float(s.get("share_pct", 0.0) or 0.0) for s in self.splits), 2)
         ok = abs(tot - 100.0) < 0.05
-        self.lbl_splits_total.setText(f"🤝 Royalty Splits: {tot:g}% {'✅' if ok else '⚠️ (Must = 100%)'}")
-        self.lbl_splits_total.setStyleSheet(
-            f"font-size: 10.5px; font-weight: 800; color: {'#10b981' if ok else '#f59e0b'};"
-        )
+        self.lbl_splits_total.setText(f"Royalty splits: {tot:g}%" + ("" if ok else " (must be 100%)"))
+        set_role(self.lbl_splits_total, "ok" if ok else "warn")
 
     def _add_collaborator_split(self):
         self.splits.append({
@@ -2275,12 +2337,12 @@ class DistroUploadView(QWidget):
             )
         self._refresh_track_table()
         self._load_track_into_inspector(self.selected_track_idx)
-        self.lbl_status.setText("🎯 Detected optimal Chorus / TikTok Preview Hook start time (MM:SS) for all tracks!")
+        self.lbl_status.setText("Detected optimal Chorus / TikTok Preview Hook start time (MM:SS) for all tracks!")
 
     def auto_order_album_tracks(self):
         """AI Album Sequencer: Reorder multi-track Album/EP songs by energy & BPM arc."""
         if len(self.tracks) < 2:
-            self.lbl_status.setText("ℹ️ Add 2+ tracks in Album/EP mode to run AI Track Sequencer.")
+            self.lbl_status.setText("ℹ Add 2+ tracks in Album/EP mode to run AI Track Sequencer.")
             return
         seq = recommend_album_track_order(self.tracks)
         self.tracks = list(seq.get("ordered_tracks") or self.tracks)
@@ -2290,7 +2352,7 @@ class DistroUploadView(QWidget):
             self._refresh_track_table()
         self._load_track_into_inspector(0)
         self.run_preflight_qc()
-        self.lbl_status.setText(f"🎹 {seq.get('summary', 'Album tracks ordered cleanly!')}")
+        self.lbl_status.setText(f"{seq.get('summary', 'Album tracks ordered cleanly!')}")
 
     def auto_detect_all_release_metadata(self) -> Dict[str, object]:
         """AI Auto-Detect Genre, Secondary Genre, Language, Explicit/Instrumental & Performer Role from Audio + Lyrics."""
@@ -2351,7 +2413,7 @@ class DistroUploadView(QWidget):
         self._refresh_track_table()
         self._load_track_into_inspector(self.selected_track_idx)
         self.run_preflight_qc()
-        self.lbl_status.setText(f"🤖 AI Detected Store Metadata → {det.get('summary', '')}")
+        self.lbl_status.setText(f"AI Detected Store Metadata → {det.get('summary', '')}")
         return det
 
     def _toggle_preview_hook_audio(self):
@@ -2364,19 +2426,19 @@ class DistroUploadView(QWidget):
         tr = vis[min(self.selected_track_idx, len(vis) - 1)]
         ap = str(tr.get("audio_path", "")).strip()
         if not ap or not Path(ap).exists():
-            self.lbl_status.setText("⚠️ Attach a WAV/MP3 file to this track first to audition its Hook timestamp.")
+            self.lbl_status.setText("Attach a WAV/MP3 file to this track first to audition its Hook timestamp.")
             return
         seek_ms = parse_mmss_to_ms(str(tr.get("hook_start", "00:42")))
         self.hook_player.setSource(QUrl.fromLocalFile(ap))
         self.hook_player.setPosition(seek_ms)
         self.hook_player.play()
-        self.lbl_status.setText(f"🎧 Playing '{tr.get('title', 'Track')}' from Hook @ {tr.get('hook_start', '00:42')}...")
+        self.lbl_status.setText(f"Playing '{tr.get('title', 'Track')}' from Hook @ {tr.get('hook_start', '00:42')}...")
 
     def _on_hook_playback_changed(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.btn_preview_hook.setText("⏹ Stop")
+            self.btn_preview_hook.setText("Stop")
         else:
-            self.btn_preview_hook.setText("▶ Hook")
+            self.btn_preview_hook.setText("Hook")
 
     # ── Cover Art Generation & Validation ──
     def _ensure_default_cover(self):
@@ -2428,18 +2490,18 @@ class DistroUploadView(QWidget):
         )
         self._studio_cover_meta = (title, artist, layout_mode, str(out_p))
         self._set_cover_file(str(out_p))
-        self.lbl_status.setText(f"🎨 Applied Cover Layout: {layout_mode}")
+        self.lbl_status.setText(f"Applied Cover Layout: {layout_mode}")
 
     def _start_ai_cover_worker(self, prompt: str, ctx: Dict[str, object]):
         if self._ai_cover_worker is not None and self._ai_cover_worker.isRunning():
-            self.lbl_status.setText("⏳ Gemini AI Cover Art generation already running...")
+            self.lbl_status.setText("Gemini AI Cover Art generation already running...")
             return
         if hasattr(self, "btn_gen_cover"):
             self.btn_gen_cover.setEnabled(False)
         if hasattr(self, "btn_cover_from_music"):
             self.btn_cover_from_music.setEnabled(False)
-        self.lbl_cover_status.setText("🤖 Generating Gemini AI 1:1 Cover Art...")
-        self.lbl_status.setText("🤖 Calling Gemini Image API (gemini-2.5-flash-image) for Suno & TuneCore artwork...")
+        self.lbl_cover_status.setText("Generating Gemini AI 1:1 Cover Art...")
+        self.lbl_status.setText("Calling Gemini Image API (gemini-2.5-flash-image) for Suno & TuneCore artwork...")
         self._ai_cover_worker = _AICoverWorker(prompt, ctx, aspect_ratio="1:1")
         self._ai_cover_worker.finished_art.connect(self._on_ai_cover_finished)
         self._ai_cover_worker.start()
@@ -2466,11 +2528,11 @@ class DistroUploadView(QWidget):
         self._studio_cover_meta = (r_title, r_artist, r_layout, str(out_p))
         self._set_cover_file(str(out_p))
         if base_img is not None:
-            self.lbl_cover_status.setText(f"✅ {info} → 3000×3000 Clean RGB ({out_p.name})")
-            self.lbl_status.setText(f"✅ Gemini {info} composited cleanly to 3000×3000 RGB for Suno & TuneCore/DistroKid!")
+            self.lbl_cover_status.setText(f"{info} → 3000×3000 Clean RGB ({out_p.name})")
+            self.lbl_status.setText(f"Gemini {info} composited cleanly to 3000×3000 RGB for Suno & TuneCore/DistroKid!")
         else:
-            self.lbl_cover_status.setText(f"⚠️ {info} — using Studio Fallback")
-            self.lbl_status.setText(f"⚠️ {info} — rendered crisp 3000×3000 fallback artwork.")
+            self.lbl_cover_status.setText(f"{info} — using Studio Fallback")
+            self.lbl_status.setText(f"{info} — rendered crisp 3000×3000 fallback artwork.")
 
     def _generate_3000_cover(self):
         style_key = str(self.combo_cover_style.currentData() or "cyberpunk_neon")
@@ -2517,11 +2579,11 @@ class DistroUploadView(QWidget):
         )
         self._studio_cover_meta = (title, artist, layout_mode, str(out_p))
         self._set_cover_file(str(out_p))
-        self.lbl_status.setText(f"🎨 Generated 3000×3000 px RGB Cover ({layout_mode})")
+        self.lbl_status.setText(f"Generated 3000×3000 px RGB Cover ({layout_mode})")
 
     def _start_fast_cover_render_worker(self, payload: Dict[str, object]):
-        self.lbl_cover_status.setText("⚡ Rendering 3000×3000 px RGB Cover...")
-        self.lbl_status.setText("⚡ Rendering 3000×3000 px RGB Cover in background...")
+        self.lbl_cover_status.setText("Rendering 3000×3000 px RGB Cover...")
+        self.lbl_status.setText("Rendering 3000×3000 px RGB Cover in background...")
         worker = _FastCoverRenderWorker(payload)
         self._fast_cover_worker = worker
         self._track_bg_worker(worker)
@@ -2530,7 +2592,7 @@ class DistroUploadView(QWidget):
 
     def _on_fast_cover_render_done(self, out_path: str, dna, meta, err: str):
         if err or not out_path or not Path(out_path).exists():
-            self.lbl_status.setText(f"⚠️ Cover render failed: {err or 'Unknown error'}")
+            self.lbl_status.setText(f"Cover render failed: {err or 'Unknown error'}")
             return
         if isinstance(dna, dict):
             self._last_album_dna = dna
@@ -2542,7 +2604,7 @@ class DistroUploadView(QWidget):
                 self.combo_cover_style.blockSignals(True)
                 self.combo_cover_style.setCurrentIndex(s_idx)
                 self.combo_cover_style.blockSignals(False)
-            self.lbl_status.setText(f"🎨 Ready: 3000×3000 px RGB Cover ({layout_mode})")
+            self.lbl_status.setText(f"Ready: 3000×3000 px RGB Cover ({layout_mode})")
         self._set_cover_file(out_path)
 
     def design_cover_from_all_music(self) -> Dict[str, object]:
@@ -2610,8 +2672,8 @@ class DistroUploadView(QWidget):
         self._studio_cover_meta = (title, artist, layout_mode, str(out_p))
         self._set_cover_file(str(out_p))
         src_note = "AI Art + Audio-DNA" if base_img is not None else "Audio-DNA Blend"
-        self.lbl_cover_status.setText(f"✅ {src_note}: {dna.get('summary', '')}")
-        self.lbl_status.setText(f"🎵 Designed 3000×3000 Cover fed by {len(vis)} track(s): {dna.get('summary', '')}")
+        self.lbl_cover_status.setText(f"{src_note}: {dna.get('summary', '')}")
+        self.lbl_status.setText(f"Designed 3000×3000 Cover fed by {len(vis)} track(s): {dna.get('summary', '')}")
         return dna
 
     def _browse_and_fit_cover(self):
@@ -2626,7 +2688,7 @@ class DistroUploadView(QWidget):
         out_p = Path.home() / ".lyric_ai_writer" / "distro_covers" / "Custom_Cover_3000x3000.jpg"
         normalize_image_to_store_3000(fn, out_p)
         self._set_cover_file(str(out_p))
-        self.lbl_status.setText("✅ Image center-cropped and normalized to exact 3000×3000 px RGB")
+        self.lbl_status.setText("Image center-cropped and normalized to exact 3000×3000 px RGB")
 
     def _set_cover_file(self, path_str: str):
         self.cover_path = path_str
@@ -2643,11 +2705,11 @@ class DistroUploadView(QWidget):
                     )
                 )
         if info["ok"]:
-            self.lbl_cover_status.setText(f"✅ {info['detail']}")
-            self.lbl_cover_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #10b981;")
+            self.lbl_cover_status.setText(f"{info['detail']}")
+            set_role(self.lbl_cover_status, "ok")
         else:
-            self.lbl_cover_status.setText(f"⚠️ {info['detail']}")
-            self.lbl_cover_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #f59e0b;")
+            self.lbl_cover_status.setText(f"{info['detail']}")
+            set_role(self.lbl_cover_status, "warn")
         self.run_preflight_qc()
 
     # ── Single vs. Album Mode & Tracklist Management ──
@@ -2656,7 +2718,7 @@ class DistroUploadView(QWidget):
         self.release_mode = mode
         self.btn_mode_single.setChecked(mode == "single")
         self.btn_mode_album.setChecked(mode == "album")
-        self.lbl_release_title.setText("Single:" if mode == "single" else "Album:")
+        self.lbl_release_title.setText("Title" if mode == "single" else "Title")
 
         if mode == "album" and len(self.tracks) < 2 and not suppress_placeholder:
             self.tracks.append({
@@ -2712,7 +2774,7 @@ class DistroUploadView(QWidget):
             if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
                 self.txt_url.setText(target_url)
                 self.lbl_browser_placeholder.setText(
-                    f"🚀 Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {target_url}"
+                    f"Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {target_url}"
                 )
             else:
                 # Mount or switch instantaneously to this platform's own isolated account QWebEngineView
@@ -2720,7 +2782,7 @@ class DistroUploadView(QWidget):
         else:
             self.txt_url.setText(target_url)
             self.lbl_browser_placeholder.setText(
-                f"🚀 Embedded {self.current_platform} Upload Browser\n\n"
+                f"Embedded {self.current_platform} Upload Browser\n\n"
                 f"Persistent Login Profile: {self.current_account_slot}\n"
                 f"Sign into your {self.current_platform} account here to upload Singles & Full Albums."
             )
@@ -2729,7 +2791,7 @@ class DistroUploadView(QWidget):
             self.chk_auto_step_fill.setChecked(platform_name == "TuneCore")
         self._refresh_platform_guide()
         self.run_preflight_qc()
-        self.lbl_status.setText(f"🚀 Switched to {platform_name} • Active Account: {self.current_account_slot}")
+        self.lbl_status.setText(f"Switched to {platform_name} • Active Account: {self.current_account_slot}")
 
     def auto_detect_platform_for_tracks(self):
         """1-Click Auto-Detect best upload portal (DistroKid vs. TuneCore) & compliant 11-channel YouTube rights."""
@@ -2763,7 +2825,7 @@ class DistroUploadView(QWidget):
         else:
             self.run_preflight_qc()
         self.lbl_status.setText(
-            f"🔍 Auto-Detected {mode7_plat} ({rec.get('distributor')}) • {rec.get('youtube_summary', rec.get('reason', ''))} • Account: {self.current_account_slot}"
+            f"Auto-Detected {mode7_plat} ({rec.get('distributor')}) • {rec.get('youtube_summary', rec.get('reason', ''))} • Account: {self.current_account_slot}"
         )
 
     def apply_autodetected_youtube_policy(self, info: Optional[Dict[str, object]] = None):
@@ -2790,7 +2852,6 @@ class DistroUploadView(QWidget):
     def _refresh_platform_guide(self):
         if not hasattr(self, "lbl_platform_guide"):
             return
-        is_dark = get_theme(getattr(self, "theme_key", "obsidian")).get("is_dark", True)
         g_map_txt = ""
         if hasattr(self, "combo_genre"):
             p_g = self.combo_genre.currentText()
@@ -2799,23 +2860,14 @@ class DistroUploadView(QWidget):
             s_cands = get_platform_genre_candidates(s_g, self.current_platform) if (s_g and not s_g.startswith("None")) else []
             p_lbl = p_cands[0] if p_cands else p_g
             g_map_txt = f" | Genre → {p_lbl}" + (f" / {s_cands[0]}" if s_cands else "")
-        if self.current_platform == "TuneCore":
-            col = "#c4b5fd" if is_dark else "#6d28d9"
-            self.lbl_platform_guide.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {col};")
-            self.lbl_platform_guide.setText(
-                f"🟪 TuneCore Auto-Fill{g_map_txt}: Legal Writer + ©/℗ Owner + Date (+14d) • "
-                "Free UPC (blank) • Auto-Steps ON"
-            )
-            if hasattr(self, "btn_smart_fill_info"):
-                self.btn_smart_fill_info.setText("✨ Fill TuneCore")
-        else:
-            col = "#7dd3fc" if is_dark else "#0369a1"
-            self.lbl_platform_guide.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {col};")
-            self.lbl_platform_guide.setText(
-                f"🟦 DistroKid Auto-Fill{g_map_txt}: Legal Writer + Performer/Producer + Hook MM:SS + Mandatory Boxes"
-            )
-            if hasattr(self, "btn_smart_fill_info"):
-                self.btn_smart_fill_info.setText("✨ Smart Fill")
+        is_tunecore = self.current_platform == "TuneCore"
+        self.lbl_platform_guide.setText(
+            f"TuneCore Auto-Fill{g_map_txt}: legal writer, © and ℗ owner, date (+14 days), free UPC"
+            if is_tunecore else
+            f"DistroKid Auto-Fill{g_map_txt}: legal writer, performer, producer, hook time, required boxes"
+        )
+        if hasattr(self, "btn_smart_fill_info"):
+            self.btn_smart_fill_info.setText(f"Fill {self.current_platform} info")
 
     def smart_fill_platform_info(self) -> Dict[str, object]:
         """Auto-populates recommended metadata, +14d TuneCore date, credits, hooks & clean lyrics for Auto-Fill."""
@@ -2872,7 +2924,7 @@ class DistroUploadView(QWidget):
         self._load_track_into_inspector(self.selected_track_idx)
         qc = self.run_preflight_qc()
         self.lbl_status.setText(
-            f"✨ Smart-Filled {self.current_platform} Release Info (Date: {self.txt_release_date.text()} | QC: {qc['score']}/100) — Ready for Step 1 & Step 2!"
+            f"Smart-Filled {self.current_platform} Release Info (Date: {self.txt_release_date.text()} | QC: {qc['score']}/100) — Ready for Step 1 & Step 2!"
         )
         return qc
 
@@ -2884,10 +2936,10 @@ class DistroUploadView(QWidget):
 
     def _update_autofill_button_label(self):
         visible_count = 1 if self.release_mode == "single" else len(self.tracks)
-        fmt = "Single" if self.release_mode == "single" else f"Album • {visible_count} Trk"
+        fmt = "single" if self.release_mode == "single" else f"album, {visible_count} tracks"
         if hasattr(self, "btn_turbo_stage_fill"):
-            self.btn_turbo_stage_fill.setText(f"🚀⚡ 1-Click Fast Stage + Fill {self.current_platform} ({fmt})")
-        self.btn_autofill_form.setText(f"⚡ Step 2: Fill {self.current_platform}")
+            self.btn_turbo_stage_fill.setText(f"Build and fill {self.current_platform} ({fmt})")
+        self.btn_autofill_form.setText(f"2. Fill {self.current_platform}")
         self.btn_autofill_form.setToolTip(f"Populates Artist, Release Title, Genre, Release Date, Legal Songwriter, Track Titles & Hooks on {self.current_platform}")
 
     def _on_release_title_edited(self, text: str):
@@ -2908,7 +2960,7 @@ class DistroUploadView(QWidget):
     def _refresh_track_table(self):
         vis = self._visible_tracks()
         fmt = DistroPreflightValidator.classify_release_format(len(vis), self.release_mode)
-        self.lbl_tracklist_banner.setText(f"{'🎵' if self.release_mode == 'single' else '💿'} {fmt}")
+        self.lbl_tracklist_banner.setText(f"{'' if self.release_mode == 'single' else ''} {fmt}")
 
         self.table_tracks.blockSignals(True)
         self.table_tracks.setRowCount(0)
@@ -3228,7 +3280,7 @@ class DistroUploadView(QWidget):
         self.refresh_vault_table()
         self.run_preflight_qc(async_audio=True)
         self.lbl_status.setText(
-            f"🚀 {'Added to Album Queue' if append else 'Loaded'} ({len(self.tracks)} track(s), {self.release_mode.upper()}) for {self.current_platform}!"
+            f"{'Added to Album Queue' if append else 'Loaded'} ({len(self.tracks)} track(s), {self.release_mode.upper()}) for {self.current_platform}!"
         )
 
     def _add_blank_album_track(self):
@@ -3277,7 +3329,7 @@ class DistroUploadView(QWidget):
             self._refresh_track_table()
             self._load_track_into_inspector(0)
             self.run_preflight_qc()
-            self.lbl_status.setText("🗑️ Cleared selected track details.")
+            self.lbl_status.setText("Cleared selected track details.")
             return
         del self.tracks[self.selected_track_idx]
         if len(self.tracks) == 1 and self.release_mode == "album":
@@ -3307,7 +3359,7 @@ class DistroUploadView(QWidget):
         self._load_track_into_inspector(self.selected_track_idx)
         self._refresh_track_table()
         self.run_preflight_qc()
-        self.lbl_status.setText("🧹 Stripped all [Section] & [Chord] tags for Apple Music / Spotify / DistroKid compliance")
+        self.lbl_status.setText("Stripped all [Section] & [Chord] tags for Apple Music / Spotify / DistroKid compliance")
 
     # ── Project Snapshot, Pre-Flight QC & Release Staging ──
     def build_project_dict(self) -> Dict[str, object]:
@@ -3372,7 +3424,58 @@ class DistroUploadView(QWidget):
             "tracks": [dict(t) for t in self.tracks],
         }
 
+    def _apply_safe_youtube_guard(self):
+        """1-Click configures safe YouTube channels (Audio/Red/Ads/Shorts ON, Content ID OFF unless 100% human)."""
+        from app.release_disclosure import ReleaseDisclosureManager
+
+        disc_lbl = self.combo_ai_disclosure.currentText() if hasattr(self, "combo_ai_disclosure") else "AI-Assisted (Paid Commercial License)"
+        pure_human = ReleaseDisclosureManager.is_pure_human_disclosure(disc_lbl)
+        if hasattr(self, "chk_store_all"):
+            self.chk_store_all.setChecked(True)
+        if hasattr(self, "chk_store_social"):
+            self.chk_store_social.setChecked(True)
+        if hasattr(self, "chk_store_cid"):
+            self.chk_store_cid.setChecked(bool(pure_human))
+        self._update_yt_guard_badge()
+        self._schedule_preflight_qc()
+        if hasattr(self, "lbl_status"):
+            if pure_human:
+                self.lbl_status.setText("YouTube 11/11 Guard: 100% Human master — Content ID & Creator Music eligible.")
+            else:
+                self.lbl_status.setText("YouTube Safe Guard ON: Audio / Red / Ads / Shorts enabled; Content ID OFF to protect DistroKid/TuneCore releases.")
+
+    def _update_yt_guard_badge(self):
+        """Updates the live TuneCore/DistroKid 11-Channel YouTube guard badge & tooltip."""
+        if not hasattr(self, "lbl_yt_guard_badge"):
+            return
+        try:
+            from app.release_disclosure import ReleaseDisclosureManager
+            disc_lbl = self.combo_ai_disclosure.currentText() if hasattr(self, "combo_ai_disclosure") else "AI-Assisted (Paid Commercial License)"
+            dist_key = "TuneCore" if "tune" in str(getattr(self, "current_platform", "") or "").lower() else "DistroKid"
+            contribs = list(getattr(self, "human_contributions", []) or [])
+            yt_m = ReleaseDisclosureManager.evaluate_youtube_monetization_channels(
+                disclosure_label=disc_lbl,
+                distributor=dist_key,
+                license_ref=self.txt_ai_license_ref.text().strip() if hasattr(self, "txt_ai_license_ref") else "",
+                human_contributions=contribs,
+                composition_owned=True,
+            )
+            cid_checked = bool(hasattr(self, "chk_store_cid") and self.chk_store_cid.isChecked())
+            pure_human = bool(yt_m.get("is_pure_human"))
+            if cid_checked and not pure_human:
+                self.lbl_yt_guard_badge.setText("Uncheck Content ID unless 100% Human Recorded (risk of release hold)")
+                set_role(self.lbl_yt_guard_badge, "warn")
+            else:
+                self.lbl_yt_guard_badge.setText(f"{yt_m.get('summary_line', 'YT 7/11 Safe')}")
+                set_role(self.lbl_yt_guard_badge, "ok")
+
+            lines = [f"{'✅ ON ' if ch.get('eligible') else '🛑 OFF'} {ch.get('name')} — {ch.get('note')}" for ch in yt_m.get("channels", [])]
+            self.lbl_yt_guard_badge.setToolTip("\n".join(lines))
+        except Exception:
+            pass
+
     def _schedule_preflight_qc(self):
+        self._update_yt_guard_badge()
         if getattr(self, "_startup_defer_qc", False):
             return
         if hasattr(self, "_qc_debounce_timer"):
@@ -3576,13 +3679,10 @@ class DistroUploadView(QWidget):
                 "   ℹ️ Keep YouTube Content ID OFF on AI-assisted/hybrid releases & click '🧾 Policy & Log' to archive human authorship proof."
             )
 
-        self.lbl_qc_score.setText(
-            f"{'⚠️' if dup_hits else '🛡️'} Store Pre-Flight Score: {score}/100 ({res['format_label']})"
-        )
-        color = "#f59e0b" if dup_hits else ("#10b981" if score >= 85 else ("#f59e0b" if score >= 60 else "#ef4444"))
-        self.lbl_qc_score.setStyleSheet(f"font-size: 11px; font-weight: 800; color: {color};")
+        self.lbl_qc_score.setText(f"Store check: {score}/100 ({res['format_label']})")
+        set_role(self.lbl_qc_score, "warn" if dup_hits or 60 <= score < 85 else ("ok" if score >= 85 else "bad"))
         self.txt_qc_report.setPlainText("\n".join(summary_lines))
-        self.dock_tabs.setTabText(3, f"4.QC {score}%")
+        self.dock_tabs.setTabText(3, f"4.Check {score}%")
         res["duplicate_warnings"] = dup_hits
         return res
 
@@ -3622,7 +3722,7 @@ class DistroUploadView(QWidget):
         self._next_audio_upload_idx = 0
         self._refresh_track_table()
         self._load_track_into_inspector(self.selected_track_idx)
-        self.lbl_stage_path.setText(f"📁 Staged Release Folder: {self.last_stage_dir}")
+        self.lbl_stage_path.setText(f"Staged Release Folder: {self.last_stage_dir}")
 
         if hasattr(self, "vault"):
             self.vault.mark_tracks_status(
@@ -3642,7 +3742,7 @@ class DistroUploadView(QWidget):
 
         self.run_preflight_qc(async_audio=True)
         self.lbl_status.setText(
-            f"📦 Staged {len(pack['tracks'])} track(s) + 3000px Cover + Kept in Vault & copied folder path!"
+            f"Staged {len(pack['tracks'])} track(s) + 3000px Cover + Kept in Vault & copied folder path!"
         )
         return pack
 
@@ -3652,7 +3752,7 @@ class DistroUploadView(QWidget):
         tr = vis[min(self.selected_track_idx, len(vis) - 1)] if vis else None
         audio_p = str(tr.get("audio_path", "")).strip() if tr else ""
         if not audio_p or not Path(audio_p).exists():
-            self.lbl_status.setText("⚠️ Attach or stage an audio track first to export Release Lyric Videos.")
+            self.lbl_status.setText("Attach or stage an audio track first to export Release Lyric Videos.")
             return
         title = str(tr.get("title") or self.txt_release_title.text().strip() or Path(audio_p).stem)
         artist = self.txt_artist_name.text().strip() or "SMG Studio Artist"
@@ -3662,7 +3762,7 @@ class DistroUploadView(QWidget):
             if (self.last_stage_dir and Path(self.last_stage_dir).exists())
             else (Path.home() / ".lyric_ai_writer" / "release_videos")
         )
-        self.lbl_status.setText("🎬 Rendering 16:9 YouTube Official Lyric Video + 9:16 Shorts Hook in background...")
+        self.lbl_status.setText("Rendering 16:9 YouTube Official Lyric Video + 9:16 Shorts Hook in background...")
         worker = _ReleaseVideoPackWorker({
             "audio_path": audio_p,
             "output_dir": str(out_dir),
@@ -3673,16 +3773,16 @@ class DistroUploadView(QWidget):
         })
         self._video_pack_worker = worker
         self._track_bg_worker(worker)
-        worker.progress.connect(lambda pct, msg: self.lbl_status.setText(f"🎬 [{pct}%] {msg}"))
+        worker.progress.connect(lambda pct, msg: self.lbl_status.setText(f"[{pct}%] {msg}"))
         worker.finished_videos.connect(self._on_release_video_pack_done)
         worker.start()
 
     def _on_release_video_pack_done(self, res, err: str):
         if err or not isinstance(res, dict):
-            self.lbl_status.setText(f"⚠️ Release Video Pack export failed: {err or 'Unknown error'}")
+            self.lbl_status.setText(f"Release Video Pack export failed: {err or 'Unknown error'}")
             return
         self.lbl_status.setText(
-            f"🎬 Exported YouTube 16:9 + Shorts 9:16 MP4s -> {res.get('output_dir', '')}"
+            f"Exported YouTube 16:9 + Shorts 9:16 MP4s -> {res.get('output_dir', '')}"
         )
 
     def _start_turbo_stage_and_autofill(self):
@@ -3699,7 +3799,7 @@ class DistroUploadView(QWidget):
             self.btn_turbo_stage_fill.setEnabled(False)
         want_canvas = self._effective_export_promo_canvas(force_fast=force_fast)
         mode_lbl = "Fast-Staging" if not want_canvas else "Building"
-        self.lbl_status.setText(f"⚡ {mode_lbl} 24-bit WAV + 3000px Cover release pack in parallel...")
+        self.lbl_status.setText(f"{mode_lbl} 24-bit WAV + 3000px Cover release pack in parallel...")
         worker = _BuildStagedPackWorker(
             proj,
             auto_master_wav=self.chk_auto_master.isChecked(),
@@ -3717,7 +3817,7 @@ class DistroUploadView(QWidget):
         auto_fill_next = bool(getattr(self, "_autofill_after_stage", False))
         self._autofill_after_stage = False
         if err or not isinstance(pack, dict):
-            self.lbl_status.setText(f"⚠️ Staged release build failed: {err or 'Unknown error'}")
+            self.lbl_status.setText(f"Staged release build failed: {err or 'Unknown error'}")
             return
         self._apply_built_staged_pack(pack)
         if auto_fill_next:
@@ -3851,7 +3951,7 @@ class DistroUploadView(QWidget):
             self.human_contributions = [dict(c) for c in payload["human_contributions"]]
         self.run_preflight_qc()
         self.lbl_status.setText(
-            f"🧾 Updated AI Disclosure ({self.combo_ai_disclosure.currentText()}) & "
+            f"Updated AI Disclosure ({self.combo_ai_disclosure.currentText()}) & "
             f"{len(self.human_contributions)} Human Authorship log entries."
         )
 
@@ -3945,16 +4045,16 @@ class DistroUploadView(QWidget):
         if not fp:
             return
         saved = self.vault.export_catalog_csv(fp)
-        self.lbl_status.setText(f"📊 Exported Release Catalog CSV: {Path(saved).name}")
+        self.lbl_status.setText(f"Exported Release Catalog CSV: {Path(saved).name}")
 
     def load_selected_vault_entry(self, append: bool = False):
         e = self._selected_vault_entry()
         if not e:
-            self.lbl_status.setText("⚠️ Select a kept release inside '5. Vault' first.")
+            self.lbl_status.setText("Select a kept release inside '5. Vault' first.")
             return
         best_p = UploadReadyVault.best_audio_path(e)
         if not best_p or not Path(best_p).exists():
-            self.lbl_status.setText(f"⚠️ Audio file not found for kept entry '{e.get('title', '')}'.")
+            self.lbl_status.setText(f"Audio file not found for kept entry '{e.get('title', '')}'.")
             return
         payload = [{
             "title": str(e.get("title", "Track")),
@@ -3991,7 +4091,7 @@ class DistroUploadView(QWidget):
         tr = vis[self.selected_track_idx]
         ap = str(tr.get("audio_path", "") or "").strip()
         if not ap or not Path(ap).exists():
-            self.lbl_status.setText("⚠️ Attach a valid audio file to the active track before keeping in Vault.")
+            self.lbl_status.setText("Attach a valid audio file to the active track before keeping in Vault.")
             return
         entry = self.vault.keep_master(
             master_path=ap,
@@ -4017,12 +4117,12 @@ class DistroUploadView(QWidget):
         self.save_session_state()
         self.refresh_vault_table()
         self.vault_updated.emit()
-        self.lbl_status.setText(f"📌 Kept '{entry['title']}' in persistent Upload-Ready Vault!")
+        self.lbl_status.setText(f"Kept '{entry['title']}' in persistent Upload-Ready Vault!")
 
     def mark_selected_vault_uploaded(self):
         e = self._selected_vault_entry()
         if not e:
-            self.lbl_status.setText("⚠️ Select a Vault row to mark Uploaded.")
+            self.lbl_status.setText("Select a Vault row to mark Uploaded.")
             return
         updated = self.vault.mark_status(
             str(e["vault_id"]),
@@ -4036,7 +4136,7 @@ class DistroUploadView(QWidget):
         self.vault_updated.emit()
         if updated:
             self.lbl_status.setText(
-                f"✅ Marked '{updated['title']}' as Uploaded ({self.current_platform}) & archived to Uploaded_Archive/!"
+                f"Marked '{updated['title']}' as Uploaded ({self.current_platform}) & archived to Uploaded_Archive/!"
             )
 
     def mark_current_release_uploaded(self):
@@ -4055,7 +4155,7 @@ class DistroUploadView(QWidget):
         self.run_preflight_qc(async_audio=True)
         self.vault_updated.emit()
         self.lbl_status.setText(
-            f"✅ Marked {len(updated)} track(s) as Uploaded on {self.current_platform} & archived kept bundles!"
+            f"Marked {len(updated)} track(s) as Uploaded on {self.current_platform} & archived kept bundles!"
         )
 
     def open_selected_vault_folder(self):
@@ -4066,20 +4166,20 @@ class DistroUploadView(QWidget):
         target.mkdir(parents=True, exist_ok=True)
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
-        self.lbl_status.setText(f"📂 Opened Vault folder: {target}")
+        self.lbl_status.setText(f"Opened Vault folder: {target}")
 
     def open_selected_vault_dossier(self):
         e = self._selected_vault_entry()
         if not e:
-            self.lbl_status.setText("⚠️ Select a kept release inside '5.Vault' to view its Rights Dossier.")
+            self.lbl_status.setText("Select a kept release inside '5.Vault' to view its Rights Dossier.")
             return
         d_path = Path(str(e.get("dossier_path") or (Path(str(e.get("bundle_dir", ""))) / "Rights_and_Provenance_Dossier.txt")))
         if not d_path.exists():
-            self.lbl_status.setText("⚠️ Rights Dossier not found — click '📌 Keep Active' to regenerate bundle.")
+            self.lbl_status.setText("Rights Dossier not found — click ' Keep Active' to regenerate bundle.")
             return
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(d_path)))
-        self.lbl_status.setText(f"📜 Rights Dossier Ready: {d_path.name}")
+        self.lbl_status.setText(f"Rights Dossier Ready: {d_path.name}")
 
     def delete_selected_vault_entry(self):
         e = self._selected_vault_entry()
@@ -4088,7 +4188,7 @@ class DistroUploadView(QWidget):
         if self.vault.remove_entry(str(e["vault_id"]), delete_files=False):
             self.refresh_vault_table()
             self.vault_updated.emit()
-            self.lbl_status.setText(f"🗑️ Removed '{e.get('title', '')}' from Upload-Ready Vault index.")
+            self.lbl_status.setText(f"Removed '{e.get('title', '')}' from Upload-Ready Vault index.")
 
     def save_session_state(self):
         try:
@@ -4136,7 +4236,7 @@ class DistroUploadView(QWidget):
             st_dir = str(sess.get("last_stage_dir", "") or "").strip()
             if st_dir and Path(st_dir).exists():
                 self.last_stage_dir = st_dir
-                self.lbl_stage_path.setText(f"📁 Staged Release Folder: {st_dir}")
+                self.lbl_stage_path.setText(f"Staged Release Folder: {st_dir}")
         except Exception:
             pass
 
@@ -4158,7 +4258,7 @@ class DistroUploadView(QWidget):
             is_auth = any(tok in cur_u for tok in ("/signin", "/sign-in", "/login", "challenge", "sso.", "accounts."))
             if is_auth:
                 self.lbl_status.setText(
-                    f"🔑 Please sign into your {self.current_platform} account first, then click Auto-Fill."
+                    f"Please sign into your {self.current_platform} account first, then click Auto-Fill."
                 )
                 return
             # Auto-navigate from DistroKid MyMusic or TuneCore Dashboard straight to Single/Album upload form
@@ -4166,20 +4266,20 @@ class DistroUploadView(QWidget):
                 key = "single_upload_url" if self.release_mode == "single" else "album_upload_url"
                 tgt = str(DISTRO_PLATFORMS["TuneCore"][key])
                 self._pending_autofill = True
-                self.lbl_status.setText(f"🌐 Opening TuneCore {self.release_mode.title()} Upload & queuing Auto-Fill...")
+                self.lbl_status.setText(f"Opening TuneCore {self.release_mode.title()} Upload & queuing Auto-Fill...")
                 self.navigate_to(tgt)
                 return
             if self.current_platform == "DistroKid" and "/mymusic" in cur_u:
                 tgt = str(DISTRO_PLATFORMS["DistroKid"]["new_upload_url"])
                 self._pending_autofill = True
-                self.lbl_status.setText("🌐 Opening DistroKid Upload Form & queuing Auto-Fill...")
+                self.lbl_status.setText("Opening DistroKid Upload Form & queuing Auto-Fill...")
                 self.navigate_to(tgt)
                 return
             self.web_page.runJavaScript(js, self._on_autofill_js_completed)
         else:
             tr_count = 1 if self.release_mode == "single" else len(self.tracks)
             self.lbl_status.setText(
-                f"⚡ Prepared {self.current_platform} Auto-Fill script ({tr_count} track(s) + Hook start times)"
+                f"Prepared {self.current_platform} Auto-Fill script ({tr_count} track(s) + Hook start times)"
             )
 
     def _get_ready_cover_path(self) -> Optional[str]:
@@ -4214,7 +4314,7 @@ class DistroUploadView(QWidget):
         """
         cov_p = self._get_ready_cover_path()
         if not cov_p or not Path(cov_p).exists():
-            self.lbl_status.setText("⚠️ No Cover Art ready yet — click 🎨 3000px or 📂 Image first.")
+            self.lbl_status.setText("No Cover Art ready yet — click 3000px or Image first.")
             return
 
         # Arm chooseFiles() override for 12s so even lazy React file inputs with empty accept="" get cover art!
@@ -4237,30 +4337,30 @@ class DistroUploadView(QWidget):
                     drp = bool(res.get("droppedZone", False))
                     if att > 0:
                         self.lbl_status.setText(
-                            f"✅ Uploaded 3000×3000 Cover Art ({Path(cov_p).name}) into {self.current_platform}!"
+                            f"Uploaded 3000×3000 Cover Art ({Path(cov_p).name}) into {self.current_platform}!"
                         )
                     elif clk:
                         self.lbl_status.setText(
-                            f"📎 Auto-attaching Cover Art ({Path(cov_p).name}) via Upload Artwork picker..."
+                            f"Auto-attaching Cover Art ({Path(cov_p).name}) via Upload Artwork picker..."
                         )
                     elif drp:
                         self.lbl_status.setText(
-                            f"✅ Dropped 3000×3000 Cover Art ({Path(cov_p).name}) onto {self.current_platform} Artwork zone!"
+                            f"Dropped 3000×3000 Cover Art ({Path(cov_p).name}) onto {self.current_platform} Artwork zone!"
                         )
                 elif not from_autofill:
                     self.lbl_status.setText(
-                        f"📎 Armed 3000×3000 Cover Art ({Path(cov_p).name}) — click 'UPLOAD ARTWORK FILE' to attach!"
+                        f"Armed 3000×3000 Cover Art ({Path(cov_p).name}) — click 'UPLOAD ARTWORK FILE' to attach!"
                     )
 
             self.web_page.runJavaScript(js, _on_cov_js)
         else:
-            self.lbl_status.setText(f"🖼️ Prepared 3000×3000 Cover Upload ({Path(cov_p).name})")
+            self.lbl_status.setText(f"Prepared 3000×3000 Cover Upload ({Path(cov_p).name})")
 
     def _on_autofill_js_completed(self, result):
         if isinstance(result, dict):
             if result.get("reason") == "auth_page":
                 self.lbl_status.setText(
-                    f"🔑 Please sign into your {self.current_platform} account first, open New Upload, then click Auto-Fill."
+                    f"Please sign into your {self.current_platform} account first, open New Upload, then click Auto-Fill."
                 )
                 return
             filled = int(result.get("filled", 0) or 0)
@@ -4279,11 +4379,11 @@ class DistroUploadView(QWidget):
                 lg = str(result.get("language") or self.combo_language.currentText() or "English")
                 g_tag = f"{pg}/{sg}" if sg else pg
                 self.lbl_status.setText(
-                    f"✅ Auto-filled {filled} field(s) ({t_cnt} track(s) • {g_tag} • {lg} + Hook times) on {self.current_platform}!"
+                    f"Auto-filled {filled} field(s) ({t_cnt} track(s) • {g_tag} • {lg} + Hook times) on {self.current_platform}!"
                 )
             else:
                 self.lbl_status.setText(
-                    f"⚠️ Open {self.current_platform}'s Single/Album Upload form (and ensure signed in), then click Auto-Fill."
+                    f"Open {self.current_platform}'s Single/Album Upload form (and ensure signed in), then click Auto-Fill."
                 )
 
     def autofill_current_track_lyrics(self):
@@ -4299,18 +4399,18 @@ class DistroUploadView(QWidget):
         self._last_js_executed = js
         if self.web_page is not None:
             self.web_page.runJavaScript(js)
-        self.lbl_status.setText(f"📝 Clean store lyrics for '{tr.get('title', 'Track')}' injected & copied to clipboard!")
+        self.lbl_status.setText(f"Clean store lyrics for '{tr.get('title', 'Track')}' injected & copied to clipboard!")
 
     def _on_stem_proof_export_done(self, pack, err: str):
         self.btn_export_stem_proof.setEnabled(True)
         if err or not isinstance(pack, dict):
-            self.lbl_status.setText(f"⚠️ Stem-Proof export error: {err or 'Unknown error'}")
+            self.lbl_status.setText(f"Stem-Proof export error: {err or 'Unknown error'}")
             return
         zpath = str(pack.get("zip_path", ""))
         cb = QApplication.clipboard()
         if cb and zpath:
             cb.setText(zpath)
-        self.lbl_status.setText(f"✅ Stem-Proof Appeal ZIP Ready & Copied: {Path(zpath).name}")
+        self.lbl_status.setText(f"Stem-Proof Appeal ZIP Ready & Copied: {Path(zpath).name}")
 
     def export_stem_proof_appeal_pack(self):
         if self._stem_proof_worker and self._stem_proof_worker.isRunning():
@@ -4318,7 +4418,7 @@ class DistroUploadView(QWidget):
         proj = self.build_project_dict()
         out_dir = Path(self.last_stage_dir) if self.last_stage_dir else None
         self.btn_export_stem_proof.setEnabled(False)
-        self.lbl_status.setText("🛡️ Building 24-bit 4-Stem Proof & SHA-256 Appeal ZIP for all distributors...")
+        self.lbl_status.setText("Building 24-bit 4-Stem Proof & SHA-256 Appeal ZIP for all distributors...")
         worker = _StemProofAppealWorker(proj, out_dir)
         self._stem_proof_worker = worker
         self._track_bg_worker(worker)
@@ -4331,7 +4431,7 @@ class DistroUploadView(QWidget):
         cb = QApplication.clipboard()
         if cb and self.last_stage_dir:
             cb.setText(self.last_stage_dir)
-            self.lbl_status.setText(f"📋 Copied staged folder path: {self.last_stage_dir}")
+            self.lbl_status.setText(f"Copied staged folder path: {self.last_stage_dir}")
 
     def _open_staged_folder(self):
         target = Path(self.last_stage_dir) if self.last_stage_dir else (Path.home() / ".lyric_ai_writer" / "distro_releases")
@@ -4380,10 +4480,10 @@ class DistroUploadView(QWidget):
             return None
         self._rebuild_account_combo()
         if hasattr(self, "lbl_status"):
-            self.lbl_status.setText(f"✏️ Renamed distributor account to: {updated['name']} (cookies preserved)")
+            self.lbl_status.setText(f"Renamed distributor account to: {updated['name']} (cookies preserved)")
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen" and self._browser_initialized:
             self.lbl_browser_placeholder.setText(
-                f"🚀 Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {self.txt_url.text()}"
+                f"Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {self.txt_url.text()}"
             )
         return updated
 
@@ -4425,7 +4525,7 @@ class DistroUploadView(QWidget):
         self._rebuild_account_combo()
         self._activate_account_id(self.current_account_id)
         if hasattr(self, "lbl_status"):
-            self.lbl_status.setText(f"🗑️ Removed {self.current_platform} account '{removed['name']}' • Active: {self.current_account_slot}")
+            self.lbl_status.setText(f"Removed {self.current_platform} account '{removed['name']}' • Active: {self.current_account_slot}")
         return True
 
     def _prompt_add_account(self):
@@ -4438,7 +4538,7 @@ class DistroUploadView(QWidget):
         )
         if ok and name.strip():
             entry = self.add_account_profile(name.strip())
-            self.lbl_status.setText(f"➕ Created & switched to new distributor account: {entry['name']}")
+            self.lbl_status.setText(f"Created & switched to new distributor account: {entry['name']}")
 
     def _prompt_rename_account(self):
         cur = self.account_store.active_account
@@ -4453,7 +4553,7 @@ class DistroUploadView(QWidget):
 
     def _prompt_delete_account(self):
         if len(self.account_store.accounts) <= 1:
-            self.lbl_status.setText("ℹ️ At least one distributor account profile must remain.")
+            self.lbl_status.setText("ℹ At least one distributor account profile must remain.")
             return
         cur = self.account_store.active_account
         ans = QMessageBox.question(
@@ -4474,7 +4574,7 @@ class DistroUploadView(QWidget):
 
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
             self.lbl_browser_placeholder.setText(
-                f"🚀 Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\n"
+                f"Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\n"
                 f"URL: {self.txt_url.text()}"
             )
             return
@@ -4493,7 +4593,7 @@ class DistroUploadView(QWidget):
             self._browser_initialized = False
             self.lbl_browser_placeholder.show()
             self.lbl_browser_placeholder.setText(
-                f"⚠️ Embedded WebEngine unavailable ({exc}).\n"
+                f"Embedded WebEngine unavailable ({exc}).\n"
                 "Click '↗ Browser' above to open DistroKid / TuneCore in your system browser."
             )
 
@@ -4519,7 +4619,7 @@ class DistroUploadView(QWidget):
                 self._force_cover_pick_until = 0.0
             cov_p = self._get_ready_cover_path()
             if cov_p and Path(cov_p).exists():
-                self.lbl_status.setText(f"📎 Auto-attached Cover Art: {Path(cov_p).name}")
+                self.lbl_status.setText(f"Auto-attached Cover Art: {Path(cov_p).name}")
                 return [str(cov_p)]
             return []
 
@@ -4528,12 +4628,12 @@ class DistroUploadView(QWidget):
         if not valid_tracks:
             return []
         if multi:
-            self.lbl_status.setText(f"📎 Auto-attached {len(valid_tracks)} staged track(s)!")
+            self.lbl_status.setText(f"Auto-attached {len(valid_tracks)} staged track(s)!")
             return valid_tracks
         idx = self._next_audio_upload_idx % len(valid_tracks)
         chosen = valid_tracks[idx]
         self._next_audio_upload_idx += 1
-        self.lbl_status.setText(f"📎 Auto-attached Track {idx + 1}/{len(valid_tracks)}: {Path(chosen).name}")
+        self.lbl_status.setText(f"Auto-attached Track {idx + 1}/{len(valid_tracks)}: {Path(chosen).name}")
         return [chosen]
 
     def _mount_account_profile(self, slot_name_or_id: str, initial_url: Optional[str] = None):
@@ -4571,7 +4671,7 @@ class DistroUploadView(QWidget):
                 cur_u = view.url().toString()
                 if cur_u and cur_u != "about:blank":
                     self.txt_url.setText(cur_u)
-                self.lbl_status.setText(f"✅ {plat} Active • {acct['name']} (Isolated Cookies)")
+                self.lbl_status.setText(f"{plat} Active • {acct['name']} (Isolated Cookies)")
                 return
 
             view_ref = self
@@ -4642,9 +4742,9 @@ class DistroUploadView(QWidget):
                 cur_acct = view_ref.platform_account_stores[_plat].get_by_id(_aid)
                 disp = cur_acct["name"] if cur_acct else _aid
                 if p < 100:
-                    view_ref.lbl_status.setText(f"🌐 Loading {_plat} ({disp}): {p}%")
+                    view_ref.lbl_status.setText(f"Loading {_plat} ({disp}): {p}%")
                 else:
-                    view_ref.lbl_status.setText(f"✅ {_plat} Ready • {disp} • Pickers & Auto-Fill Armed")
+                    view_ref.lbl_status.setText(f"{_plat} Ready • {disp} • Pickers & Auto-Fill Armed")
 
             page.loadFinished.connect(_on_load_finished)
             view.setPage(page)
@@ -4670,7 +4770,7 @@ class DistroUploadView(QWidget):
             if hasattr(self, "floating_fs_bar"):
                 self.floating_fs_bar.raise_()
         except Exception as exc:
-            self.lbl_status.setText(f"⚠️ Profile switch error: {exc}")
+            self.lbl_status.setText(f"Profile switch error: {exc}")
 
     def _activate_account_id(self, acct_id: str, is_new_session: bool = False):
         acct = self.account_store.set_active_by_id(acct_id)
@@ -4681,14 +4781,14 @@ class DistroUploadView(QWidget):
         if self._browser_initialized:
             if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
                 self.lbl_browser_placeholder.setText(
-                    f"🚀 Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {self.txt_url.text()}"
+                    f"Embedded {self.current_platform} Browser Ready ({self.current_account_slot})\nURL: {self.txt_url.text()}"
                 )
             else:
                 self._mount_account_profile(
                     acct["id"],
                     initial_url=self._current_platform_target_url() if is_new_session else None,
                 )
-        self.lbl_status.setText(f"👤 Switched distributor profile to: {acct['name']}")
+        self.lbl_status.setText(f"Switched distributor profile to: {acct['name']}")
 
     def _on_account_combo_changed(self, index: int):
         if index < 0:
@@ -4743,8 +4843,7 @@ class DistroUploadView(QWidget):
         vis = not self.dock_card.isVisible()
         self.dock_card.setVisible(vis)
         self.btn_toggle_dock.setChecked(vis)
-        self.btn_toggle_dock.setText("◀ Dock" if vis else "▶ Dock")
-        self.btn_fs_toggle_dock.setText("▶ Hide Dock" if vis else "◀ Show Dock")
+        self.btn_fs_toggle_dock.setText("Hide release panel" if vis else "Show release panel")
         self._reposition_floating_bar()
 
     # ── Full Screen Mode ──
@@ -4762,19 +4861,17 @@ class DistroUploadView(QWidget):
             self._pre_fs_dock_visible = self.dock_card.isVisible()
             self.dock_card.hide()
             self.btn_toggle_dock.setChecked(False)
-            self.btn_toggle_dock.setText("▶ Dock")
-            self.btn_fullscreen.setText("⛷️ Exit Full Screen")
-            self.btn_fs_toggle_dock.setText("◀ Show Dock")
+            self.btn_fullscreen.setText("Exit Full Screen")
+            self.btn_fs_toggle_dock.setText("Show release panel")
             self.floating_fs_bar.show()
             self.floating_fs_bar.raise_()
             self._reposition_floating_bar()
         else:
             self.floating_fs_bar.hide()
-            self.btn_fullscreen.setText("⛶ Full Screen")
+            self.btn_fullscreen.setText("Full Screen")
             if self._pre_fs_dock_visible:
                 self.dock_card.show()
                 self.btn_toggle_dock.setChecked(True)
-                self.btn_toggle_dock.setText("◀ Dock")
 
     def _toggle_fullscreen_view(self):
         new_state = not self._is_fullscreen_active
@@ -4788,238 +4885,13 @@ class DistroUploadView(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.txt_url.setVisible(self.width() >= 900)  # no room for the address box in a narrow window
         self._reposition_floating_bar()
 
     # ── High-Contrast 5-Theme Adaptive Styling (Clean & Easy to Read!) ──
     def apply_theme(self, theme_key: str):
         t = get_theme(theme_key)
         self.theme_key = t["id"]
-        is_dark = t["is_dark"]
-
-        bg_card = t.get("bg_card", "#111526")
-        bg_input = t.get("bg_input", "#0c0f1d")
-        border = t.get("border", "#1e2540")
-        border_sub = t.get("border_subtle", "#334155")
-        text_pri = t.get("text_primary", "#f8fafc")
-        text_sec = t.get("text_secondary", "#94a3b8")
-        accent = t.get("accent", "#8b5cf6")
-        accent_sec = t.get("accent_secondary", "#7c3aed")
-        btn_bg = t.get("bg_btn", "#161b2e")
-        btn_hover = t.get("bg_btn_hover", "#222944")
-        chk_border = "#64748b" if is_dark else "#94a3b8"
-
-        self.setStyleSheet(f"""
-            QFrame#distroNavBar, QFrame#distroDockCard, QFrame#distroBrowserContainer {{
-                background-color: {bg_card};
-                border: 1px solid {border};
-                border-radius: 10px;
-            }}
-            QFrame#distroSectionCard, QFrame#distroCoverCard, QFrame#distroActionFooter {{
-                background-color: {bg_input};
-                border: 1px solid {border_sub};
-                border-radius: 9px;
-            }}
-            QFrame#distroFloatingFsBar {{
-                background-color: {'rgba(15, 23, 42, 0.94)' if is_dark else 'rgba(255, 255, 255, 0.96)'};
-                border: 1px solid {accent};
-                border-radius: 9px;
-            }}
-            QFrame#distroNavBar QPushButton, QFrame#distroDockCard QPushButton {{
-                background-color: {btn_bg};
-                color: {text_pri};
-                border: 1px solid {border_sub};
-                border-radius: 7px;
-                font-size: 11px;
-                font-weight: 700;
-                padding: 3px 8px;
-            }}
-            QFrame#distroNavBar QPushButton:hover, QFrame#distroDockCard QPushButton:hover {{
-                background-color: {btn_hover};
-                border-color: {accent};
-            }}
-            QFrame#distroNavBar QLineEdit, QFrame#distroDockCard QLineEdit,
-            QFrame#distroNavBar QComboBox, QFrame#distroDockCard QComboBox {{
-                padding: 3px 8px;
-                font-size: 11.5px;
-                border-radius: 7px;
-            }}
-            QFrame#distroDockCard QCheckBox {{
-                color: {text_pri};
-                font-size: 11px;
-                font-weight: 700;
-                spacing: 6px;
-            }}
-            QFrame#distroDockCard QCheckBox::indicator {{
-                width: 15px;
-                height: 15px;
-                border-radius: 4px;
-                border: 1.5px solid {chk_border};
-                background-color: {bg_input};
-            }}
-            QFrame#distroDockCard QCheckBox::indicator:checked {{
-                background-color: #10b981;
-                border: 1.5px solid #34d399;
-            }}
-            QFrame#distroDockCard QTableWidget {{
-                background-color: {bg_input};
-                color: {text_pri};
-                gridline-color: {border_sub};
-                border: 1px solid {border_sub};
-                border-radius: 8px;
-                font-size: 11px;
-            }}
-            QFrame#distroDockCard QHeaderView::section {{
-                background-color: {btn_bg};
-                color: {text_sec};
-                border: none;
-                border-bottom: 1px solid {border_sub};
-                padding: 4px 5px;
-                font-size: 11px;
-                font-weight: 800;
-            }}
-            QFrame#distroDockCard QTabBar::tab {{
-                min-width: 0px;
-                margin-right: 2px;
-                padding: 5px 7px;
-                font-size: 11px;
-                font-weight: 800;
-                border: none;
-                border-bottom: 2px solid transparent;
-            }}
-            QFrame#distroDockCard QTabBar::tab:selected {{
-                color: {accent if is_dark else '#2563eb'};
-                border-bottom: 2.5px solid {accent if is_dark else '#2563eb'};
-            }}
-        """)
-
-        icon_btn_qss = f"""
-            QPushButton {{
-                background-color: {btn_bg};
-                color: {text_pri};
-                border: 1px solid {border_sub};
-                border-radius: 6px;
-                font-size: 11px;
-                font-weight: 800;
-                padding: 0px;
-            }}
-            QPushButton:hover {{
-                background-color: {btn_hover};
-                border-color: {accent};
-            }}
-        """
-        for ib in (
-            self.btn_account_add,
-            self.btn_account_rename,
-            self.btn_account_delete,
-            self.btn_reload,
-            self.btn_zoom_out,
-            self.btn_zoom_in,
-            self.btn_move_up,
-            self.btn_move_down,
-            self.btn_remove_track,
-            self.btn_remove_split,
-            self.btn_delete_profile,
-            self.btn_clear_cover,
-        ):
-            if ib is not None:
-                ib.setStyleSheet(icon_btn_qss)
-
-        pill_qss = f"""
-            QPushButton {{
-                background-color: {btn_bg};
-                color: {text_pri};
-                border: 1px solid {border_sub};
-                border-radius: 6px;
-                font-size: 10.5px;
-                font-weight: 700;
-                padding: 3px 8px;
-            }}
-            QPushButton:hover {{
-                background-color: {btn_hover};
-                border-color: {accent};
-            }}
-            QPushButton:checked {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent_sec}, stop:1 {accent});
-                color: #ffffff;
-                border: 1px solid {accent};
-                font-weight: 800;
-            }}
-        """
-        for b in (
-            self.btn_plat_distrokid,
-            self.btn_plat_tunecore,
-            getattr(self, "btn_plat_auto", None),
-            self.btn_mode_single,
-            self.btn_mode_album,
-            self.btn_toggle_dock,
-            getattr(self, "btn_nav_tools", None),
-        ):
-            if b is not None:
-                b.setStyleSheet(pill_qss)
-
-        self.btn_fix_titles.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {btn_bg};
-                color: {'#38bdf8' if is_dark else '#0284c7'};
-                border: 1px solid {'#0284c7' if is_dark else '#38bdf8'};
-                border-radius: 6px;
-                font-size: 10.5px;
-                font-weight: 800;
-                padding: 2px 7px;
-            }}
-            QPushButton:hover {{
-                background-color: {btn_hover};
-            }}
-        """)
-
-        if hasattr(self, "btn_turbo_stage_fill"):
-            self.btn_turbo_stage_fill.setStyleSheet("""
-                QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c3aed, stop:1 #059669);
-                    color: #ffffff;
-                    font-size: 11.5px;
-                    font-weight: 900;
-                    border-radius: 7px;
-                    border: 1px solid #34d399;
-                    padding: 4px 10px;
-                }
-                QPushButton:hover {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6d28d9, stop:1 #047857);
-                }
-            """)
-
-        self.btn_build_stage.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #0ea5e9);
-                color: #ffffff;
-                font-size: 10.5px;
-                font-weight: 800;
-                border-radius: 6px;
-                border: 1px solid #38bdf8;
-                padding: 4px 10px;
-            }
-            QPushButton:hover {
-                background: #0369a1;
-            }
-        """)
-
-        self.btn_autofill_form.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
-                color: #ffffff;
-                font-size: 11px;
-                font-weight: 900;
-                border-radius: 6px;
-                border: 1px solid #34d399;
-                padding: 5px 10px;
-            }
-            QPushButton:hover {
-                background: #047857;
-            }
-        """)
-
-        self.lbl_status.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {text_sec};")
-        self.lbl_browser_placeholder.setStyleSheet(
-            f"font-size: 13px; font-weight: 700; padding: 24px; color: {text_pri};"
-        )
+        for name, icon in self.BUTTON_ICONS.items():
+            set_icon(getattr(self, name), icon, t)
         self._refresh_platform_guide()

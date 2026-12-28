@@ -7,31 +7,32 @@ modes stay reachable through their Ctrl+1..8 shortcuts.
 """
 
 from PyQt6.QtWidgets import QFrame, QVBoxLayout, QPushButton, QLabel, QMenu
-from PyQt6.QtCore import Qt, QPoint, pyqtSignal
+from PyQt6.QtCore import Qt, QPoint, QSize, pyqtSignal
 
 from app.config import config_manager
+from app.ui.icons import line_icon
 from app.ui.styles import get_theme
 
 # stack index -> (icon, label, tooltip)
 STUDIO_MODES = {
-    0: ("🗺️", "Wizard", "Easy Songwriting Wizard: 5-step guided roadmap"),
-    1: ("🎨", "Visual", "Visual Arranger & Suno Formula Studio"),
-    2: ("⚡", "Batch", "Batch Studio: multi-song album & hit generator"),
-    3: ("✍️", "Editor", "Lyric Editor Workbench: lyrics, chords & syllable meter"),
-    4: ("🧬", "Clone", "Song DNA & Meaning Cloner"),
-    5: ("🌐", "Suno", "Suno Browser Studio: auto-fill & downloads"),
-    6: ("🎛️", "Master", "Pro Mastering Studio & Suno Audio Fixer"),
-    7: ("🚀", "Distro", "DistroKid & TuneCore Auto-Upload Studio"),
+    0: ("wizard", "Wizard", "Easy Songwriting Wizard: 5-step guided roadmap"),
+    1: ("visual", "Visual", "Visual Arranger & Suno Formula Studio"),
+    2: ("batch", "Batch", "Batch Studio: multi-song album & hit generator"),
+    3: ("editor", "Editor", "Lyric Editor Workbench: lyrics, chords & syllable meter"),
+    4: ("clone", "Clone", "Song DNA & Meaning Cloner"),
+    5: ("suno", "Suno", "Suno Browser Studio: auto-fill & downloads"),
+    6: ("master", "Master", "Pro Mastering Studio & Suno Audio Fixer"),
+    7: ("distro", "Distro", "DistroKid & TuneCore Auto-Upload Studio"),
 }
 
 SIDEBAR_GROUPS = [
-    ("WRITE", [0, 3, 1, 2, 4]),
-    ("PRODUCE", [5, 6]),
-    ("RELEASE", [7]),
+    ("Write", [0, 3, 1, 2, 4]),
+    ("Produce", [5, 6]),
+    ("Release", [7]),
 ]
 
-EXPANDED_WIDTH = 160
-COLLAPSED_WIDTH = 52
+EXPANDED_WIDTH = 168
+COLLAPSED_WIDTH = 54
 
 
 class StudioSidebar(QFrame):
@@ -61,12 +62,14 @@ class StudioSidebar(QFrame):
             layout.addWidget(lbl)
             self._group_labels.append((lbl, indices))
             for idx in indices:
-                icon, name, tip = STUDIO_MODES[idx]
+                _, name, tip = STUDIO_MODES[idx]
                 btn = QPushButton()
                 btn.setObjectName("sidebarModeButton")
                 btn.setCheckable(True)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setFixedHeight(34)
+                btn.setIconSize(QSize(18, 18))
+                btn.setAccessibleName(name)
                 btn.setToolTip(f"{name}: {tip}  [Ctrl+{idx + 1}]")
                 btn.clicked.connect(lambda _=False, i=idx: self.mode_selected.emit(i))
                 self.mode_buttons[idx] = btn
@@ -79,6 +82,7 @@ class StudioSidebar(QFrame):
         self.btn_customize.setObjectName("sidebarFooterButton")
         self.btn_customize.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_customize.setFixedHeight(30)
+        self.btn_customize.setIconSize(QSize(16, 16))
         self.btn_customize.setToolTip("Choose which modes appear in the sidebar")
         self.btn_customize.clicked.connect(self._show_customize_menu)
         layout.addWidget(self.btn_customize)
@@ -87,6 +91,7 @@ class StudioSidebar(QFrame):
         self.btn_collapse.setObjectName("sidebarFooterButton")
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setFixedHeight(30)
+        self.btn_collapse.setIconSize(QSize(16, 16))
         self.btn_collapse.clicked.connect(self.toggle_collapsed)
         layout.addWidget(self.btn_collapse)
 
@@ -132,24 +137,24 @@ class StudioSidebar(QFrame):
     def _refresh(self):
         self.setFixedWidth(COLLAPSED_WIDTH if self.collapsed else EXPANDED_WIDTH)
         for idx, btn in self.mode_buttons.items():
-            icon, name, _ = STUDIO_MODES[idx]
-            btn.setText(icon if self.collapsed else f"{icon}  {name}")
+            name = STUDIO_MODES[idx][1]
+            btn.setText("" if self.collapsed else f"  {name}")
             btn.setVisible(idx not in self.hidden_modes)
         for lbl, indices in self._group_labels:
             any_visible = any(i not in self.hidden_modes for i in indices)
             lbl.setVisible(any_visible and not self.collapsed)
         hidden_count = len(self.hidden_modes)
         if self.collapsed:
-            self.btn_customize.setText("☰")
-            self.btn_collapse.setText("»")
+            self.btn_customize.setText("")
+            self.btn_collapse.setText("")
             self.btn_collapse.setToolTip("Expand sidebar")
         else:
             suffix = f" · {hidden_count} hidden" if hidden_count else ""
-            self.btn_customize.setText(f"☰ Modes{suffix}")
+            self.btn_customize.setText(f"  Modes{suffix}")
             self.btn_customize.setToolTip(
                 f"Choose which modes appear in the sidebar ({hidden_count} hidden; Ctrl+1..8 still opens them)"
                 if hidden_count else "Choose which modes appear in the sidebar")
-            self.btn_collapse.setText("«  Collapse")
+            self.btn_collapse.setText("  Collapse")
             self.btn_collapse.setToolTip("Collapse sidebar to icons")
 
     def _show_customize_menu(self):
@@ -159,8 +164,8 @@ class StudioSidebar(QFrame):
         for group_name, indices in SIDEBAR_GROUPS:
             menu.addSeparator()
             for idx in indices:
-                icon, name, _ = STUDIO_MODES[idx]
-                act = menu.addAction(f"{icon}  {name}")
+                name = STUDIO_MODES[idx][1]
+                act = menu.addAction(name)
                 act.setCheckable(True)
                 act.setChecked(idx not in self.hidden_modes)
                 act.toggled.connect(lambda checked, i=idx: self.set_mode_hidden(i, not checked))
@@ -174,62 +179,46 @@ class StudioSidebar(QFrame):
         if theme_key is not None:
             self._theme_key = theme_key
         t = get_theme(getattr(self, "_theme_key", None))
-        bg = t.get("bg_card", "#111526")
-        border = t.get("border", "#1e2540")
-        text_pri = t.get("text_primary", "#ffffff")
-        text_sec = t.get("text_secondary", "#94a3b8")
-        text_muted = t.get("text_muted", text_sec)
-        hover = t.get("bg_btn_hover", "#222944")
-        accent = t.get("accent", "#8b5cf6")
-        pill_bg = t.get("active_pill_bg", accent)
-        pill_fg = t.get("active_pill_color", "#ffffff")
+        muted, text = t["text_muted"], t["text_primary"]
+        soft, soft_text = t["active_pill_bg"], t["active_pill_color"]
         align = "center" if self.collapsed else "left"
+        pad = "0px" if self.collapsed else "0px 10px"
+
+        for idx, btn in self.mode_buttons.items():
+            btn.setIcon(line_icon(STUDIO_MODES[idx][0], muted, soft_text))
+        self.btn_customize.setIcon(line_icon("list", muted))
+        self.btn_collapse.setIcon(line_icon("expand" if self.collapsed else "collapse", muted))
+
         self.setStyleSheet(f"""
             QFrame#studioSidebar {{
-                background-color: {bg};
-                border-right: 1px solid {border};
+                background-color: {t["bg_card"]};
+                border: none;
+                border-right: 1px solid {t["border"]};
             }}
             QLabel#sidebarGroupLabel {{
-                color: {text_muted};
-                font-size: 10px;
-                font-weight: 800;
-                letter-spacing: 1px;
-                padding: 6px 8px 2px 8px;
-                background: transparent;
-            }}
-            QPushButton#sidebarModeButton {{
-                background: transparent;
-                color: {text_sec};
-                border: none;
-                border-left: 3px solid transparent;
-                border-radius: 6px;
-                padding: 0 10px;
-                text-align: {align};
+                color: {muted};
                 font-size: 12px;
-                font-weight: 600;
+                padding: 6px 10px 3px 10px;
+                background: transparent;
             }}
-            QPushButton#sidebarModeButton:hover {{
-                background-color: {hover};
-                color: {text_pri};
+            QPushButton#sidebarModeButton, QPushButton#sidebarFooterButton {{
+                background: transparent;
+                border: none;
+                border-radius: 6px;
+                padding: {pad};
+                text-align: {align};
+                font-size: 13px;
+                font-weight: 500;
+                color: {t["text_secondary"]};
+            }}
+            QPushButton#sidebarFooterButton {{ font-size: 12px; color: {muted}; }}
+            QPushButton#sidebarModeButton:hover, QPushButton#sidebarFooterButton:hover {{
+                background-color: {t["bg_btn_hover"]};
+                color: {text};
             }}
             QPushButton#sidebarModeButton:checked {{
-                background-color: {pill_bg};
-                color: {pill_fg};
-                border-left: 3px solid {accent};
-                font-weight: 800;
-            }}
-            QPushButton#sidebarFooterButton {{
-                background: transparent;
-                color: {text_muted};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 0 8px;
-                text-align: {align};
-                font-size: 11px;
+                background-color: {soft};
+                color: {soft_text};
                 font-weight: 600;
-            }}
-            QPushButton#sidebarFooterButton:hover {{
-                color: {text_pri};
-                border-color: {accent};
             }}
         """)
